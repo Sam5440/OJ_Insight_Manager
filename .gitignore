@@ -12,3 +12,6 @@ package-lock.json
 # 本地运行数据（含账号凭据与管理员密码哈希，严禁提交）
 server/data-root/
 .playwright-mcp/
+
+# 测试截图等临时产物
+gui-test-screenshots/
