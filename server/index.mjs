@@ -19,7 +19,7 @@ const flag = (name, fallback) => {
   const i = args.indexOf(name);
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 };
-const PORT = Number(flag('--port', process.env.PORT || '4310'));
+const PORT = Number(flag('--port', process.env.PORT || '35001'));
 const STATIC_DIR = path.resolve(ROOT, flag('--static', 'dist'));
 const OPEN_BROWSER = args.includes('--open') || process.env.OJ_OPEN === '1';
 

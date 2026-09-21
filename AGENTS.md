@@ -42,16 +42,16 @@ dist/                    # vite 构建产物（gitignore）
 
 ```bash
 npm install                       # 安装前端依赖
-npm run web                       # 构建 + 启动生产服务（默认 :4310，自动开浏览器）
+npm run web                       # 构建 + 启动生产服务（默认 :35001，自动开浏览器）
 npm run server                    # 仅启动后端（复用已有 dist/）
-npm run dev                       # Vite 开发服 :1420（已代理 /api → :4310，需另起 server）
+npm run dev                       # Vite 开发服 :1420（已代理 /api → :35001，需另起 server）
 
 npm run build                     # tsc && vite build —— 提交前必须零错误
 node --check server/index.mjs     # 后端快速语法检查（改哪个查哪个）
 cargo check --manifest-path src-tauri/Cargo.toml   # 动了 src-tauri/ 后必须通过
 ```
 
-调试入口：前台 `http://localhost:4310/#/`，管理后台 `/#/admin`（默认 `admin/qwe123`，可在「安全设置」修改；密码哈希存于数据文件的 `auth` 字段）。
+调试入口：前台 `http://localhost:35001/#/`，管理后台 `/#/admin`（默认 `admin/qwe123`，可在「安全设置」修改；密码哈希存于数据文件的 `auth` 字段）。
 
 ## 数据模型（Web 版）
 
