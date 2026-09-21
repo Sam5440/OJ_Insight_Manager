@@ -13,6 +13,7 @@ export class Scheduler {
     this.executed = new Set();
     this.queue = Promise.resolve();
     this.running = false;
+    this.syncAllRemaining = 0; // 「全部用户」一轮刷新中尚未执行完的用户数
   }
 
   start() {
@@ -75,13 +76,34 @@ export class Scheduler {
     this.queue = this.queue.then(job).catch((e) => console.error('[scheduler]', e.message));
   }
 
-  async syncUser(userId, full) {
+  // 把所有已绑定至少一个账号的用户依次入队（与自动计划共用同一条串行队列）。
+  // 返回 { enqueued, skipped }；一轮尚未跑完时返回 null，拒绝重复入队。
+  enqueueAll(full, tag = 'manual') {
+    if (this.syncAllRemaining > 0) return null;
+    const users = this.store.listUsers();
+    const bound = users.filter((u) =>
+      Object.values(this.store.data.accounts[u.id] || {}).some((a) => a && a.account));
+    if (!bound.length) return { enqueued: 0, skipped: users.length };
+    this.syncAllRemaining = bound.length;
+    for (const u of bound) {
+      this.enqueue(async () => {
+        try {
+          await this.syncUser(u.id, !!full, tag);
+        } finally {
+          this.syncAllRemaining = Math.max(0, this.syncAllRemaining - 1);
+        }
+      });
+    }
+    return { enqueued: bound.length, skipped: users.length - bound.length };
+  }
+
+  async syncUser(userId, full, tag = 'auto') {
     this.running = true;
     try {
       const results = [];
       for (const p of ['codeforces', 'atcoder', 'luogu', 'nowcoder', 'qoj', 'leetcode']) {
         try {
-          results.push(await this.sync(userId, p, !!full, 'auto'));
+          results.push(await this.sync(userId, p, !!full, tag));
         } catch (e) {
           results.push({ platform: p, ok: false, message: e.message });
         }

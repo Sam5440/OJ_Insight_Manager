@@ -51,14 +51,13 @@ export default function Sidebar({ page, onChange, users, groups, currentUserId, 
               <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />{PLATFORM_META[p].name}
             </button>
           ))}
+          <div className="nav-title">TOOLS</div>
+          <button className={page === 'about' ? 'active' : ''} onClick={() => go('about')}><CircleHelp size={17} />关于</button>
           {isAdmin && <>
-            <div className="nav-title">TOOLS</div>
             <button className={page === 'export' ? 'active' : ''} onClick={() => go('export')}><Download size={17} />导出</button>
             <button className={page === 'data' ? 'active' : ''} onClick={() => go('data')}><Database size={17} />数据源</button>
             <button className={page === 'settings' ? 'active' : ''} onClick={() => go('settings')}><Settings2 size={17} />账号绑定</button>
-            <button className={page === 'about' ? 'active' : ''} onClick={() => go('about')}><CircleHelp size={17} />关于</button>
           </>}
-          {!isAdmin && <div className="nav-title">TOOLS · 仅管理员</div>}
         </nav>
         <div className="sidebar-foot">
           <a href="#/admin" onClick={onClose}><ShieldCheck size={13} /> 管理后台</a>

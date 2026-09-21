@@ -6,6 +6,11 @@ export interface StorageInfo {
   webviewDir: string;
 }
 
+export interface HealthInfo {
+  ok: boolean;
+  scheduler: { running: boolean; enabled: boolean; sync_all_remaining: number };
+}
+
 import { invoke } from '@tauri-apps/api/core';
 import type {
   AdminOverview, DayDetail, GroupInfo, Metric, MonitorData, Platform, RecordItem,
@@ -65,6 +70,7 @@ const LOCAL_USER: UserLite = { id: 'local', name: '本地账号', groupId: null 
 export const api = isTauri
   ? {
       verifyAdmin: async () => ({ admin: true as const, username: 'local' }),
+      health: async (): Promise<HealthInfo> => ({ ok: true, scheduler: { running: false, enabled: false, sync_all_remaining: 0 } }),
       storageInfo: () => invoke<StorageInfo>('get_storage_info'),
       users: async () => ({ groups: [] as GroupInfo[], users: [LOCAL_USER] }),
       getStatuses: (_userId: string) => invoke<SyncStatus[]>('get_sync_statuses'),
@@ -162,6 +168,7 @@ export const api = isTauri
           return { admin: false as const, username: '' };
         }
       },
+      health: () => req<HealthInfo>('GET', '/api/health'),
       storageInfo: () => req<StorageInfo>('GET', '/api/storage_info'),
       users: () => req<{ groups: GroupInfo[]; users: UserLite[] }>('GET', '/api/users'),
       getStatuses: (userId: string) => req<SyncStatus[]>('GET', `/api/statuses?${new URLSearchParams({ userId })}`),
@@ -235,4 +242,6 @@ export const adminApi = {
     adminReq<void>('POST', '/api/admin/password', { oldPassword, newPassword }),
   sync: (userId: string, platform: Platform | null, full: boolean) =>
     adminReq<{ user: string; results: SyncResult[] }>('POST', '/api/admin/sync', { userId, platform, full }),
+  syncAll: (full: boolean) =>
+    adminReq<{ enqueued: number; skipped: number; full: boolean }>('POST', '/api/admin/sync_all', { full }),
 };

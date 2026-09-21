@@ -107,6 +107,7 @@ PUT  /api/admin/users/:id/accounts {platform,account,secret}
 POST /api/admin/clear {userId, platform|null}
 PUT  /api/admin/settings {schedule?, summary?:{defaultPeriod}}
 POST /api/admin/password {oldPassword,newPassword}     POST /api/admin/sync {userId,platform|null,full}
+POST /api/admin/sync_all {full}     // 一键刷新全部用户：入队后立即返回 {enqueued, skipped}；一轮未完成时 409；剩余数见 /api/health 的 scheduler.sync_all_remaining
 POST /api/admin/logout
 ```
 

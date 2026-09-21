@@ -164,7 +164,7 @@ export default function App() {
         <button className="icon-btn" onClick={() => setNavOpen(true)} aria-label="打开菜单"><Menu size={18} /></button>
         <strong>OJ Insight</strong>
       </div>
-      {!isAdmin && (page === 'export' || page === 'data' || page === 'settings' || page === 'about') ? <AdminRequired /> :
+      {!isAdmin && (page === 'export' || page === 'data' || page === 'settings') ? <AdminRequired /> :
       <>
       {page === 'summary' ? <SummaryPage /> :
        page === 'monitor' ? <MonitorPage /> :
@@ -365,7 +365,7 @@ function AdminRequired() {
   return <section className="panel admin-required">
     <ShieldCheck size={30} />
     <h2>该功能区仅对管理员开放</h2>
-    <p>导出、数据源、账号绑定与关于页面需要登录管理员账号后使用。</p>
+    <p>导出、数据源与账号绑定需要登录管理员账号后使用。「关于」页面无需登录即可查看。</p>
     <a className="primary" href="#/admin"><ShieldCheck size={15} />前往管理后台登录</a>
   </section>;
 }
@@ -511,5 +511,35 @@ function ExportPage({ accountMap, metric, userId, userName }: { accountMap: Reco
 function AboutPage(){
   const[update,setUpdate]=useState<Awaited<ReturnType<typeof api.checkForUpdates>>|null>(null);const[checking,setChecking]=useState(false);const[error,setError]=useState('');
   const check=async()=>{setChecking(true);setError('');try{setUpdate(await api.checkForUpdates());}catch(e){setError(String(e));}finally{setChecking(false);}};
-  return <><header className="topbar"><div><small>ABOUT</small><h1>关于 OJ Insight</h1><p>统一整理与呈现多个 Online Judge 的训练数据。</p></div></header><section className="panel about-card"><div className="about-mark">OI</div><h2>OJ Insight</h2><p>版本 0.2.0 · Web 多用户版</p>{update?<div className={update.updateAvailable?'update-state available':'update-state'}><strong>{update.updateAvailable?`发现新版本 · v${update.latestVersion}`:'当前已是最新版本'}</strong>{update.updateAvailable&&<button onClick={()=>api.openExternal(update.releaseUrl)}>查看发布页 <ExternalLink size={14}/></button>}</div>:<button className="primary" onClick={check} disabled={checking}><RefreshCw size={15} className={checking?'spin':''}/>{checking?'正在检查…':'检查更新'}</button>}{error&&<div className="warning"><AlertTriangle size={15}/>{error}</div>}<div className="about-links"><button onClick={()=>api.openExternal('https://github.com/sam5440/OJ_Insight_Manager')}><Github size={16}/>GitHub 仓库<ExternalLink size={13}/></button><button onClick={()=>api.openExternal('https://github.com/sam5440/OJ_Insight_Manager/issues/new')}><AlertTriangle size={16}/>报告问题<ExternalLink size={13}/></button><a className="btn-ghost" href="#/admin" style={{justifyContent:'center'}}><ShieldCheck size={16}/>管理后台</a></div><small>多用户数据目录：server/data-root/</small></section></>;
+  return <><header className="topbar"><div><small>ABOUT</small><h1>关于 OJ Insight</h1><p>统一整理与呈现多个 Online Judge 的训练数据。</p></div></header>
+  <section className="panel about-card"><div className="about-mark">OI</div><h2>OJ Insight Manager</h2><p>版本 0.2.0 · 多用户群组管理版（基于 Whalica/OJ_Insight v0.2.0 二次开发）</p>{update?<div className={update.updateAvailable?'update-state available':'update-state'}><strong>{update.updateAvailable?`发现新版本 · v${update.latestVersion}`:'当前已是最新版本'}</strong>{update.updateAvailable&&<button onClick={()=>api.openExternal(update.releaseUrl)}>查看发布页 <ExternalLink size={14}/></button>}</div>:<button className="primary" onClick={check} disabled={checking}><RefreshCw size={15} className={checking?'spin':''}/>{checking?'正在检查…':'检查更新'}</button>}{error&&<div className="warning"><AlertTriangle size={15}/>{error}</div>}
+  <div className="about-repos">
+    <button className="about-repo" onClick={()=>api.openExternal('https://github.com/sam5440/OJ_Insight_Manager')}>
+      <span className="repo-tag current">当前运行版本 · 本项目</span>
+      <strong><Github size={15}/>OJ Insight Manager</strong>
+      <code>github.com/sam5440/OJ_Insight_Manager</code>
+      <small>多用户群组管理版：Web 服务端 + 浏览器访问，支持多个用户、分组管理与自动同步调度。</small>
+    </button>
+    <button className="about-repo" onClick={()=>api.openExternal('https://github.com/Whalica/OJ_Insight')}>
+      <span className="repo-tag upstream">上游原版 · 单用户版</span>
+      <strong><Github size={15}/>OJ Insight（原项目）</strong>
+      <code>github.com/Whalica/OJ_Insight</code>
+      <small>单用户桌面版：Tauri 桌面应用，数据存本地 SQLite，面向单人本地使用。</small>
+    </button>
+  </div>
+  <div className="about-diff">
+    <h3>单用户版 与 多用户群组管理版的区别</h3>
+    <table>
+      <thead><tr><th></th><th>单用户版<br/><small>Whalica/OJ_Insight（原版）</small></th><th>多用户群组管理版<br/><small>sam5440/OJ_Insight_Manager（本项目）</small></th></tr></thead>
+      <tbody>
+        <tr><td>使用对象</td><td>单人本地使用，无账号体系</td><td>多人共用一个部署：管理员 + 任意数量的成员用户，可按分组管理</td></tr>
+        <tr><td>运行形态</td><td>Tauri v2 桌面应用，安装后离线运行</td><td>Node ≥22 内置 http 后端（零 npm 依赖），部署一次即可通过浏览器访问</td></tr>
+        <tr><td>数据查看范围</td><td>仅本机录入的一个人数据</td><td>侧栏切换查看任意成员；「全站汇总」横向对比所有用户</td></tr>
+        <tr><td>平台账号配置</td><td>本人在设置里自行绑定 Cookie</td><td>由管理员在管理后台为每个用户统一配置各平台的账号凭据</td></tr>
+        <tr><td>自动同步</td><td>手动点击同步</td><td>内置调度器定时自动同步全部用户（槽位错开、共享限流防封禁）</td></tr>
+        <tr><td>数据存储</td><td>本地 SQLite 数据库文件</td><td>服务端单文件 JSON（server/data-root/），便于集中备份与迁移</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div className="about-links"><button onClick={()=>api.openExternal('https://github.com/sam5440/OJ_Insight_Manager/issues/new')}><AlertTriangle size={16}/>报告问题<ExternalLink size={13}/></button><a className="btn-ghost" href="#/admin" style={{justifyContent:'center'}}><ShieldCheck size={16}/>管理后台</a></div><small>多用户数据目录：server/data-root/</small></section></>;
 }

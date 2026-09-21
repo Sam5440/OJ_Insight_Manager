@@ -137,7 +137,7 @@ async function checkUpdates(res) {
 async function handlePublic(req, res, urlPath, query, body) {
   switch (`${req.method} ${urlPath}`) {
     case 'GET /api/health':
-      return ok(res, { ok: true, scheduler: { running: true, enabled: store.scheduleSettings().enabled } });
+      return ok(res, { ok: true, scheduler: { running: true, enabled: store.scheduleSettings().enabled, sync_all_remaining: scheduler.syncAllRemaining } });
     case 'GET /api/storage_info':
       return ok(res, store.storageInfo());
     case 'GET /api/users':
@@ -202,6 +202,7 @@ async function handlePublic(req, res, urlPath, query, body) {
         'https://github.com/sam5440/OJ_Insight_Manager',
         'https://github.com/sam5440/OJ_Insight_Manager/issues',
         'https://github.com/sam5440/OJ_Insight_Manager/releases',
+        'https://github.com/Whalica/OJ_Insight',
       ];
       if (!allowed.some((prefix) => String(body.url || '').startsWith(prefix))) {
         return fail(res, 400, '不允许打开该链接');
@@ -291,6 +292,13 @@ async function handleAdmin(req, res, urlPath, query, body) {
         }
       }
       return ok(res, { user: user.name, results });
+    }
+    if (req.method === 'POST' && urlPath === '/api/admin/sync_all') {
+      const full = !!body.full;
+      // 立即入队返回，进度通过 /api/health 的 sync_all_remaining 与监控页跟踪
+      const r = scheduler.enqueueAll(full, 'manual');
+      if (!r) return fail(res, 409, '已有「全部用户」刷新在进行中，请等当前一轮完成');
+      return ok(res, { ...r, full });
     }
   } catch (e) {
     return fail(res, 400, e.message);

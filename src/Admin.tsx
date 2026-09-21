@@ -4,7 +4,7 @@ import {
   RefreshCw, Save, Settings2, ShieldCheck, Trash2, UsersRound,
 } from 'lucide-react';
 import MonitorBoard from './components/MonitorBoard';
-import { adminApi } from './lib/api';
+import { adminApi, api } from './lib/api';
 import { PLATFORM_META, PLATFORM_ORDER } from './lib/platforms';
 import type { AdminOverview, Platform, ScheduleSettings } from './types';
 
@@ -89,7 +89,7 @@ function Panel({ onLogout }: { onLogout: () => void }) {
       {!overview && !error && <div className="loading-block">读取中…</div>}
       {overview && tab === 'users' && <UsersTab overview={overview} reload={reload} />}
       {overview && tab === 'groups' && <GroupsTab overview={overview} reload={reload} />}
-      {overview && tab === 'schedule' && <ScheduleTab settings={overview.settings} reload={reload} />}
+      {overview && tab === 'schedule' && <ScheduleTab settings={overview.settings} reload={reload} onGoMonitor={() => setTab('monitor')} />}
       {tab === 'monitor' && <MonitorTab />}
       {overview && tab === 'security' && <SecurityTab username={overview.username} onLogout={onLogout} />}
       {overview && <p className="muted admin-foot">当前登录：{overview.username} · 用户 {overview.users.length} 个 / 分组 {overview.groups.length} 个</p>}
@@ -351,15 +351,30 @@ const PERIOD_OPTIONS: Array<{ value: 'week' | 'month' | 'year' | 'total'; label:
   { value: 'total', label: '总计' },
 ];
 
-function ScheduleTab({ settings, reload }: { settings: AdminOverview['settings']; reload: () => Promise<void> }) {
+function ScheduleTab({ settings, reload, onGoMonitor }: { settings: AdminOverview['settings']; reload: () => Promise<void>; onGoMonitor: () => void }) {
   const [form, setForm] = useState<ScheduleSettings>(settings.schedule);
   const [defaultPeriod, setDefaultPeriod] = useState(settings.summary?.defaultPeriod || 'week');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [syncAllRemaining, setSyncAllRemaining] = useState(0);
+  const [syncAllBusy, setSyncAllBusy] = useState(false);
+  const [syncAllMsg, setSyncAllMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const preview = useMemo(
     () => slotPreview(form, ['用户A', '用户B', '用户C']),
     [form],
   );
+  // 轮询剩余待刷新用户数：入队后立即有反馈，其他会话触发的一轮也能看到
+  const pollHealth = useCallback(async () => {
+    try {
+      const h = await api.health();
+      setSyncAllRemaining(h.scheduler?.sync_all_remaining || 0);
+    } catch { /* 服务暂不可达时保留上次状态 */ }
+  }, []);
+  useEffect(() => {
+    pollHealth();
+    const t = setInterval(pollHealth, 3000);
+    return () => clearInterval(t);
+  }, [pollHealth]);
   const save = async () => {
     setBusy(true); setMsg('');
     try {
@@ -369,6 +384,19 @@ function ScheduleTab({ settings, reload }: { settings: AdminOverview['settings']
     }
     catch (e) { setMsg(errText(e)); }
     finally { setBusy(false); }
+  };
+  const runSyncAll = async (full: boolean) => {
+    if (full && !confirm('对全部用户执行全量重建？将重新抓取每个平台的历史数据，耗时长且对各 OJ 请求量大，确定继续？')) return;
+    setSyncAllBusy(true); setSyncAllMsg(null);
+    try {
+      const r = await adminApi.syncAll(full);
+      setSyncAllMsg({
+        text: `已加入队列：${r.enqueued} 个用户将依次${full ? '全量重建' : '增量刷新'}${r.skipped ? `，跳过 ${r.skipped} 个未绑定账号的用户` : ''}。`,
+        ok: true,
+      });
+      await pollHealth();
+    } catch (e) { setSyncAllMsg({ text: errText(e), ok: false }); }
+    finally { setSyncAllBusy(false); }
   };
   return (
     <section className="panel admin-schedule">
@@ -398,6 +426,16 @@ function ScheduleTab({ settings, reload }: { settings: AdminOverview['settings']
           ))}
         </ul>
         <small className="muted">默认配置即需求值：从 0 点开始、每 4 小时（00:00 / 04:00 / …）、每个用户间隔 10 分钟。以上示例用户名仅作演示。</small>
+      </div>
+      <div className="panel-head" style={{ marginTop: 18 }}><div><small>MANUAL SYNC ALL</small><h2>一键刷新全部用户</h2><p>立即把所有已绑定账号的用户加入同步队列：与自动计划共用同一条串行队列，按各平台限流依次执行；期间可随时在「监控队列」查看实时进度。</p></div></div>
+      <div className="csv-actions">
+        <button className="primary" onClick={() => runSyncAll(false)} disabled={syncAllBusy || syncAllRemaining > 0}>
+          <RefreshCw size={15} className={syncAllRemaining > 0 ? 'spin' : ''} />
+          {syncAllRemaining > 0 ? `正在刷新全部用户 · 剩余 ${syncAllRemaining} 人` : '一键刷新全部用户（增量）'}
+        </button>
+        <button className="btn-ghost" onClick={() => runSyncAll(true)} disabled={syncAllBusy || syncAllRemaining > 0}>全量重建全部用户</button>
+        <button className="btn-ghost" onClick={onGoMonitor}><Activity size={15} />监控队列</button>
+        {syncAllMsg && <span className={`account-json-msg${syncAllMsg.ok ? '' : ' error'}`}>{syncAllMsg.text}</span>}
       </div>
       <div className="panel-head" style={{ marginTop: 18 }}><div><small>SUMMARY DEFAULT PERIOD</small><h2>全站汇总默认周期</h2><p>前台「全站汇总」页面首次进入与刷新时默认选中的统计周期。</p></div></div>
       <div className="segmented seg-inline" style={{ width: 'max-content' }}>
