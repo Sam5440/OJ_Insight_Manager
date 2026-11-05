@@ -16,6 +16,9 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export const DEFAULT_SCHEDULE = { enabled: true, startHour: 0, intervalHours: 4, userStaggerMinutes: 10 };
+export const DEFAULT_NOTIFY = { webhook_url: '', webhook_type: 'generic', weekly_report: false, idle_days: 7 };
+export const THEMES = ['dark', 'light', 'gray'];
+export const MAX_BACKUPS = 20;
 
 function newId(prefix) {
   return `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
@@ -33,8 +36,9 @@ export class Store {
     this.webviewDir = path.join(this.rootDir, 'webview');
     this.logDir = path.join(this.rootDir, 'logs');
     this.file = path.join(this.dataDir, 'oj-insight.json');
+    this.backupDir = path.join(this.rootDir, 'backups');
     this.data = null;
-    for (const dir of [this.dataDir, this.exportDir, this.webviewDir, this.logDir]) {
+    for (const dir of [this.dataDir, this.exportDir, this.webviewDir, this.logDir, this.backupDir]) {
       fs.mkdirSync(dir, { recursive: true });
     }
     this._load();
@@ -67,6 +71,12 @@ export class Store {
     if (!VALID_PERIODS.includes(d.settings.summary?.defaultPeriod)) {
       d.settings.summary = { defaultPeriod: 'week' };
     }
+    if (!d.settings.notify) d.settings.notify = { ...DEFAULT_NOTIFY };
+    else d.settings.notify = { ...DEFAULT_NOTIFY, ...d.settings.notify };
+    if (!THEMES.includes(d.settings.theme)) d.settings.theme = 'dark';
+    if (!Array.isArray(d.ratings)) d.ratings = [];
+    if (!Array.isArray(d.reports)) d.reports = [];
+    if (!Array.isArray(d.shares)) d.shares = [];
     if (!d.auth) d.auth = null;
 
     // v1 → v2 迁移：把全局单账号结构迁移为「默认分组 + 默认用户」。
@@ -235,6 +245,8 @@ export class Store {
     this.data.dailyCounts = this.data.dailyCounts.filter((x) => x.userId !== id);
     this.data.dailyAggregates = this.data.dailyAggregates.filter((x) => x.userId !== id);
     this.data.difficultyStats = this.data.difficultyStats.filter((x) => x.userId !== id);
+    this.data.ratings = this.data.ratings.filter((x) => x.userId !== id);
+    this.data.shares = this.data.shares.filter((x) => !(x.scope === 'user' && x.target_id === id));
     for (const key of Object.keys(this.data.syncState)) {
       if (key.startsWith(`${id}:`)) delete this.data.syncState[key];
     }
@@ -346,6 +358,7 @@ export class Store {
     d.dailyAggregates = d.dailyAggregates.filter((x) => !(x.userId === userId && x.platform === platform));
     delete d.platformStats[`${userId}:${platform}`];
     d.difficultyStats = d.difficultyStats.filter((x) => !(x.userId === userId && x.platform === platform));
+    d.ratings = d.ratings.filter((x) => !(x.userId === userId && x.platform === platform));
     const key = `${userId}:${platform}`;
     if (d.syncState[key]) {
       d.syncState[key] = {
@@ -991,5 +1004,356 @@ export class Store {
     s.userStaggerMinutes = num(schedule.userStaggerMinutes, 0, 720, DEFAULT_SCHEDULE.userStaggerMinutes);
     this.persist();
     return this.scheduleSettings();
+  }
+
+  notifySettings() {
+    const n = this.data.settings.notify || {};
+    return {
+      webhook_url: String(n.webhook_url || ''),
+      webhook_type: ['generic', 'wecom', 'dingtalk', 'feishu'].includes(n.webhook_type) ? n.webhook_type : 'generic',
+      weekly_report: !!n.weekly_report,
+      idle_days: Number.isFinite(Number(n.idle_days)) && Number(n.idle_days) >= 1 ? Math.trunc(Number(n.idle_days)) : DEFAULT_NOTIFY.idle_days,
+    };
+  }
+
+  setNotifySettings(notify) {
+    const cur = this.notifySettings();
+    const num = (v, min, max, fb) => {
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < min || n > max) return fb;
+      return Math.trunc(n);
+    };
+    const next = {
+      webhook_url: notify?.webhook_url != null ? String(notify.webhook_url).trim() : cur.webhook_url,
+      webhook_type: notify?.webhook_type != null && ['generic', 'wecom', 'dingtalk', 'feishu'].includes(notify.webhook_type)
+        ? notify.webhook_type : cur.webhook_type,
+      weekly_report: notify?.weekly_report != null ? !!notify.weekly_report : cur.weekly_report,
+      idle_days: notify?.idle_days != null ? num(notify.idle_days, 1, 365, cur.idle_days) : cur.idle_days,
+    };
+    this.data.settings.notify = next;
+    this.persist();
+    return next;
+  }
+
+  themeSettings() {
+    return THEMES.includes(this.data.settings.theme) ? this.data.settings.theme : 'dark';
+  }
+
+  setThemeSettings(theme) {
+    this.data.settings.theme = THEMES.includes(theme) ? theme : 'dark';
+    this.persist();
+    return this.themeSettings();
+  }
+
+  // ---------------------------------------------------------------- 排行榜
+
+  /** 周期内活跃天数：该用户在区间内 dailyCounts 有任意 >0 记录的天数 */
+  _activeDaysInRange(userId, startDay, endDay) {
+    const days = new Set();
+    for (const c of this.data.dailyCounts) {
+      if (c.userId !== userId || c.count <= 0) continue;
+      if (startDay && endDay && (c.day < startDay || c.day > endDay)) continue;
+      days.add(c.day);
+    }
+    return days.size;
+  }
+
+  leaderboard(period = 'week', groupId = null) {
+    const data = this.cards(period);
+    const users = new Map(this.listUsers().map((u) => [u.id, u]));
+    let rows = data.cards;
+    if (groupId) rows = rows.filter((c) => users.get(c.userId)?.groupId === groupId);
+    const ranked = rows.slice().sort((a, b) => b.totalCur - a.totalCur || a.userName.localeCompare(b.userName, 'zh-CN'));
+    const prevOrder = data.period === 'total'
+      ? []
+      : rows.slice().sort((a, b) => b.totalPrev - a.totalPrev || a.userName.localeCompare(b.userName, 'zh-CN')).map((c) => c.userId);
+    const range = data.ranges.cur;
+    return {
+      period: data.period,
+      label: data.label,
+      curLabel: data.curLabel,
+      prevLabel: data.prevLabel,
+      ranges: data.ranges,
+      generated_at: nowEpoch(),
+      rows: ranked.map((c, i) => ({
+        userId: c.userId,
+        userName: c.userName,
+        groupName: c.groupName,
+        rank: i + 1,
+        prev_rank: prevOrder.length ? prevOrder.indexOf(c.userId) + 1 : null,
+        cur: c.totalCur,
+        prev: c.totalPrev,
+        active_days: this._activeDaysInRange(c.userId, range?.[0] ?? null, range?.[1] ?? null),
+        cells: c.cells,
+      })),
+    };
+  }
+
+  // ---------------------------------------------------------------- 团队动态
+
+  /**
+   * 团队动态流：全站「新解题」事件（同一用户同一题仅保留首次 AC）。
+   * 从 submissions 派生，无需持久化。可按用户/分组过滤。
+   */
+  teamFeed(limit = 100, userId = null, groupId = null) {
+    const users = new Map(this.listUsers().map((u) => [u.id, u]));
+    const first = new Map(); // `${userId}\0${problem_key}` -> row
+    for (const s of this.data.submissions) {
+      const u = users.get(s.userId);
+      if (!u) continue;
+      if (userId && s.userId !== userId) continue;
+      if (groupId && u.groupId !== groupId) continue;
+      const key = `${s.userId}\0${s.problem_key}`;
+      const cur = first.get(key);
+      if (!cur || s.epoch_second < cur.epoch_second) first.set(key, s);
+    }
+    const names = new Map([...users.values()].map((u) => [u.id, u.name]));
+    const groups = new Map(this.listGroups().map((g) => [g.id, g.name]));
+    return [...first.values()]
+      .sort((a, b) => b.epoch_second - a.epoch_second)
+      .slice(0, Math.min(Math.max(1, Number(limit) || 100), 500))
+      .map((r) => ({
+        ...r,
+        userName: names.get(r.userId) || r.userId,
+        groupName: users.get(r.userId)?.groupId ? groups.get(users.get(r.userId).groupId) || '未分组' : '未分组',
+      }));
+  }
+
+  // ---------------------------------------------------------------- 掉队预警
+
+  /** 连续 idle_days 天无任何活动的用户（仅统计已绑定账号的用户） */
+  idleUsers() {
+    const cfg = this.notifySettings();
+    const days = cfg.idle_days;
+    const today = todayUtc8();
+    const lastActive = new Map(); // userId -> max day
+    for (const c of this.data.dailyCounts) {
+      if (c.count <= 0) continue;
+      const cur = lastActive.get(c.userId);
+      if (!cur || c.day > cur) lastActive.set(c.userId, c.day);
+    }
+    for (const s of this.data.submissions) {
+      const day = dayUtc8(s.epoch_second);
+      const cur = lastActive.get(s.userId);
+      if (!cur || day > cur) lastActive.set(s.userId, day);
+    }
+    const groups = new Map(this.listGroups().map((g) => [g.id, g.name]));
+    const out = [];
+    for (const u of this.listUsers()) {
+      const bound = Object.values(this.data.accounts[u.id] || {}).some((a) => a && a.account);
+      if (!bound) continue;
+      const last = lastActive.get(u.id) || null;
+      const idleDays = last ? Math.max(0, dayDiff(today, last)) : null;
+      if (idleDays === null || idleDays >= days) {
+        out.push({
+          userId: u.id,
+          userName: u.name,
+          groupName: u.groupId ? groups.get(u.groupId) || '未分组' : '未分组',
+          last_active_day: last,
+          idle_days: idleDays === null ? null : idleDays,
+          threshold_days: days,
+        });
+      }
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------- Rating
+
+  applyRatings(remote, userId) {
+    const d = this.data;
+    d.ratings = d.ratings.filter((r) => !(r.userId === userId && r.platform === remote.platform));
+    for (const r of remote.rows) {
+      d.ratings.push({
+        userId,
+        platform: remote.platform,
+        contest_name: String(r.contest_name || ''),
+        rank: r.rank ?? null,
+        old_rating: r.old_rating ?? null,
+        new_rating: r.new_rating ?? null,
+        epoch_second: r.epoch_second,
+      });
+    }
+    this.persist();
+    return remote.rows.length;
+  }
+
+  ratingHistory(userId, platform = null) {
+    this.getUser(userId);
+    const rows = this.data.ratings
+      .filter((r) => r.userId === userId && (!platform || r.platform === platform))
+      .sort((a, b) => a.epoch_second - b.epoch_second);
+    const latest = {};
+    for (const r of rows) {
+      latest[r.platform] = { rating: r.new_rating ?? r.old_rating ?? null, contest_name: r.contest_name, epoch_second: r.epoch_second };
+    }
+    return { userId, latest, rows };
+  }
+
+  // ---------------------------------------------------------------- 备份
+
+  _backupFiles() {
+    return fs.readdirSync(this.backupDir)
+      .filter((f) => /^oj-insight-[\w.-]+\.json$/.test(f))
+      .sort();
+  }
+
+  createBackup(label = 'manual') {
+    const safeLabel = String(label || 'manual').replace(/[^\w-]/g, '').slice(0, 24) || 'manual';
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const name = `oj-insight-${stamp}-${safeLabel}.json`;
+    const json = JSON.stringify(this.data);
+    JSON.parse(json); // 落盘前校验可解析
+    fs.writeFileSync(path.join(this.backupDir, name), json);
+    const files = this._backupFiles();
+    while (files.length > MAX_BACKUPS) {
+      const oldest = files.shift();
+      try { fs.unlinkSync(path.join(this.backupDir, oldest)); } catch { /* ignore */ }
+    }
+    this.data.settings.last_backup_day = todayUtc8();
+    this.persist();
+    return { name, size: Buffer.byteLength(json), files: files.length };
+  }
+
+  maybeAutoBackup() {
+    const today = todayUtc8();
+    if (this.data.settings.last_backup_day === today) return null;
+    return this.createBackup('auto');
+  }
+
+  listBackups() {
+    return this._backupFiles().map((name) => {
+      let size = 0;
+      let createdAt = null;
+      try {
+        size = fs.statSync(path.join(this.backupDir, name)).size;
+        createdAt = Math.floor(fs.statSync(path.join(this.backupDir, name)).mtimeMs / 1000);
+      } catch { /* ignore */ }
+      return { name, size, createdAt };
+    }).sort((a, b) => (a.name < b.name ? 1 : -1));
+  }
+
+  _backupPath(name) {
+    if (!/^oj-insight-[\w.-]+\.json$/.test(String(name))) throw new Error('备份文件名不合法');
+    const p = path.join(this.backupDir, name);
+    if (!fs.existsSync(p)) throw new Error('备份不存在');
+    return p;
+  }
+
+  restoreBackup(name) {
+    const p = this._backupPath(name);
+    const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.users)) throw new Error('备份文件格式不正确');
+    this.data = parsed;
+    // 补全新版本引入的字段（旧备份可能缺失）
+    if (!Array.isArray(this.data.ratings)) this.data.ratings = [];
+    if (!Array.isArray(this.data.reports)) this.data.reports = [];
+    if (!Array.isArray(this.data.shares)) this.data.shares = [];
+    if (!this.data.settings) this.data.settings = {};
+    if (!this.data.settings.schedule) this.data.settings.schedule = { ...DEFAULT_SCHEDULE };
+    if (!this.data.settings.notify) this.data.settings.notify = { ...DEFAULT_NOTIFY };
+    if (!THEMES.includes(this.data.settings.theme)) this.data.settings.theme = 'dark';
+    this.persist();
+    return this.listBackups().length;
+  }
+
+  deleteBackup(name) {
+    const p = this._backupPath(name);
+    fs.unlinkSync(p);
+    return this.listBackups().length;
+  }
+
+  // ---------------------------------------------------------------- 周报
+
+  saveReport(report) {
+    this.data.reports = this.data.reports || [];
+    this.data.reports.push(report);
+    if (this.data.reports.length > 60) this.data.reports.splice(0, this.data.reports.length - 60);
+    this.persist();
+  }
+
+  lastReportWeekStart() {
+    return this.data.settings.last_report_week_start || null;
+  }
+
+  setLastReportWeekStart(weekStart) {
+    this.data.settings.last_report_week_start = weekStart;
+    this.persist();
+  }
+
+  listReports(limit = 20) {
+    return (this.data.reports || []).slice(-Math.min(Math.max(1, limit), 60)).reverse();
+  }
+
+  getReport(id) {
+    return (this.data.reports || []).find((r) => r.id === id) || null;
+  }
+
+  // ---------------------------------------------------------------- 公开分享
+
+  createShare({ scope, targetId, expiresDays, note }) {
+    if (!['user', 'group'].includes(scope)) throw new Error('scope 必须是 user 或 group');
+    if (scope === 'user') this.getUser(targetId);
+    else if (!this.data.groups.some((g) => g.id === targetId)) throw new Error('分组不存在');
+    const token = crypto.randomBytes(12).toString('hex');
+    const days = Number(expiresDays);
+    this.data.shares.push({
+      token,
+      scope,
+      target_id: targetId,
+      note: String(note || '').slice(0, 60),
+      created_at: nowEpoch(),
+      expires_at: Number.isFinite(days) && days > 0 ? nowEpoch() + Math.trunc(days) * 86400 : null,
+    });
+    this.persist();
+    return this.data.shares[this.data.shares.length - 1];
+  }
+
+  listShares() {
+    return (this.data.shares || []).slice().sort((a, b) => b.created_at - a.created_at);
+  }
+
+  deleteShare(token) {
+    const before = this.data.shares.length;
+    this.data.shares = this.data.shares.filter((s) => s.token !== token);
+    if (this.data.shares.length === before) throw new Error('分享不存在');
+    this.persist();
+  }
+
+  resolveShare(token) {
+    const s = (this.data.shares || []).find((x) => x.token === token);
+    if (!s) return null;
+    if (s.expires_at && nowEpoch() > s.expires_at) return { expired: true, share: s };
+    return { expired: false, share: s };
+  }
+
+  /** 组装分享视图数据（脱敏：不含账号凭据） */
+  shareView(share) {
+    const groups = new Map(this.listGroups().map((g) => [g.id, g.name]));
+    if (share.scope === 'user') {
+      const u = this.getUser(share.target_id);
+      const start = dayUtc8(nowEpoch() - 364 * 86400);
+      const end = todayUtc8();
+      const snap = this.snapshot(u.id, null, start, end, 'activity');
+      const totalSolved = PLATFORMS.reduce((acc, p) => acc + this._platformSolvedLifetime(u.id, p), 0);
+      return {
+        type: 'user',
+        name: u.name,
+        groupName: u.groupId ? groups.get(u.groupId) || '未分组' : '未分组',
+        generated_at: nowEpoch(),
+        range: { start, end },
+        total_solved: totalSolved,
+        snapshot: snap,
+      };
+    }
+    const g = this.data.groups.find((x) => x.id === share.target_id);
+    if (!g) throw new Error('分组不存在');
+    const board = this.leaderboard('week', g.id);
+    return {
+      type: 'group',
+      name: g.name,
+      generated_at: board.generated_at,
+      board,
+    };
   }
 }
