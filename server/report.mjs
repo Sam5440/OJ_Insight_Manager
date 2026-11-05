@@ -97,7 +97,8 @@ export function generateWeeklyReport(store, now = Date.now()) {
   })).filter((s) => s.rows.length), ...(ungrouped.length ? [{ groupId: null, groupName: '未分组', rows: ungrouped.slice().sort(sortByCur) }] : [])];
 
   const idle = store.idleUsers();
-  const feed = store.teamFeed(30, null, null).filter((f) => {
+  // 周报是管理员侧产物（推送到管理员配置的 Webhook），包含全部用户（含仅管理员可见用户）
+  const feed = store.teamFeed(30, null, null, true).filter((f) => {
     const day = dayUtc8(f.epoch_second);
     return day >= start && day <= end;
   });

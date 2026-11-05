@@ -11,6 +11,9 @@ export class SyncError extends Error {
 const syncError = (message) => new SyncError('error', message);
 const syncAuth = (message) => new SyncError('auth_required', message);
 
+// 洛谷「未实名」标记：写入账号的 secret 字段后，同步时跳过该平台并给出提示（不视为错误重试对象）
+const LUOGU_UNVERIFIED_MARK = 'UNVERIFIED_KYC';
+
 const BROWSER_HEADERS = {
   'user-agent':
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/151 Safari/537.36 OJ-Insight/0.2',
@@ -396,6 +399,13 @@ function normalizeDay(raw) {
 async function fetchLuogu(account) {
   const input = account.account.trim();
   if (!input) throw syncError('洛谷用户名/UID 为空');
+  // 洛谷未实名账号无法通过 API 拉取（个人页/练习页一律 403）。
+  // secret 字段带 UNVERIFIED_KYC 标记时：跳过拉取，以"警告"备注标记状态（不算失败、不发起上游请求）。
+  if (account.secret === LUOGU_UNVERIFIED_MARK) {
+    return remote('luogu', input, [], [], null, [], false,
+      ['警告：洛谷账号未实名，平台限制无法拉取数据；完成实名后清除标记即可恢复同步'],
+      0, false, false, []);
+  }
   const [uid, display] = await resolveUid(input);
   const profileText = await getText(
     `https://www.luogu.com.cn/user/${uid}`,

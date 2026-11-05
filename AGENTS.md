@@ -42,16 +42,16 @@ dist/                    # vite 构建产物（gitignore）
 
 ```bash
 npm install                       # 安装前端依赖
-npm run web                       # 构建 + 启动生产服务（默认 :35001，自动开浏览器）
+npm run web                       # 构建 + 启动生产服务（默认 :36315，自动开浏览器）
 npm run server                    # 仅启动后端（复用已有 dist/）
-npm run dev                       # Vite 开发服 :1420（已代理 /api → :35001，需另起 server）
+npm run dev                       # Vite 开发服 :1420（已代理 /api → :36315，需另起 server）
 
 npm run build                     # tsc && vite build —— 提交前必须零错误
 node --check server/index.mjs     # 后端快速语法检查（改哪个查哪个）
 cargo check --manifest-path src-tauri/Cargo.toml   # 动了 src-tauri/ 后必须通过
 ```
 
-调试入口：前台 `http://localhost:35001/#/`，管理后台 `/#/admin`（默认 `admin/qwe123`，可在「安全设置」修改；密码哈希存于数据文件的 `auth` 字段）。
+调试入口：前台 `http://localhost:36315/#/`，管理后台 `/#/admin`（默认 `admin/qwe123`，可在「安全设置」修改；密码哈希存于数据文件的 `auth` 字段）。
 
 ## 数据模型（Web 版）
 
@@ -59,7 +59,7 @@ cargo check --manifest-path src-tauri/Cargo.toml   # 动了 src-tauri/ 后必须
 
 ```text
 groups[]            { id, name, createdAt }
-users[]             { id(u_*), name, groupId|null, createdAt }   // 数组顺序 = 调度错开顺序
+users[]             { id(u_*), name, groupId|null, createdAt, adminOnly? }   // 数组顺序 = 调度错开顺序；adminOnly=仅管理员可见
 accounts{}          [userId][platform] -> { account, secret }
 submissions[]       { userId, platform, submission_id, problem_key, problem_id,
                       problem_name, problem_url, epoch_second, language, difficulty|null }
@@ -137,6 +137,7 @@ POST /api/admin/logout
 
 ### 6. 前端页面与权限
 - 页面集合 `Page = overview|summary|monitor|export|data|settings|about|平台名`；**hash ↔ page 双向同步**（`pageFromHash/hashFromPage`），深链接可用。
+- **默认首页是「全站汇总」**：空 hash / 未知 hash 都落在 `summary`，`hashFromPage('summary') = '#/'`；`overview` 使用深链接 `#/overview`。全站汇总默认周期来自 `settings.summary.defaultPeriod`（当前为 `week`）。
 - `TOOLS` 区（export/data/settings/about）**仅管理员登录可见**：App 挂载时 `verifyAdmin()`（带 Bearer 调 `/api/admin/verify`）决定；未登录访问这些路由渲染 `AdminRequired` 引导页。桌面 Tauri 视为始终管理员。
 - 侧栏 ≤900px 是抽屉（汉堡 `.mobile-topbar` + `.sidebar-backdrop`），选菜单/切用户自动关闭。
 
@@ -147,6 +148,13 @@ POST /api/admin/logout
 ### 8. 弹窗与移动端
 - `TrendModal` 固定 **75vw × 75vh 屏幕正中**；左图右详情；图表每天有透明热区 rect（hover 出 tooltip 显示当日合计+分平台去重数，click 加载右侧当日明细）。
 - 全站已适配移动端：≤900px 抽屉导航、各网格塌缩单列；横向溢出审计方法见下。
+- **≤900px 时 `.topbar` 必须 `flex-wrap: wrap`**（`.topbar > .topbar-actions { width: 100% }` 会把标题列挤塌缩成 0 宽，历史上导致标题一字一行）；`.panel-head` 同样允许换行，`width:100%` 只作用于页面级 topbar 的直接子元素，不要恢复为对全部 `.topbar-actions` 生效。
+
+### 9. 用户可见性（adminOnly，仅管理员可见）
+- 每个 user 可带 `adminOnly: true`（管理后台「用户与绑定 → 编辑用户」勾选，或新建用户时勾选）。开启后该用户对访客完全不可见：不出现在 `/api/users`、全站汇总卡片、最近提交、排行榜、团队动态、`/api/records` CSV，监控队列也不展示其条目；单用户接口（statuses/snapshot/day_detail/user_trend/ratings/sync）对访客统一报 `用户不存在`（不泄露存在性）。
+- **判定方式**：公开接口统一用 `auth.verify(bearerToken(req))` 识别管理员——前端 `req()` 对所有公开接口附带本地管理员 token，管理员登录后可见全部数据。周报（管理员侧产物）与 `store.teamFeed(..., true)` 显式含 adminOnly 用户。
+- 公开分享链接同样受限：adminOnly 用户的 user 分享对访客返回「分享不存在或已被删除」；group 分享的榜单排除 adminOnly 用户。
+- `PUT /api/admin/users` 中 `adminOnly` 字段**缺省时保留原值**（防止旧的纯资料保存把开关重置掉）。
 
 ## 踩坑记录（务必先读再动手）
 

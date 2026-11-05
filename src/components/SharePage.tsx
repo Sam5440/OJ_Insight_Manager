@@ -18,7 +18,7 @@ export default function SharePage({ token }: { token: string }) {
       <small>PUBLIC SHARE · READ ONLY</small>
       <h1>{view ? (view.type === 'user' ? `${view.name} 的刷题数据` : `${view.name} · 分组周榜`) : '公开分享'}</h1>
       <p>只读分享页面 · 不包含任何账号凭据 · 由 OJ Insight Manager 生成</p>
-    </div><div className="brand-mark share-mark"><span /><span /><span /><span /></div></header>
+    </div><div className="brand-mark share-mark" aria-hidden="true">{Array.from({ length: 9 }, (_, i) => <span key={i} />)}</div></header>
     {error && <div className="warning"><AlertTriangle size={16} />{error}</div>}
     {!view && !error && <div className="loading-block">读取中…</div>}
     {view?.type === 'user' && view.snapshot && <>
@@ -83,7 +83,7 @@ function LeaderTable({ rows }: { rows: ShareView['board'] extends null ? never :
   return <div className="leader-table">
     {rows.map((r) => (
       <div className="leader-row" key={r.userId}>
-        <em className={`leader-rank${r.rank <= 3 ? ' top' : ''}`}>{r.rank}</em>
+        <em className={`leader-rank${r.rank <= 3 ? ` r${r.rank}` : ''}`}>{r.rank}</em>
         <strong>{r.userName}</strong>
         <small>{r.groupName}</small>
         <b>{r.cur.toLocaleString()}<i> 题</i></b>

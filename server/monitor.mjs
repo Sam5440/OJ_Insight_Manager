@@ -59,14 +59,19 @@ export function nextRunFor(schedule, userIndex, now = Date.now()) {
   return candidates.find((t) => t > now) || null;
 }
 
-export function monitorSnapshot(store, gate, scheduler) {
-  const users = store.listUsers();
+export function monitorSnapshot(store, gate, scheduler, adminView = false) {
+  // 访客视角隐藏「仅管理员可见」用户的队列条目与计划信息
+  const users = store.listUsers().filter((u) => adminView || !u.adminOnly);
+  const visibleIds = new Set(users.map((u) => u.id));
   const nameOf = new Map(users.map((u) => [u.id, u.name]));
   const schedule = store.scheduleSettings();
-  const activeList = monitor.list().map((e) => ({
-    ...e,
-    lastSuccessAt: store.data.syncState[`${e.userId}:${e.platform}`]?.last_success ?? null,
-  }));
+  const activeList = monitor
+    .list()
+    .filter((e) => visibleIds.has(e.userId))
+    .map((e) => ({
+      ...e,
+      lastSuccessAt: store.data.syncState[`${e.userId}:${e.platform}`]?.last_success ?? null,
+    }));
   // 每个平台的等待/运行列表 + 空闲用户的下次计划刷新
   const byPlatform = {};
   for (const p of PLATFORMS) byPlatform[p] = [];

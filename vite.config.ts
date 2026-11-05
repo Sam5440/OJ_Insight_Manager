@@ -9,7 +9,7 @@ export default defineConfig({
     strictPort: true,
     host: true,
     proxy: {
-      '/api': 'http://localhost:35001',
+      '/api': 'http://localhost:36315',
     },
   },
   envPrefix: ['VITE_', 'TAURI_'],

@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { Activity, BarChart3, CircleHelp, Database, Download, FileText, LayoutDashboard, ListOrdered, Moon, Settings2, ShieldCheck, Sun, Sunset, TrendingUp, Users } from 'lucide-react';
 import { PLATFORM_META, PLATFORM_ORDER } from '../lib/platforms';
 import type { GroupInfo, Platform, ThemeName, UserLite } from '../types';
@@ -25,18 +26,13 @@ export default function Sidebar({ page, onChange, users, groups, currentUserId, 
   const go = (p: Page) => { onChange(p); onClose?.(); };
   const pick = (id: string) => { onChangeUser(id); onClose?.(); };
   const curTheme: ThemeName = theme && THEME_ORDER.includes(theme) ? theme : 'dark';
-  const ThemeIcon = THEME_ICONS[curTheme];
-  const cycleTheme = () => {
-    const next = THEME_ORDER[(THEME_ORDER.indexOf(curTheme) + 1) % THEME_ORDER.length];
-    onChangeTheme?.(next);
-  };
   return (
     <>
       {open && <button className="sidebar-backdrop" onClick={onClose} aria-label="关闭导航" />}
       <aside className={`sidebar${open ? ' open' : ''}`}>
         <div className="brand" onClick={() => go('overview')}>
-          <div className="brand-mark"><span /><span /><span /><span /></div>
-          <div><strong>OJ Insight</strong><small>Competitive Programming Analytics</small></div>
+          <div className="brand-mark" aria-hidden="true">{Array.from({ length: 9 }, (_, i) => <span key={i} />)}</div>
+          <div><strong>OJ Insight</strong><small>competitive programming analytics</small></div>
         </div>
         <div className="user-switcher">
           <Users size={14} />
@@ -46,39 +42,48 @@ export default function Sidebar({ page, onChange, users, groups, currentUserId, 
               if (!members.length) return null;
               return (
                 <optgroup key={g.name} label={g.name}>
-                  {members.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+                  {members.map((u) => <option key={u.id} value={u.id}>{u.name}{u.adminOnly ? ' 🔒' : ''}</option>)}
                 </optgroup>
               );
             })}
           </select>
         </div>
         <nav>
-          <button className={page === 'overview' ? 'active' : ''} onClick={() => go('overview')}><LayoutDashboard size={17} />总览</button>
-          <button className={page === 'summary' ? 'active' : ''} onClick={() => go('summary')}><Users size={17} />全站汇总</button>
-          <button className={page === 'leaderboard' ? 'active' : ''} onClick={() => go('leaderboard')}><ListOrdered size={17} />排行榜</button>
-          <button className={page === 'feed' ? 'active' : ''} onClick={() => go('feed')}><TrendingUp size={17} />团队动态</button>
-          <button className={page === 'monitor' ? 'active' : ''} onClick={() => go('monitor')}><Activity size={17} />监控队列</button>
-          <div className="nav-title">PLATFORMS</div>
+          <button className={page === 'overview' ? 'active' : ''} onClick={() => go('overview')}><LayoutDashboard size={16} />总览</button>
+          <button className={page === 'summary' ? 'active' : ''} onClick={() => go('summary')}><Users size={16} />全站汇总</button>
+          <button className={page === 'leaderboard' ? 'active' : ''} onClick={() => go('leaderboard')}><ListOrdered size={16} />排行榜</button>
+          <button className={page === 'feed' ? 'active' : ''} onClick={() => go('feed')}><TrendingUp size={16} />团队动态</button>
+          <button className={page === 'monitor' ? 'active' : ''} onClick={() => go('monitor')}><Activity size={16} />监控队列</button>
+          <div className="nav-title">platforms</div>
           {PLATFORM_ORDER.map((p) => (
-            <button key={p} className={page === p ? 'active' : ''} onClick={() => go(p)}>
+            <button key={p} className={page === p ? 'active' : ''} style={{ '--marker': PLATFORM_META[p].accent } as CSSProperties} onClick={() => go(p)}>
               <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />{PLATFORM_META[p].name}
             </button>
           ))}
-          <div className="nav-title">TOOLS</div>
-          <button className={page === 'about' ? 'active' : ''} onClick={() => go('about')}><CircleHelp size={17} />关于</button>
+          <div className="nav-title">tools</div>
+          <button className={page === 'about' ? 'active' : ''} onClick={() => go('about')}><CircleHelp size={16} />关于</button>
           {isAdmin && <>
-            <button className={page === 'export' ? 'active' : ''} onClick={() => go('export')}><Download size={17} />导出</button>
-            <button className={page === 'report' ? 'active' : ''} onClick={() => go('report')}><FileText size={17} />报告</button>
-            <button className={page === 'data' ? 'active' : ''} onClick={() => go('data')}><Database size={17} />数据源</button>
-            <button className={page === 'settings' ? 'active' : ''} onClick={() => go('settings')}><Settings2 size={17} />账号绑定</button>
+            <button className={page === 'export' ? 'active' : ''} onClick={() => go('export')}><Download size={16} />导出</button>
+            <button className={page === 'report' ? 'active' : ''} onClick={() => go('report')}><FileText size={16} />报告</button>
+            <button className={page === 'data' ? 'active' : ''} onClick={() => go('data')}><Database size={16} />数据源</button>
+            <button className={page === 'settings' ? 'active' : ''} onClick={() => go('settings')}><Settings2 size={16} />账号绑定</button>
           </>}
         </nav>
         <div className="sidebar-foot">
           <a href="#/admin" onClick={onClose}><ShieldCheck size={13} /> 管理后台</a>
-          {onChangeTheme && <button className="theme-toggle" onClick={cycleTheme} title={`主题：${THEME_LABEL[curTheme]}（点击切换）`}>
-            <ThemeIcon size={13} /> {THEME_LABEL[curTheme]}
-          </button>}
-          <span><BarChart3 size={14} /> Local-first · SQLite</span>
+          {onChangeTheme && (
+            <div className="theme-seg" role="group" aria-label="界面主题">
+              {THEME_ORDER.map((t) => {
+                const Icon = THEME_ICONS[t];
+                return (
+                  <button key={t} className={curTheme === t ? 'active' : ''} title={`主题：${THEME_LABEL[t]}`} aria-label={`主题：${THEME_LABEL[t]}`} onClick={() => onChangeTheme(t)}>
+                    <Icon size={13} />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <span className="foot-note"><BarChart3 size={12} /> local-first · sqlite</span>
         </div>
       </aside>
     </>

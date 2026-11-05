@@ -176,10 +176,15 @@ export class Store {
     return this.data.users.slice().sort((a, b) => a.createdAt - b.createdAt);
   }
 
-  publicUsers() {
+  /** adminView=false（访客视角）时隐藏 adminOnly 用户 */
+  visibleUsers(adminView = false) {
+    return adminView ? this.listUsers() : this.listUsers().filter((u) => !u.adminOnly);
+  }
+
+  publicUsers(adminView = false) {
     return {
       groups: this.listGroups().map((g) => ({ id: g.id, name: g.name })),
-      users: this.listUsers().map((u) => ({ id: u.id, name: u.name, groupId: u.groupId })),
+      users: this.visibleUsers(adminView).map((u) => ({ id: u.id, name: u.name, groupId: u.groupId, adminOnly: !!u.adminOnly })),
     };
   }
 
@@ -218,11 +223,12 @@ export class Store {
       name: u.name,
       groupId: u.groupId ?? null,
       createdAt: u.createdAt,
+      adminOnly: !!u.adminOnly,
       accounts: this.data.accounts[u.id] || {},
     };
   }
 
-  upsertUser({ id, name, groupId }) {
+  upsertUser({ id, name, groupId, adminOnly }) {
     const trimmed = String(name || '').trim();
     if (!trimmed) throw new Error('用户名不能为空');
     if (groupId && !this.data.groups.some((g) => g.id === groupId)) throw new Error('分组不存在');
@@ -230,8 +236,9 @@ export class Store {
       const u = this.getUser(id);
       u.name = trimmed;
       u.groupId = groupId || null;
+      if (adminOnly !== undefined) u.adminOnly = !!adminOnly;
     } else {
-      this.data.users.push({ id: newId('u'), name: trimmed, groupId: groupId || null, createdAt: nowEpoch() });
+      this.data.users.push({ id: newId('u'), name: trimmed, groupId: groupId || null, adminOnly: !!adminOnly, createdAt: nowEpoch() });
     }
     this.persist();
   }
@@ -541,18 +548,23 @@ export class Store {
       );
   }
 
-  recordsWithUser(userId, startDay, endDay) {
+  recordsWithUser(userId, startDay, endDay, adminView = false) {
     const rows = this.getAllSubmissions(userId || null).filter((s) => {
       const day = dayUtc8(s.epoch_second);
       return (!startDay || day >= startDay) && (!endDay || day <= endDay);
     });
-    const names = new Map(this.listUsers().map((u) => [u.id, u.name]));
-    return rows.map((r) => ({ ...r, userName: names.get(r.userId) || r.userId }));
+    const users = new Map(this.listUsers().map((u) => [u.id, u]));
+    const names = new Map([...users.values()].map((u) => [u.id, u.name]));
+    return rows
+      .filter((r) => adminView || users.get(r.userId)?.adminOnly !== true)
+      .map((r) => ({ ...r, userName: names.get(r.userId) || r.userId }));
   }
 
-  summary(limit) {
-    const names = new Map(this.listUsers().map((u) => [u.id, u.name]));
+  summary(limit, adminView = false) {
+    const users = new Map(this.listUsers().map((u) => [u.id, u]));
+    const names = new Map([...users.values()].map((u) => [u.id, u.name]));
     return this.data.submissions
+      .filter((r) => adminView || users.get(r.userId)?.adminOnly !== true)
       .slice()
       .sort((a, b) => b.epoch_second - a.epoch_second)
       .slice(0, limit)
@@ -594,7 +606,7 @@ export class Store {
     return total;
   }
 
-  cards(period = 'week') {
+  cards(period = 'week', adminView = false) {
     const tz8 = (offsetDays = 0) => {
       // 以 UTC+8 的「今天」为基准的日期偏移
       const d = new Date((nowEpoch() + 8 * 3600 + offsetDays * 86400) * 1000);
@@ -641,7 +653,7 @@ export class Store {
       prevLabel = null;
     }
 
-    const users = this.listUsers();
+    const users = this.visibleUsers(adminView);
     const groups = new Map(this.listGroups().map((g) => [g.id, g.name]));
     const cards = users.map((u) => {
       const cells = {};
@@ -1058,8 +1070,8 @@ export class Store {
     return days.size;
   }
 
-  leaderboard(period = 'week', groupId = null) {
-    const data = this.cards(period);
+  leaderboard(period = 'week', groupId = null, adminView = false) {
+    const data = this.cards(period, adminView);
     const users = new Map(this.listUsers().map((u) => [u.id, u]));
     let rows = data.cards;
     if (groupId) rows = rows.filter((c) => users.get(c.userId)?.groupId === groupId);
@@ -1095,12 +1107,13 @@ export class Store {
    * 团队动态流：全站「新解题」事件（同一用户同一题仅保留首次 AC）。
    * 从 submissions 派生，无需持久化。可按用户/分组过滤。
    */
-  teamFeed(limit = 100, userId = null, groupId = null) {
+  teamFeed(limit = 100, userId = null, groupId = null, adminView = false) {
     const users = new Map(this.listUsers().map((u) => [u.id, u]));
     const first = new Map(); // `${userId}\0${problem_key}` -> row
     for (const s of this.data.submissions) {
       const u = users.get(s.userId);
       if (!u) continue;
+      if (!adminView && u.adminOnly) continue;
       if (userId && s.userId !== userId) continue;
       if (groupId && u.groupId !== groupId) continue;
       const key = `${s.userId}\0${s.problem_key}`;
@@ -1327,11 +1340,12 @@ export class Store {
     return { expired: false, share: s };
   }
 
-  /** 组装分享视图数据（脱敏：不含账号凭据） */
-  shareView(share) {
+  /** 组装分享视图数据（脱敏：不含账号凭据）。访客视角下仅管理员可见用户的分享按不存在处理 */
+  shareView(share, adminView = false) {
     const groups = new Map(this.listGroups().map((g) => [g.id, g.name]));
     if (share.scope === 'user') {
       const u = this.getUser(share.target_id);
+      if (u.adminOnly && !adminView) throw new Error('分享不存在或已被删除');
       const start = dayUtc8(nowEpoch() - 364 * 86400);
       const end = todayUtc8();
       const snap = this.snapshot(u.id, null, start, end, 'activity');
@@ -1348,7 +1362,7 @@ export class Store {
     }
     const g = this.data.groups.find((x) => x.id === share.target_id);
     if (!g) throw new Error('分组不存在');
-    const board = this.leaderboard('week', g.id);
+    const board = this.leaderboard('week', g.id, adminView);
     return {
       type: 'group',
       name: g.name,

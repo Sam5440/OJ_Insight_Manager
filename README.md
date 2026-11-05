@@ -229,11 +229,11 @@ npm run web        # 构建前端并启动 Web 服务，自动打开浏览器
 npm run server     # 只启动 Web 服务（复用已有 dist/，配合 npm run dev 使用）
 ```
 
-- Web 服务默认监听 `http://localhost:35001`，数据存放在 `server/data-root/`。
+- Web 服务默认监听 `http://localhost:36315`，数据存放在 `server/data-root/`。
 - 浏览器模式下，页面会通过 `/api/*` 调用内嵌的 Node 后端（同步、存储、快照与导出与桌面版共用同一套逻辑）。
-- 管理后台：访问 `http://localhost:35001/#/admin`（默认 `admin / qwe123`，登录后可修改密码），可管理用户组、用户平台绑定、手动/自动同步与清空数据。
+- 管理后台：访问 `http://localhost:36315/#/admin`（默认 `admin / qwe123`，登录后可修改密码），可管理用户组、用户平台绑定、手动/自动同步与清空数据。
 - 自动同步计划默认每天 00:00 起、每 4 小时执行一次（含 00:00），同一时刻多个用户按顺序错开 10 分钟；均可在后台「同步计划」中自定义。
-- 开发模式：`npm run dev` 启动 Vite（端口 1420），并在 `vite.config.ts` 里把 `/api` 代理到后端 35001。
+- 开发模式：`npm run dev` 启动 Vite（端口 1420），并在 `vite.config.ts` 里把 `/api` 代理到后端 36315。
 - 桌面 Tauri 模式不受影响；检测到 Tauri 环境时前端仍然走 `invoke`（管理员后台与多用户功能仅 Web 模式提供）。
 
 开发模式数据位置：

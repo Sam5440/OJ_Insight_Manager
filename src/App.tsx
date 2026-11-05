@@ -22,17 +22,20 @@ function applyTheme(theme: ThemeName) {
   const t = THEME_ORDER.includes(theme) ? theme : 'dark';
   document.documentElement.dataset.theme = t;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', t === 'dark' ? '#0a0c10' : t === 'light' ? '#f2f5f8' : '#12161a');
+  if (meta) meta.setAttribute('content', t === 'dark' ? '#0a0e13' : t === 'light' ? '#f3f5f7' : '#101317');
 }
 
+// 默认首页是「全站汇总」：空 hash / 未知 hash 都落在 summary；overview 改用 #/overview 深链接
 function pageFromHash(): Page {
   const h = decodeURIComponent(window.location.hash.replace(/^#\/?/, '')).trim();
-  if (!h) return 'overview';
-  return (HASH_PAGES as string[]).includes(h) ? (h as Page) : 'overview';
+  if (!h) return 'summary';
+  return (HASH_PAGES as string[]).includes(h) ? (h as Page) : 'summary';
 }
 
 function hashFromPage(p: Page): string {
-  return p === 'overview' ? '#/' : `#/${p}`;
+  if (p === 'overview') return '#/overview';
+  if (p === 'summary') return '#/';
+  return `#/${p}`;
 }
 
 const emptySnapshot: Snapshot = {
@@ -113,14 +116,21 @@ export default function App() {
 
   const notify = (message: string) => { setToast(message); window.setTimeout(() => setToast(''), 3200); };
 
-  useEffect(() => {
+  // 用户列表跟随管理员登录状态重新拉取：登录后 adminOnly 用户出现，登出后隐藏
+  const loadUsers = useCallback(() => {
     api.users().then(({ groups: g, users: us }) => {
       setGroups(g);
       setUsers(us);
       const saved = localStorage.getItem('oj_current_user');
-      setCurrentUserId((prev) => prev || (saved && us.some((u) => u.id === saved) ? saved : us[0]?.id) || '');
+      setCurrentUserId((prev) => {
+        if (prev && us.some((u) => u.id === prev)) return prev;
+        if (saved && us.some((u) => u.id === saved)) return saved;
+        return us[0]?.id || '';
+      });
     }).catch((e) => notify(String(e)));
   }, []);
+
+  useEffect(() => { loadUsers(); }, [loadUsers, isAdmin]);
 
   useEffect(() => { if (currentUserId) localStorage.setItem('oj_current_user', currentUserId); }, [currentUserId]);
 
@@ -345,12 +355,11 @@ function LeaderboardPage({ groups }: { groups: GroupInfo[] }) {
 }
 
 function LeaderTable({ data }: { data: LeaderboardData }) {
-  const medal = (rank: number) => (rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : null);
   return <div className="leader-table">
     {data.rows.map((r) => {
       const move = r.prev_rank != null ? r.prev_rank - r.rank : null;
       return <div className="leader-row" key={r.userId}>
-        <em className={`leader-rank${r.rank <= 3 ? ' top' : ''}`}>{medal(r.rank) || r.rank}</em>
+        <em className={`leader-rank${r.rank <= 3 ? ` r${r.rank}` : ''}`}>{r.rank}</em>
         <strong>{r.userName}</strong>
         <small>{r.groupName}</small>
         {move != null && move !== 0 && <em className={`leader-move${move > 0 ? ' up' : ' down'}`}>{move > 0 ? `▲${move}` : `▼${-move}`}</em>}
@@ -570,7 +579,7 @@ function SummaryPage() {
     <header className="topbar">
       <div><small>ALL USERS · RECENT</small><h1>全站汇总</h1><p>全部用户做题卡片与最近提交记录，每分钟自动刷新{updatedAt ? ` · 上次更新 ${new Date(updatedAt).toLocaleTimeString('zh-CN', { hour12: false })}` : ''}。</p></div>
       <div className="topbar-actions">
-        <div className="segmented seg-inline">{PERIODS.map((p) => <button key={p.value} className={period === p.value ? 'active' : ''} onClick={() => setPeriod(p.value)}>{p.label}</button>)}</div>
+        <div className="segmented seg-inline sum-period-seg">{PERIODS.map((p) => <button key={p.value} className={period === p.value ? 'active' : ''} onClick={() => setPeriod(p.value)}>{p.label}</button>)}</div>
         <button className="primary" onClick={() => load()} disabled={loading || period == null}><RefreshCw size={16} className={loading ? 'spin' : ''} />刷新</button>
       </div>
     </header>
@@ -780,7 +789,7 @@ function AboutPage(){
   const[update,setUpdate]=useState<Awaited<ReturnType<typeof api.checkForUpdates>>|null>(null);const[checking,setChecking]=useState(false);const[error,setError]=useState('');
   const check=async()=>{setChecking(true);setError('');try{setUpdate(await api.checkForUpdates());}catch(e){setError(String(e));}finally{setChecking(false);}};
   return <><header className="topbar"><div><small>ABOUT</small><h1>关于 OJ Insight</h1><p>统一整理与呈现多个 Online Judge 的训练数据。</p></div></header>
-  <section className="panel about-card"><div className="about-mark">OI</div><h2>OJ Insight Manager</h2><p>版本 0.2.0 · 多用户群组管理版（基于 Whalica/OJ_Insight v0.2.0 二次开发）</p>{update?<div className={update.updateAvailable?'update-state available':'update-state'}><strong>{update.updateAvailable?`发现新版本 · v${update.latestVersion}`:'当前已是最新版本'}</strong>{update.updateAvailable&&<button onClick={()=>api.openExternal(update.releaseUrl)}>查看发布页 <ExternalLink size={14}/></button>}</div>:<button className="primary" onClick={check} disabled={checking}><RefreshCw size={15} className={checking?'spin':''}/>{checking?'正在检查…':'检查更新'}</button>}{error&&<div className="warning"><AlertTriangle size={15}/>{error}</div>}
+  <section className="panel about-card"><div className="about-mark" aria-hidden="true">{Array.from({ length: 9 }, (_, i) => <span key={i} />)}</div><h2>OJ Insight Manager</h2><p>版本 0.2.0 · 多用户群组管理版（基于 Whalica/OJ_Insight v0.2.0 二次开发）</p>{update?<div className={update.updateAvailable?'update-state available':'update-state'}><strong>{update.updateAvailable?`发现新版本 · v${update.latestVersion}`:'当前已是最新版本'}</strong>{update.updateAvailable&&<button onClick={()=>api.openExternal(update.releaseUrl)}>查看发布页 <ExternalLink size={14}/></button>}</div>:<button className="primary" onClick={check} disabled={checking}><RefreshCw size={15} className={checking?'spin':''}/>{checking?'正在检查…':'检查更新'}</button>}{error&&<div className="warning"><AlertTriangle size={15}/>{error}</div>}
   <div className="about-repos">
     <button className="about-repo" onClick={()=>api.openExternal('https://github.com/sam5440/OJ_Insight_Manager')}>
       <span className="repo-tag current">当前运行版本 · 本项目</span>

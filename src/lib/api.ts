@@ -21,10 +21,15 @@ import type {
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  // 公开接口也附带管理员 token：已登录管理员可以看到 adminOnly 用户的完整数据
+  const adminToken = localStorage.getItem('oj_admin_token');
   const res = await fetch(path, {
     method,
     cache: 'no-store',
-    headers: body !== undefined ? { 'content-type': 'application/json' } : undefined,
+    headers: {
+      ...(adminToken ? { authorization: `Bearer ${adminToken}` } : {}),
+      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+    },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (!res.ok) {
@@ -245,8 +250,8 @@ export const adminApi = {
   overview: () => adminReq<AdminOverview>('GET', '/api/admin/overview'),
   upsertGroup: (id: string | null, name: string) => adminReq<GroupInfo[]>('PUT', '/api/admin/groups', { id, name }),
   deleteGroup: (id: string) => adminReq<GroupInfo[]>('DELETE', `/api/admin/groups/${id}`),
-  upsertUser: (id: string | null, name: string, groupId: string | null) =>
-    adminReq<AdminOverview['users']>('PUT', '/api/admin/users', { id, name, groupId }),
+  upsertUser: (id: string | null, name: string, groupId: string | null, adminOnly?: boolean) =>
+    adminReq<AdminOverview['users']>('PUT', '/api/admin/users', { id, name, groupId, ...(adminOnly !== undefined ? { adminOnly } : {}) }),
   deleteUser: (id: string) => adminReq<AdminOverview['users']>('DELETE', `/api/admin/users/${id}`),
   saveAccount: (userId: string, platform: Platform, account: string, secret: string) =>
     adminReq<unknown>('PUT', `/api/admin/users/${userId}/accounts`, { platform, account, secret }),

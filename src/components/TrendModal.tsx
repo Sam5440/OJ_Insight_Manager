@@ -165,22 +165,23 @@ function TrendChart({ points, hoverIdx, selectedDay, onHover, onSelect }: {
         </div>
       )}
       <svg viewBox={`0 0 ${W} ${H}`} className="trend-svg">
-        <line x1={pad.l} y1={pad.t + ih} x2={W - pad.r} y2={pad.t + ih} stroke="#232b34" />
-        <line x1={pad.l} y1={pad.t} x2={pad.l} y2={pad.t + ih} stroke="#232b34" />
+        <line x1={pad.l} y1={pad.t + ih} x2={W - pad.r} y2={pad.t + ih} className="trend-axis" />
+        <line x1={pad.l} y1={pad.t} x2={pad.l} y2={pad.t + ih} className="trend-axis" />
         {[0.5, 1].map((f) => (
-          <line key={f} x1={pad.l} y1={pad.t + f * ih} x2={W - pad.r} y2={pad.t + f * ih} stroke="#161c23" strokeDasharray="3 4" />
+          <line key={f} x1={pad.l} y1={pad.t + f * ih} x2={W - pad.r} y2={pad.t + f * ih} className="trend-gline" />
         ))}
-        <text x={4} y={pad.t + 9} fill="#5f6a75" fontSize="9">{max}</text>
-        <text x={4} y={pad.t + ih / 2} fill="#5f6a75" fontSize="9">{Math.round(max / 2)}</text>
-        <text x={4} y={pad.t + ih} fill="#5f6a75" fontSize="9">0</text>
-        <path d={area} fill="rgba(88,210,129,.13)" />
-        <path d={line} fill="none" stroke="#58d281" strokeWidth="1.7" />
+        <text x={4} y={pad.t + 9} className="rating-tick">{max}</text>
+        <text x={4} y={pad.t + ih / 2} className="rating-tick">{Math.round(max / 2)}</text>
+        <text x={4} y={pad.t + ih} className="rating-tick">0</text>
+        <path d={area} className="trend-area" />
+        <path d={line} className="trend-line" />
         {/* 每天的热区：悬停显示 tooltip、点击选中 */}
         {points.map((p, i) => (
           <rect
             key={p.day}
             x={pad.l + step * i} y={pad.t} width={step} height={ih}
-            fill={p.day === selectedDay ? 'rgba(88,210,129,.08)' : 'transparent'}
+            fill={p.day === selectedDay ? 'currentColor' : 'transparent'}
+            className={p.day === selectedDay ? 'trend-selrect' : undefined}
             onMouseEnter={() => onHover(i)}
             onClick={() => onSelect(p.day)}
             style={{ cursor: 'pointer' }}
@@ -189,14 +190,14 @@ function TrendChart({ points, hoverIdx, selectedDay, onHover, onSelect }: {
         {points.map((p, i) =>
           i % dotEvery === 0 || p.day === selectedDay ? (
             <circle key={p.day} cx={x(i)} cy={y(p.count)} r={p.day === selectedDay ? 3.6 : 2.3}
-              fill={p.day === selectedDay ? '#8ff0ae' : '#58d281'} style={{ pointerEvents: 'none' }} />
+              className={p.day === selectedDay ? 'trend-dot sel' : 'trend-dot'} style={{ pointerEvents: 'none' }} />
           ) : null
         )}
         {hoverIdx != null && (
-          <line x1={x(hoverIdx)} y1={pad.t} x2={x(hoverIdx)} y2={pad.t + ih} stroke="#58d281" strokeWidth="0.8" opacity=".55" style={{ pointerEvents: 'none' }} />
+          <line x1={x(hoverIdx)} y1={pad.t} x2={x(hoverIdx)} y2={pad.t + ih} className="trend-hoverline" style={{ pointerEvents: 'none' }} />
         )}
         {ticks.map((i) => (
-          <text key={i} x={Math.min(W - 20, Math.max(pad.l, x(i)))} y={H - 7} fill="#5f6a75" fontSize="9"
+          <text key={i} x={Math.min(W - 20, Math.max(pad.l, x(i)))} y={H - 7} className="rating-tick"
             textAnchor={i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle'}>
             {points[i]?.day.slice(5)}
           </text>

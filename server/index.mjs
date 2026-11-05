@@ -20,7 +20,7 @@ const flag = (name, fallback) => {
   const i = args.indexOf(name);
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 };
-const PORT = Number(flag('--port', process.env.PORT || '35001'));
+const PORT = Number(flag('--port', process.env.PORT || '36315'));
 const STATIC_DIR = path.resolve(ROOT, flag('--static', 'dist'));
 const OPEN_BROWSER = args.includes('--open') || process.env.OJ_OPEN === '1';
 
@@ -143,16 +143,28 @@ async function checkUpdates(res) {
 
 // ------------------------------------------------------------------ routing
 
+// 公开接口在携带有效管理员 Bearer token 时返回完整数据（含 adminOnly 用户），否则按访客视角过滤
+const isAdminReq = (req) => auth.verify(bearerToken(req));
+
+/** 取用户并在「仅管理员可见」用户上对访客统一按不存在处理（不泄露该用户存在与否） */
+function requireVisibleUser(userId, adminView) {
+  const u = store.getUser(String(userId || ''));
+  if (u.adminOnly && !adminView) throw new Error('用户不存在');
+  return u;
+}
+
 async function handlePublic(req, res, urlPath, query, body) {
+  const adminView = isAdminReq(req);
   switch (`${req.method} ${urlPath}`) {
     case 'GET /api/health':
       return ok(res, { ok: true, scheduler: { running: true, enabled: store.scheduleSettings().enabled, sync_all_remaining: scheduler.syncAllRemaining } });
     case 'GET /api/storage_info':
       return ok(res, store.storageInfo());
     case 'GET /api/users':
-      return ok(res, store.publicUsers());
+      return ok(res, store.publicUsers(adminView));
     case 'GET /api/statuses': {
       try {
+        requireVisibleUser(query.get('userId'), adminView);
         return ok(res, store.statuses(String(query.get('userId') || '')));
       } catch (e) {
         return fail(res, 400, e.message);
@@ -160,6 +172,7 @@ async function handlePublic(req, res, urlPath, query, body) {
     }
     case 'POST /api/snapshot': {
       try {
+        requireVisibleUser(body.userId, adminView);
         return ok(res, store.snapshot(String(body.userId || ''), body.platform || null, body.startDay || null, body.endDay || null, body.metric));
       } catch (e) {
         return fail(res, 400, e.message);
@@ -167,6 +180,7 @@ async function handlePublic(req, res, urlPath, query, body) {
     }
     case 'POST /api/day_detail': {
       try {
+        requireVisibleUser(body.userId, adminView);
         return ok(res, store.dayDetail(body.day, String(body.userId || ''), body.platform || null));
       } catch (e) {
         return fail(res, 400, e.message);
@@ -174,27 +188,28 @@ async function handlePublic(req, res, urlPath, query, body) {
     }
     case 'GET /api/records': {
       try {
-        return ok(res, store.recordsWithUser(query.get('userId') || null, query.get('start') || null, query.get('end') || null));
+        return ok(res, store.recordsWithUser(query.get('userId') || null, query.get('start') || null, query.get('end') || null, adminView));
       } catch (e) {
         return fail(res, 400, e.message);
       }
     }
     case 'GET /api/summary':
-      return ok(res, store.summary(Math.min(Number(query.get('limit')) || 200, 1000)));
+      return ok(res, store.summary(Math.min(Number(query.get('limit')) || 200, 1000), adminView));
     case 'GET /api/leaderboard':
       try {
-        return ok(res, store.leaderboard(String(query.get('period') || 'week'), query.get('groupId') || null));
+        return ok(res, store.leaderboard(String(query.get('period') || 'week'), query.get('groupId') || null, adminView));
       } catch (e) {
         return fail(res, 400, e.message);
       }
     case 'GET /api/team_feed':
       try {
-        return ok(res, store.teamFeed(Number(query.get('limit')) || 100, query.get('userId') || null, query.get('groupId') || null));
+        return ok(res, store.teamFeed(Number(query.get('limit')) || 100, query.get('userId') || null, query.get('groupId') || null, adminView));
       } catch (e) {
         return fail(res, 400, e.message);
       }
     case 'GET /api/ratings':
       try {
+        requireVisibleUser(query.get('userId'), adminView);
         return ok(res, store.ratingHistory(String(query.get('userId') || ''), query.get('platform') || null));
       } catch (e) {
         return fail(res, 400, e.message);
@@ -209,14 +224,16 @@ async function handlePublic(req, res, urlPath, query, body) {
       }
     case 'GET /api/user_trend':
       try {
+        requireVisibleUser(query.get('userId'), adminView);
         return ok(res, store.userTrend(String(query.get('userId') || ''), Number(query.get('days')) || 30));
       } catch (e) {
         return fail(res, 400, e.message);
       }
     case 'GET /api/monitor':
-      return ok(res, monitorSnapshot(store, gate, scheduler));
+      return ok(res, monitorSnapshot(store, gate, scheduler, adminView));
     case 'POST /api/sync': {
       try {
+        requireVisibleUser(body.userId, adminView);
         return ok(res, await syncOne(String(body.userId || ''), String(body.platform || ''), !!body.full));
       } catch (e) {
         return fail(res, 500, e.message);
@@ -246,7 +263,7 @@ async function handlePublic(req, res, urlPath, query, body) {
     if (!resolved) return fail(res, 404, '分享不存在或已被删除');
     if (resolved.expired) return fail(res, 410, '分享链接已过期');
     try {
-      return ok(res, store.shareView(resolved.share));
+      return ok(res, store.shareView(resolved.share, adminView));
     } catch (e) {
       return fail(res, 400, e.message);
     }

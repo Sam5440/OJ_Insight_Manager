@@ -37,7 +37,7 @@ function Login({ onOk }: { onOk: () => void }) {
   return (
     <div className="admin-shell">
       <div className="admin-login">
-        <div className="admin-login-mark"><ShieldCheck size={22} /></div>
+        <div className="admin-login-mark" aria-hidden="true">{Array.from({ length: 9 }, (_, i) => <span key={i} />)}</div>
         <h1>OJ Insight 管理后台</h1>
         <p className="muted">登录后可管理用户组、用户与平台绑定、自动同步计划。</p>
         <label>用户名<input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" /></label>
@@ -118,7 +118,7 @@ function UsersTab({ overview, reload }: { overview: AdminOverview; reload: () =>
             const idle = idleMap.get(u.id);
             return (
               <button key={u.id} className={selected?.id === u.id ? 'active' : ''} onClick={() => setSelectedId(u.id)}>
-                <strong>{u.name}{idle && <em className="idle-badge" title={idle.idle_days === null ? '从未同步过数据' : `已 ${idle.idle_days} 天无活动`}>{idle.idle_days === null ? '从未同步' : `${idle.idle_days} 天未活跃`}</em>}</strong>
+                <strong>{u.name}{u.adminOnly && <em className="private-badge" title="仅管理员登录后可见">仅管理员</em>}{idle && <em className="idle-badge" title={idle.idle_days === null ? '从未同步过数据' : `已 ${idle.idle_days} 天无活动`}>{idle.idle_days === null ? '从未同步' : `${idle.idle_days} 天未活跃`}</em>}</strong>
                 <small>{groupNameOf(overview, u.groupId)} · {Object.values(u.accounts || {}).filter((a) => a.account).length} 个平台</small>
               </button>
             );
@@ -134,11 +134,12 @@ function UsersTab({ overview, reload }: { overview: AdminOverview; reload: () =>
 function NewUserForm({ overview, reload }: { overview: AdminOverview; reload: () => Promise<void> }) {
   const [name, setName] = useState('');
   const [groupId, setGroupId] = useState<string>('');
+  const [adminOnly, setAdminOnly] = useState(false);
   const [busy, setBusy] = useState(false);
   const add = async () => {
     if (!name.trim()) return;
     setBusy(true);
-    try { await adminApi.upsertUser(null, name.trim(), groupId || null); setName(''); await reload(); }
+    try { await adminApi.upsertUser(null, name.trim(), groupId || null, adminOnly); setName(''); await reload(); }
     finally { setBusy(false); }
   };
   return (
@@ -148,6 +149,10 @@ function NewUserForm({ overview, reload }: { overview: AdminOverview; reload: ()
         <option value="">未分组</option>
         {overview.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
       </select>
+      <label className="toggle-row admin-only-toggle" title="仅管理员登录后可见">
+        <input type="checkbox" checked={adminOnly} onChange={(e) => setAdminOnly(e.target.checked)} />
+        <span>仅管理员可见</span>
+      </label>
       <button className="btn-ghost" onClick={add} disabled={busy || !name.trim()}><Plus size={14} />添加用户</button>
     </div>
   );
@@ -156,6 +161,7 @@ function NewUserForm({ overview, reload }: { overview: AdminOverview; reload: ()
 function UserEditor({ user, overview, reload }: { user: NonNullable<AdminOverview['users'][number]>; overview: AdminOverview; reload: () => Promise<void> }) {
   const [name, setName] = useState(user.name);
   const [groupId, setGroupId] = useState(user.groupId || '');
+  const [adminOnly, setAdminOnly] = useState(!!user.adminOnly);
   const [bindings, setBindings] = useState<Record<string, { account: string; secret: string }>>(() => {
     const next: Record<string, { account: string; secret: string }> = {};
     for (const p of PLATFORM_ORDER) next[p] = { account: user.accounts?.[p]?.account || '', secret: user.accounts?.[p]?.secret || '' };
@@ -172,7 +178,7 @@ function UserEditor({ user, overview, reload }: { user: NonNullable<AdminOvervie
   const [syncing, setSyncing] = useState(false);
 
   // 某行的输入与服务器不一致时视为「未保存」，用于高亮提示。
-  const profileDirty = name.trim() !== user.name || (groupId || null) !== (user.groupId ?? null);
+  const profileDirty = name.trim() !== user.name || (groupId || null) !== (user.groupId ?? null) || adminOnly !== !!user.adminOnly;
   const isDirty = (p: Platform) =>
     (user.accounts?.[p]?.account || '') !== bindings[p].account ||
     (user.accounts?.[p]?.secret || '') !== bindings[p].secret;
@@ -181,7 +187,7 @@ function UserEditor({ user, overview, reload }: { user: NonNullable<AdminOvervie
   const say = (text: string, ok = true) => { setMsg({ text, ok }); window.setTimeout(() => setMsg(null), 3600); };
 
   const saveProfile = async () => {
-    try { await adminApi.upsertUser(user.id, name.trim(), groupId || null); say('资料已保存'); await reload(); }
+    try { await adminApi.upsertUser(user.id, name.trim(), groupId || null, adminOnly); say('资料已保存'); await reload(); }
     catch (e) { say(errText(e), false); }
   };
   const saveBinding = async (platform: Platform) => {
@@ -196,7 +202,7 @@ function UserEditor({ user, overview, reload }: { user: NonNullable<AdminOvervie
     try {
       if (!name.trim()) throw new Error('用户名不能为空');
       // 先保存用户名/分组，再保存全部平台绑定——一个按钮搞定。
-      if (profileDirty) await adminApi.upsertUser(user.id, name.trim(), groupId || null);
+      if (profileDirty) await adminApi.upsertUser(user.id, name.trim(), groupId || null, adminOnly);
       for (const p of PLATFORM_ORDER) {
         await adminApi.saveAccount(user.id, p, bindings[p].account, bindings[p].secret);
       }
@@ -252,6 +258,10 @@ function UserEditor({ user, overview, reload }: { user: NonNullable<AdminOvervie
           <option value="">未分组</option>
           {overview.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
         </select></label>
+        <label className="toggle-row admin-only-toggle" title="开启后：该用户不出现在排行榜、全站汇总、团队动态、提交记录等任何公开页面，只有管理员登录后可以查看其全部数据">
+          <input type="checkbox" checked={adminOnly} onChange={(e) => setAdminOnly(e.target.checked)} />
+          <span>仅管理员登录后可见{adminOnly ? '（已开启）' : ''}</span>
+        </label>
         <div className="admin-profile-actions">
           <button className="btn-ghost" onClick={saveProfile}><Save size={14} />保存资料</button>
           <button className="btn-ghost danger" onClick={removeUser}><Trash2 size={14} />删除用户</button>
@@ -700,7 +710,7 @@ function SharePanel({ overview }: { overview: AdminOverview }) {
       <select value={targetId} onChange={(e) => setTargetId(e.target.value)}>
         <option value="">选择{scope === 'user' ? '用户' : '分组'}…</option>
         {scope === 'user'
-          ? overview.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)
+          ? overview.users.map((u) => <option key={u.id} value={u.id}>{u.name}{u.adminOnly ? '（仅管理员可见，分享链接对外无效）' : ''}</option>)
           : overview.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
       </select>
       <input type="number" min={0} placeholder="有效天数（0=永久）" value={expiresDays} onChange={(e) => setExpiresDays(e.target.value)} style={{ maxWidth: 150 }} />
