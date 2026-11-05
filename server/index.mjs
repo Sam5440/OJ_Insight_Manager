@@ -7,9 +7,10 @@ import { Store } from './store.mjs';
 import { Auth, bearerToken } from './auth.mjs';
 import { Scheduler } from './scheduler.mjs';
 import { Monitor, monitor, monitorSnapshot } from './monitor.mjs';
-import { fetchPlatform, SyncError } from './sync.mjs';
+import { fetchPlatform, fetchRatingHistory, SyncError } from './sync.mjs';
 import { gate } from './gate.mjs';
 import { PLATFORMS } from './util.mjs';
+import { generateWeeklyReport, reportToText, pushWebhook, weekStartUtc8 } from './report.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
@@ -23,7 +24,7 @@ const PORT = Number(flag('--port', process.env.PORT || '35001'));
 const STATIC_DIR = path.resolve(ROOT, flag('--static', 'dist'));
 const OPEN_BROWSER = args.includes('--open') || process.env.OJ_OPEN === '1';
 
-const store = new Store({ rootDir: path.join(__dirname, 'data-root') });
+const store = new Store({ rootDir: process.env.OJ_DATA_ROOT || path.join(__dirname, 'data-root') });
 const auth = new Auth(store);
 
 async function syncOne(userId, platform, full, tag = '') {
@@ -45,6 +46,14 @@ async function syncOne(userId, platform, full, tag = '') {
       const remote = await fetchPlatform(platform, account, full, cursor);
       const { inserted, updated } = store.applyRemote(remote, userId);
       store.logEvent(platform, `sync completed inserted=${inserted} updated=${updated}`, account.secret, tag);
+      // Rating 历史独立抓取：失败只记日志，不阻塞主同步
+      try {
+        const rh = await fetchRatingHistory(platform, account);
+        store.applyRatings(rh, userId);
+        store.logEvent(platform, `rating history updated rows=${rh.rows.length}`, account.secret, tag);
+      } catch (re) {
+        store.logEvent(platform, `rating fetch skipped: ${re.message}`, account.secret, tag);
+      }
       return {
         platform,
         inserted,
@@ -172,8 +181,26 @@ async function handlePublic(req, res, urlPath, query, body) {
     }
     case 'GET /api/summary':
       return ok(res, store.summary(Math.min(Number(query.get('limit')) || 200, 1000)));
+    case 'GET /api/leaderboard':
+      try {
+        return ok(res, store.leaderboard(String(query.get('period') || 'week'), query.get('groupId') || null));
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+    case 'GET /api/team_feed':
+      try {
+        return ok(res, store.teamFeed(Number(query.get('limit')) || 100, query.get('userId') || null, query.get('groupId') || null));
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+    case 'GET /api/ratings':
+      try {
+        return ok(res, store.ratingHistory(String(query.get('userId') || ''), query.get('platform') || null));
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
     case 'GET /api/public_settings':
-      return ok(res, { summaryDefaultPeriod: store.summarySettings().defaultPeriod });
+      return ok(res, { summaryDefaultPeriod: store.summarySettings().defaultPeriod, theme: store.themeSettings() });
     case 'GET /api/cards':
       try {
         return ok(res, store.cards(String(query.get('period') || 'week')));
@@ -210,16 +237,32 @@ async function handlePublic(req, res, urlPath, query, body) {
       return ok(res, null);
     }
     default:
-      return fail(res, 404, `未知接口：${req.method} ${urlPath}`);
+      break;
   }
+  // 公开分享（只读、脱敏、带过期时间）
+  const shareMatch = /^\/api\/share\/([\w-]+)$/.exec(urlPath);
+  if (req.method === 'GET' && shareMatch) {
+    const resolved = store.resolveShare(shareMatch[1]);
+    if (!resolved) return fail(res, 404, '分享不存在或已被删除');
+    if (resolved.expired) return fail(res, 410, '分享链接已过期');
+    try {
+      return ok(res, store.shareView(resolved.share));
+    } catch (e) {
+      return fail(res, 400, e.message);
+    }
+  }
+  return fail(res, 404, `未知接口：${req.method} ${urlPath}`);
 }
 
 async function handleAdmin(req, res, urlPath, query, body) {
-  // 登录接口无需 token
+  // 登录接口无需 token（内置失败锁定，见 auth.mjs）
   if (req.method === 'POST' && urlPath === '/api/admin/login') {
-    const token = auth.login(String(body.username || ''), String(body.password || ''));
-    if (!token) return fail(res, 401, '用户名或密码错误');
-    return ok(res, { token, username: body.username });
+    const r = auth.login(String(body.username || ''), String(body.password || ''));
+    if (!r.ok) {
+      if (r.lockedForMs) return fail(res, 429, `${r.error}，请 ${Math.max(1, Math.ceil(r.lockedForMs / 60000))} 分钟后再试`);
+      return fail(res, 401, r.remaining != null && r.remaining <= 2 ? `${r.error}（剩余 ${r.remaining} 次尝试机会）` : r.error);
+    }
+    return ok(res, { token: r.token, username: body.username });
   }
 
   const token = bearerToken(req);
@@ -236,7 +279,9 @@ async function handleAdmin(req, res, urlPath, query, body) {
         username: store.data.auth.username,
         groups: store.listGroups(),
         users: store.listUsers().map((u) => store.adminUser(u)),
-        settings: { schedule: store.scheduleSettings(), summary: store.summarySettings() },
+        settings: { schedule: store.scheduleSettings(), summary: store.summarySettings(), notify: store.notifySettings(), theme: store.themeSettings() },
+        idle: store.idleUsers(),
+        backups_count: store.listBackups().length,
       });
     default:
       break;
@@ -273,7 +318,59 @@ async function handleAdmin(req, res, urlPath, query, body) {
       const out = {};
       if (body.schedule) out.schedule = store.setScheduleSettings(body.schedule);
       if (body.summary) out.summary = store.setSummarySettings(body.summary);
+      if (body.notify) out.notify = store.setNotifySettings(body.notify);
+      if (body.theme) out.theme = store.setThemeSettings(body.theme);
       return ok(res, out);
+    }
+    if (req.method === 'GET' && urlPath === '/api/admin/backups') {
+      return ok(res, { backups: store.listBackups(), max: 20 });
+    }
+    if (req.method === 'POST' && urlPath === '/api/admin/backups') {
+      return ok(res, store.createBackup('manual'));
+    }
+    if ((m = /^\/api\/admin\/backups\/([\w.-]+)\/restore$/.exec(urlPath)) && req.method === 'POST') {
+      const count = store.restoreBackup(decodeURIComponent(m[1]));
+      return ok(res, { restored: true, backups: count });
+    }
+    if ((m = /^\/api\/admin\/backups\/([\w.-]+)$/.exec(urlPath)) && req.method === 'DELETE') {
+      const count = store.deleteBackup(decodeURIComponent(m[1]));
+      return ok(res, { deleted: true, backups: count });
+    }
+    if (req.method === 'GET' && urlPath === '/api/admin/reports') {
+      return ok(res, store.listReports(Number(query.get('limit')) || 20));
+    }
+    if (req.method === 'POST' && urlPath === '/api/admin/reports/generate') {
+      const report = generateWeeklyReport(store);
+      store.saveReport(report);
+      // 标记本周已生成，避免自动任务本周一重复生成
+      store.setLastReportWeekStart(weekStartUtc8());
+      return ok(res, report);
+    }
+    if ((m = /^\/api\/admin\/reports\/([\w-]+)\/push$/.exec(urlPath)) && req.method === 'POST') {
+      const report = store.getReport(m[1]);
+      if (!report) return fail(res, 404, '周报不存在');
+      await pushWebhook(store, reportToText(report));
+      return ok(res, { pushed: true });
+    }
+    if (req.method === 'POST' && urlPath === '/api/admin/webhook_test') {
+      await pushWebhook(store, `OJ Insight 测试消息 · ${new Date().toLocaleString('zh-CN', { hour12: false })}`);
+      return ok(res, { pushed: true });
+    }
+    if (req.method === 'GET' && urlPath === '/api/admin/shares') {
+      return ok(res, store.listShares());
+    }
+    if (req.method === 'POST' && urlPath === '/api/admin/shares') {
+      const share = store.createShare({
+        scope: String(body.scope || ''),
+        targetId: String(body.target_id || ''),
+        expiresDays: body.expires_days,
+        note: body.note,
+      });
+      return ok(res, share);
+    }
+    if ((m = /^\/api\/admin\/shares\/([\w-]+)$/.exec(urlPath)) && req.method === 'DELETE') {
+      store.deleteShare(m[1]);
+      return ok(res, store.listShares());
     }
     if (req.method === 'POST' && urlPath === '/api/admin/password') {
       store.changePassword(String(body.oldPassword || ''), String(body.newPassword || ''));

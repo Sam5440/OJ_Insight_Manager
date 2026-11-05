@@ -1,4 +1,5 @@
-import { sleep } from './util.mjs';
+import { sleep, todayUtc8 } from './util.mjs';
+import { generateWeeklyReport, reportToText, pushWebhook } from './report.mjs';
 
 const TICK_MS = 30 * 1000;
 const MAX_LAG_MS = 30 * 60 * 1000;
@@ -70,6 +71,33 @@ export class Scheduler {
       const slotMs = Number(key.split(':')[0]);
       if (Number.isFinite(slotMs) && now - slotMs > 48 * 3600 * 1000) this.executed.delete(key);
     }
+    this.maintenance(now).catch(() => {});
+  }
+
+  /** 每日自动备份 + 每周周报生成/推送（周一第一次 tick 且过了起始槽位后触发） */
+  async maintenance(now = Date.now()) {
+    // 每日自动备份（滚动保留最近 20 份）
+    try {
+      this.store.maybeAutoBackup();
+    } catch { /* 备份失败不影响主流程 */ }
+
+    // 每周周报：周一、已过当日起始槽位小时，且本周尚未生成
+    const cfg = this.store.notifySettings();
+    if (!cfg.weekly_report) return;
+    const today = todayUtc8();
+    const weekStart = weekStartUtc8(now);
+    if (this.store.lastReportWeekStart() === weekStart) return;
+    if (utc8Weekday(today) !== 1) return; // 周一
+    const hourUtc8 = Math.floor((now / 1000 + 8 * 3600) % 86400 / 3600);
+    if (hourUtc8 < this.store.scheduleSettings().startHour) return;
+    try {
+      const report = generateWeeklyReport(this.store, now);
+      this.store.saveReport(report);
+      this.store.setLastReportWeekStart(weekStart);
+      if (cfg.webhook_url) {
+        await pushWebhook(this.store, reportToText(report));
+      }
+    } catch { /* 周报失败不影响主流程 */ }
   }
 
   enqueue(job) {
@@ -116,3 +144,17 @@ export class Scheduler {
 }
 
 export { sleep };
+
+/** UTC+8 下的星期几（1=周一） */
+function utc8Weekday(day) {
+  return new Date(`${day}T00:00:00Z`).getUTCDay() === 0 ? 7 : new Date(`${day}T00:00:00Z`).getUTCDay();
+}
+
+/** 本周一（UTC+8）日期串 */
+function weekStartUtc8(now = Date.now()) {
+  const d = new Date((now / 1000 + 8 * 3600) * 1000);
+  const dow = d.getUTCDay();
+  const monday = new Date(d);
+  monday.setUTCDate(d.getUTCDate() - ((dow + 6) % 7));
+  return monday.toISOString().slice(0, 10);
+}
