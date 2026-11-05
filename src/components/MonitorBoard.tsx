@@ -10,6 +10,7 @@ const fmtTime = (ts: number | null | undefined) =>
 export default function MonitorBoard() {
   const [data, setData] = useState<MonitorData | null>(null);
   const [error, setError] = useState('');
+  const [nowTick, setNowTick] = useState(Date.now());
   const load = useCallback(async () => {
     try { setData(await api.monitor()); setError(''); }
     catch (e) { setError(String((e as Error)?.message || e)); }
@@ -17,7 +18,8 @@ export default function MonitorBoard() {
   useEffect(() => {
     load();
     const timer = setInterval(load, 2000);
-    return () => clearInterval(timer);
+    const tick = setInterval(() => setNowTick(Date.now()), 250);
+    return () => { clearInterval(timer); clearInterval(tick); };
   }, [load]);
 
   const stateChip = (state?: string) =>
@@ -33,6 +35,7 @@ export default function MonitorBoard() {
           <small className="muted">{data ? `刷新于 ${new Date(data.generatedAt).toLocaleTimeString('zh-CN', { hour12: false })} · 每 2 秒轮询` : '读取中…'}</small>
         </div>
         {error && <div className="admin-error"><AlertTriangle size={14} />{error}</div>}
+        <GateStrip hosts={data?.hosts || []} nowTick={nowTick} />
         <div className="mq-grid">
           {PLATFORM_ORDER.map((p) => {
             const col = data?.platforms.find((x) => x.platform === p);
@@ -98,4 +101,25 @@ export default function MonitorBoard() {
       </section>
     </>
   );
+}
+
+// ---------------------------------------------------------------- 限流网关倒计时
+
+function GateStrip({ hosts, nowTick }: { hosts: MonitorData['hosts']; nowTick: number }) {
+  if (!hosts.length) return null;
+  const fmtCountdown = (nextAt: number | null) => {
+    if (nextAt == null) return '空闲';
+    const remain = nextAt - nowTick;
+    if (remain <= 0) return '即将放行';
+    return `${(remain / 1000).toFixed(1)}s`;
+  };
+  return <div className="gate-strip">
+    {hosts.map((h) => (
+      <div className="gate-host" key={h.platform} title={`累计 ${h.total} 次 · 运行中 ${h.running} · 排队 ${h.queued}`}>
+        <strong>{h.platform}</strong>
+        <span className={`gate-countdown${h.nextAt != null && h.nextAt - nowTick > 0 ? ' wait' : ' ready'}`}>{fmtCountdown(h.nextAt)}</span>
+        <small>{h.running > 0 ? `${h.running} 在途` : ''}{h.queued > 0 ? ` · ${h.queued} 排队` : ''}{h.running === 0 && h.queued === 0 ? `累计 ${h.total}` : ''}</small>
+      </div>
+    ))}
+  </div>;
 }
