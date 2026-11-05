@@ -124,6 +124,82 @@ export async function fetchPlatform(platform, account, full, cursor) {
 }
 
 // ---------------------------------------------------------------------------
+// Rating 历史（Codeforces / AtCoder / LeetCode 国际站公开数据）
+// ---------------------------------------------------------------------------
+
+/**
+ * 返回 { platform, account, rows: [{ contest_name, rank, old_rating, new_rating, epoch_second }] }
+ * 拉取失败抛 SyncError，由调用方决定是否忽略（不阻塞主同步）。
+ */
+export async function fetchRatingHistory(platform, account) {
+  switch (platform) {
+    case 'codeforces': return fetchCodeforcesRatings(account);
+    case 'atcoder': return fetchAtCoderRatings(account);
+    case 'leetcode': return fetchLeetcodeRatings(account);
+    default: throw syncError('该平台暂不支持 Rating 历史抓取');
+  }
+}
+
+async function fetchCodeforcesRatings(account) {
+  const handle = account.account.trim();
+  if (!handle) throw syncError('Codeforces Handle 为空');
+  const url = `https://codeforces.com/api/user.rating?handle=${encodeURIComponent(handle)}`;
+  const payload = await getJson(url, BROWSER_HEADERS);
+  if (payload.status !== 'OK') throw syncError(payload.comment || 'Codeforces rating API 返回失败');
+  const rows = (payload.result || []).map((r) => ({
+    contest_name: r.contestName || '',
+    rank: r.rank ?? null,
+    old_rating: r.oldRating ?? null,
+    new_rating: r.newRating ?? null,
+    epoch_second: r.ratingUpdateTimeSeconds || 0,
+  }));
+  return { platform: 'codeforces', account: handle, rows };
+}
+
+async function fetchAtCoderRatings(account) {
+  const user = account.account.trim();
+  if (!user) throw syncError('AtCoder 用户名为空');
+  const url = `https://atcoder.jp/users/${encodeURIComponent(user)}/history/json`;
+  const rowsRaw = await getJson(url, BROWSER_HEADERS);
+  if (!Array.isArray(rowsRaw)) throw syncError('AtCoder rating 历史格式异常');
+  const rows = rowsRaw
+    .filter((r) => r.IsRated)
+    .map((r) => ({
+      contest_name: r.ContestName || '',
+      rank: r.Place ?? null,
+      old_rating: r.OldRating ?? null,
+      new_rating: r.NewRating ?? null,
+      epoch_second: Math.floor(Date.parse(r.EndTime) / 1000) || 0,
+    }))
+    .filter((r) => r.epoch_second > 0);
+  return { platform: 'atcoder', account: user, rows };
+}
+
+async function fetchLeetcodeRatings(account) {
+  const raw = account.account.trim();
+  const user = raw.startsWith('cn:') ? '' : raw;
+  if (!user) throw syncError('LeetCode Rating 仅支持国际站账号（中国站账号无法抓取）');
+  const query = 'query userContestRankingHistory($username: String!) { userContestRankingHistory(username: $username) { attendedContestsCount rating contest { title startTime } } }';
+  const payload = await postJson(
+    'https://leetcode.com/graphql',
+    { 'content-type': 'application/json', ...BROWSER_HEADERS },
+    JSON.stringify({ query, variables: { username: user } }),
+  );
+  const history = payload?.data?.userContestRankingHistory;
+  if (!Array.isArray(history)) throw syncError('LeetCode 比赛历史不可用（可能未参加比赛或接口变动）');
+  const rows = history
+    .filter((h) => h?.contest?.startTime != null)
+    .map((h) => ({
+      contest_name: h.contest.title || '',
+      rank: null,
+      old_rating: null,
+      new_rating: h.rating ?? null,
+      epoch_second: h.contest.startTime,
+    }));
+  return { platform: 'leetcode', account: user, rows };
+}
+
+// ---------------------------------------------------------------------------
 // Codeforces
 // ---------------------------------------------------------------------------
 
