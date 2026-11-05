@@ -119,10 +119,14 @@ export interface AdminOverview {
   username: string;
   groups: GroupInfo[];
   users: AdminUser[];
-  settings: { schedule: ScheduleSettings; summary: { defaultPeriod: CardPeriod } };
+  settings: { schedule: ScheduleSettings; summary: { defaultPeriod: CardPeriod }; notify: NotifySettings; theme: ThemeName };
+  idle: IdleUser[];
+  backups_count: number;
 }
 
 export interface RecordItem extends SubmissionItem { userName: string }
+
+export type TeamFeedItem = RecordItem & { userId: string };
 
 export type CardPeriod = 'week' | 'month' | 'year' | 'total';
 
@@ -197,4 +201,123 @@ export interface MonitorData {
   hosts: GateHostStat[];
   platforms: Array<{ platform: Platform; entries: MonitorEntry[] }>;
   logs: RequestLogLine[];
+}
+
+// ---- 新增：排行榜 / 团队动态 / Rating / 分享 / 备份 / 周报 ----
+
+export interface LeaderboardRow {
+  userId: string;
+  userName: string;
+  groupName: string;
+  rank: number;
+  prev_rank: number | null;
+  cur: number;
+  prev: number;
+  active_days: number;
+  cells: Record<Platform, { cur: number; prev: number; approx?: boolean }>;
+}
+
+export interface LeaderboardData {
+  period: CardPeriod;
+  label: string;
+  curLabel: string;
+  prevLabel: string | null;
+  ranges: { cur: [string, string] | null; prev: [string, string] | null };
+  generated_at: number;
+  rows: LeaderboardRow[];
+}
+
+export interface RatingRow {
+  userId: string;
+  platform: Platform;
+  contest_name: string;
+  rank: number | null;
+  old_rating: number | null;
+  new_rating: number | null;
+  epoch_second: number;
+}
+
+export interface RatingData {
+  userId: string;
+  latest: Partial<Record<Platform, { rating: number | null; contest_name: string; epoch_second: number }>>;
+  rows: RatingRow[];
+}
+
+export interface ShareInfo {
+  token: string;
+  scope: 'user' | 'group';
+  target_id: string;
+  note: string;
+  created_at: number;
+  expires_at: number | null;
+}
+
+export interface ShareView {
+  type: 'user' | 'group';
+  name: string;
+  groupName?: string;
+  generated_at: number;
+  range?: { start: string; end: string };
+  total_solved?: number;
+  snapshot?: Snapshot;
+  board?: LeaderboardData;
+}
+
+export interface BackupInfo {
+  name: string;
+  size: number;
+  createdAt: number | null;
+}
+
+export interface NotifySettings {
+  webhook_url: string;
+  webhook_type: 'generic' | 'wecom' | 'dingtalk' | 'feishu';
+  weekly_report: boolean;
+  idle_days: number;
+}
+
+export type ThemeName = 'dark' | 'light' | 'gray';
+
+export interface ReportGroupSection {
+  groupId: string | null;
+  groupName: string;
+  rows: Array<{
+    userId: string;
+    userName: string;
+    groupName: string;
+    bound: boolean;
+    cur: number;
+    prev: number;
+    activity_cur: number;
+    activity_prev: number;
+    active_days: number;
+  }>;
+}
+
+export interface WeeklyReport {
+  id: string;
+  kind: 'weekly';
+  generated_at: number;
+  week_start: string;
+  week_end: string;
+  totals: { cur: number; prev: number; active_users: number; total_users: number };
+  groups: ReportGroupSection[];
+  idle: Array<{
+    userId: string;
+    userName: string;
+    groupName: string;
+    last_active_day: string | null;
+    idle_days: number | null;
+    threshold_days: number;
+  }>;
+  highlights: RecordItem[];
+}
+
+export interface IdleUser {
+  userId: string;
+  userName: string;
+  groupName: string;
+  last_active_day: string | null;
+  idle_days: number | null;
+  threshold_days: number;
 }

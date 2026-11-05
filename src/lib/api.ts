@@ -13,8 +13,9 @@ export interface HealthInfo {
 
 import { invoke } from '@tauri-apps/api/core';
 import type {
-  AdminOverview, DayDetail, GroupInfo, Metric, MonitorData, Platform, RecordItem,
-  Snapshot, SummaryCards, SummaryItem, SyncResult, SyncStatus, TrendData, UpdateInfo, UserLite, CardPeriod,
+  AdminOverview, BackupInfo, CardPeriod, DayDetail, GroupInfo, LeaderboardData, Metric, MonitorData, NotifySettings,
+  Platform, RatingData, RecordItem, ShareInfo, ShareView, Snapshot, SummaryCards, SummaryItem, SyncResult, SyncStatus,
+  TeamFeedItem, ThemeName, TrendData, UpdateInfo, UserLite, WeeklyReport,
 } from '../types';
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -140,7 +141,7 @@ export const api = isTauri
           return { day: d, count: map[d] || 0, by: {} };
         });
         return { userId, userName: '本地账号', days: n, start: points[0].day, end: points[n - 1].day, points };
-      },      publicSettings: async (): Promise<{ summaryDefaultPeriod: CardPeriod }> => ({ summaryDefaultPeriod: 'week' }),
+      },      publicSettings: async (): Promise<{ summaryDefaultPeriod: CardPeriod; theme?: ThemeName }> => ({ summaryDefaultPeriod: 'week' }),
       monitor: async (): Promise<MonitorData> => ({
         generatedAt: Date.now(),
         schedule: { enabled: false, startHour: 0, intervalHours: 4, userStaggerMinutes: 10 },
@@ -149,6 +150,17 @@ export const api = isTauri
         logs: [],
       }),
       checkForUpdates: () => invoke<UpdateInfo>('check_for_updates'),
+      leaderboard: async (period: CardPeriod): Promise<LeaderboardData> => {
+        const cards = await api.cards(period);
+        const rows = cards.cards.slice().sort((a, b) => b.totalCur - a.totalCur).map((c, i) => ({
+          userId: c.userId, userName: c.userName, groupName: c.groupName, rank: i + 1, prev_rank: null,
+          cur: c.totalCur, prev: c.totalPrev, active_days: 0, cells: c.cells,
+        }));
+        return { period: cards.period, label: cards.label, curLabel: cards.curLabel, prevLabel: cards.prevLabel, ranges: cards.ranges, generated_at: cards.generatedAt, rows };
+      },
+      teamFeed: async (limit = 100): Promise<TeamFeedItem[]> => (await api.summary(limit)) as TeamFeedItem[],
+      ratings: async (): Promise<RatingData> => ({ userId: 'local', latest: {}, rows: [] }),
+      share: async (): Promise<ShareView> => { throw new Error('桌面版不支持公开分享'); },
       openExternal: (url: string) => invoke<void>('open_external', { url }),
     }
   : {
@@ -187,13 +199,19 @@ export const api = isTauri
       },
       summary: (limit: number) => req<SummaryItem[]>('GET', `/api/summary?limit=${limit}`),
       cards: (period: CardPeriod) => req<SummaryCards>('GET', `/api/cards?period=${period}`),
-      publicSettings: (): Promise<{ summaryDefaultPeriod: CardPeriod }> =>
-        req<{ summaryDefaultPeriod: CardPeriod }>('GET', '/api/public_settings')
+      publicSettings: (): Promise<{ summaryDefaultPeriod: CardPeriod; theme?: ThemeName }> =>
+        req<{ summaryDefaultPeriod: CardPeriod; theme?: ThemeName }>('GET', '/api/public_settings')
           .catch(() => ({ summaryDefaultPeriod: 'week' as CardPeriod })),
       userTrend: (userId: string, days: 30 | 180) =>
         req<TrendData>('GET', `/api/user_trend?${new URLSearchParams({ userId, days: String(days) })}`),
       monitor: () => req<MonitorData>('GET', '/api/monitor'),
       checkForUpdates: () => req<UpdateInfo>('GET', '/api/check_updates'),
+      leaderboard: (period: CardPeriod, groupId: string | null) =>
+        req<LeaderboardData>('GET', `/api/leaderboard?${new URLSearchParams({ period, ...(groupId ? { groupId } : {}) })}`),
+      teamFeed: (limit = 100, userId: string | null = null, groupId: string | null = null) =>
+        req<TeamFeedItem[]>('GET', `/api/team_feed?${new URLSearchParams({ limit: String(limit), ...(userId ? { userId } : {}), ...(groupId ? { groupId } : {}) })}`),
+      ratings: (userId: string) => req<RatingData>('GET', `/api/ratings?${new URLSearchParams({ userId })}`),
+      share: (token: string) => req<ShareView>('GET', `/api/share/${encodeURIComponent(token)}`),
       openExternal: (url: string) => {
         window.open(url, '_blank', 'noopener,noreferrer');
         return Promise.resolve();
@@ -237,11 +255,25 @@ export const adminApi = {
   saveSettings: (payload: {
     schedule?: { enabled: boolean; startHour: number; intervalHours: number; userStaggerMinutes: number };
     summary?: { defaultPeriod: CardPeriod };
-  }) => adminReq<{ schedule?: unknown; summary?: unknown }>('PUT', '/api/admin/settings', payload),
+    notify?: Partial<NotifySettings>;
+    theme?: ThemeName;
+  }) => adminReq<{ schedule?: unknown; summary?: unknown; notify?: unknown; theme?: unknown }>('PUT', '/api/admin/settings', payload),
   changePassword: (oldPassword: string, newPassword: string) =>
     adminReq<void>('POST', '/api/admin/password', { oldPassword, newPassword }),
   sync: (userId: string, platform: Platform | null, full: boolean) =>
     adminReq<{ user: string; results: SyncResult[] }>('POST', '/api/admin/sync', { userId, platform, full }),
   syncAll: (full: boolean) =>
     adminReq<{ enqueued: number; skipped: number; full: boolean }>('POST', '/api/admin/sync_all', { full }),
+  listBackups: () => adminReq<{ backups: BackupInfo[]; max: number }>('GET', '/api/admin/backups'),
+  createBackup: () => adminReq<{ name: string; size: number; files: number }>('POST', '/api/admin/backups'),
+  restoreBackup: (name: string) => adminReq<{ restored: boolean; backups: number }>('POST', `/api/admin/backups/${encodeURIComponent(name)}/restore`),
+  deleteBackup: (name: string) => adminReq<{ deleted: boolean; backups: number }>('DELETE', `/api/admin/backups/${encodeURIComponent(name)}`),
+  listReports: (limit = 20) => adminReq<WeeklyReport[]>('GET', `/api/admin/reports?limit=${limit}`),
+  generateReport: () => adminReq<WeeklyReport>('POST', '/api/admin/reports/generate'),
+  pushReport: (id: string) => adminReq<{ pushed: boolean }>('POST', `/api/admin/reports/${id}/push`),
+  testWebhook: () => adminReq<{ pushed: boolean }>('POST', '/api/admin/webhook_test'),
+  listShares: () => adminReq<ShareInfo[]>('GET', '/api/admin/shares'),
+  createShare: (payload: { scope: 'user' | 'group'; target_id: string; expires_days?: number | null; note?: string }) =>
+    adminReq<ShareInfo>('POST', '/api/admin/shares', payload),
+  deleteShare: (token: string) => adminReq<ShareInfo[]>('DELETE', `/api/admin/shares/${token}`),
 };
