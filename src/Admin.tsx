@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Activity, AlertTriangle, ArrowLeft, Check, KeyRound, Layers, LogOut, Plus,
-  RefreshCw, Save, Settings2, ShieldCheck, Trash2, UsersRound,
+  Activity, AlertTriangle, ArrowLeft, Archive, Bell, Check, Copy, FileText, KeyRound, Layers, Link2, LogOut, Plus,
+  RefreshCw, RotateCcw, Save, Settings2, ShieldCheck, Trash2, UsersRound,
 } from 'lucide-react';
 import MonitorBoard from './components/MonitorBoard';
 import { adminApi, api } from './lib/api';
 import { PLATFORM_META, PLATFORM_ORDER } from './lib/platforms';
-import type { AdminOverview, Platform, ScheduleSettings } from './types';
+import type { AdminOverview, BackupInfo, NotifySettings, Platform, ScheduleSettings, ShareInfo, ThemeName, WeeklyReport } from './types';
 
 type Tab = 'users' | 'groups' | 'schedule' | 'monitor' | 'security';
 
@@ -91,7 +91,7 @@ function Panel({ onLogout }: { onLogout: () => void }) {
       {overview && tab === 'groups' && <GroupsTab overview={overview} reload={reload} />}
       {overview && tab === 'schedule' && <ScheduleTab settings={overview.settings} reload={reload} onGoMonitor={() => setTab('monitor')} />}
       {tab === 'monitor' && <MonitorTab />}
-      {overview && tab === 'security' && <SecurityTab username={overview.username} onLogout={onLogout} />}
+      {overview && tab === 'security' && <SecurityTab overview={overview} username={overview.username} onLogout={onLogout} reload={reload} />}
       {overview && <p className="muted admin-foot">当前登录：{overview.username} · 用户 {overview.users.length} 个 / 分组 {overview.groups.length} 个</p>}
     </div>
   );
@@ -106,18 +106,23 @@ function groupNameOf(overview: AdminOverview, id: string | null) {
 function UsersTab({ overview, reload }: { overview: AdminOverview; reload: () => Promise<void> }) {
   const [selectedId, setSelectedId] = useState<string>(overview.users[0]?.id || '');
   const selected = overview.users.find((u) => u.id === selectedId) || overview.users[0] || null;
+  const idleMap = new Map((overview.idle || []).map((x) => [x.userId, x]));
   return (
     <div className="admin-users">
       <section className="panel admin-user-list">
-        <div className="panel-head"><div><small>USERS</small><h2>用户列表</h2></div></div>
+        <div className="panel-head"><div><small>USERS</small><h2>用户列表</h2>
+          <p>红点表示该用户已连续多日无任何活动（掉队预警，阈值见「同步计划 → 周报与通知」）。</p></div></div>
         <NewUserForm overview={overview} reload={reload} />
         <div className="admin-user-items">
-          {overview.users.map((u) => (
-            <button key={u.id} className={selected?.id === u.id ? 'active' : ''} onClick={() => setSelectedId(u.id)}>
-              <strong>{u.name}</strong>
-              <small>{groupNameOf(overview, u.groupId)} · {Object.values(u.accounts || {}).filter((a) => a.account).length} 个平台</small>
-            </button>
-          ))}
+          {overview.users.map((u) => {
+            const idle = idleMap.get(u.id);
+            return (
+              <button key={u.id} className={selected?.id === u.id ? 'active' : ''} onClick={() => setSelectedId(u.id)}>
+                <strong>{u.name}{idle && <em className="idle-badge" title={idle.idle_days === null ? '从未同步过数据' : `已 ${idle.idle_days} 天无活动`}>{idle.idle_days === null ? '从未同步' : `${idle.idle_days} 天未活跃`}</em>}</strong>
+                <small>{groupNameOf(overview, u.groupId)} · {Object.values(u.accounts || {}).filter((a) => a.account).length} 个平台</small>
+              </button>
+            );
+          })}
           {!overview.users.length && <div className="empty">还没有用户，先在上方新建。</div>}
         </div>
       </section>
@@ -437,6 +442,8 @@ function ScheduleTab({ settings, reload, onGoMonitor }: { settings: AdminOvervie
         <button className="btn-ghost" onClick={onGoMonitor}><Activity size={15} />监控队列</button>
         {syncAllMsg && <span className={`account-json-msg${syncAllMsg.ok ? '' : ' error'}`}>{syncAllMsg.text}</span>}
       </div>
+      <div className="panel-head" style={{ marginTop: 18 }}><div><small>WEEKLY REPORT & NOTIFY</small><h2>周报与通知</h2><p>每周一自动生成上周周报（各组新解题数、排名变化、掉队名单）；配置 Webhook 后自动推送到群聊机器人。</p></div></div>
+      <NotifyForm settings={settings.notify} reload={reload} />
       <div className="panel-head" style={{ marginTop: 18 }}><div><small>SUMMARY DEFAULT PERIOD</small><h2>全站汇总默认周期</h2><p>前台「全站汇总」页面首次进入与刷新时默认选中的统计周期。</p></div></div>
       <div className="segmented seg-inline" style={{ width: 'max-content' }}>
         {PERIOD_OPTIONS.map((p) => (
@@ -451,9 +458,92 @@ function ScheduleTab({ settings, reload, onGoMonitor }: { settings: AdminOvervie
   );
 }
 
+// ---------------------------------------------------------------- 周报与通知
+
+function NotifyForm({ settings, reload }: { settings: NotifySettings; reload: () => Promise<void> }) {
+  const [form, setForm] = useState<NotifySettings>(settings);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const [reports, setReports] = useState<WeeklyReport[] | null>(null);
+  const [reportBusy, setReportBusy] = useState(false);
+  const say = (text: string, ok = true) => { setMsg({ text, ok }); window.setTimeout(() => setMsg(null), 4200); };
+  useEffect(() => { setForm(settings); }, [settings]);
+  const save = async (extra?: Partial<NotifySettings>) => {
+    setBusy(true);
+    try {
+      await adminApi.saveSettings({ notify: { ...form, ...extra } });
+      await reload();
+      return true;
+    } catch (e) { say(errText(e), false); return false; }
+    finally { setBusy(false); }
+  };
+  const loadReports = async () => {
+    try { setReports(await adminApi.listReports(10)); } catch (e) { say(errText(e), false); }
+  };
+  const generate = async () => {
+    setReportBusy(true);
+    try {
+      const r = await adminApi.generateReport();
+      say(`已生成周报 ${r.week_start} ~ ${r.week_end}，并标记本周为已生成`);
+      await loadReports();
+    } catch (e) { say(errText(e), false); }
+    finally { setReportBusy(false); }
+  };
+  const push = async (id: string) => {
+    try { await adminApi.pushReport(id); say('已推送到 Webhook'); }
+    catch (e) { say(errText(e), false); }
+  };
+  const test = async () => {
+    setBusy(true);
+    try { await adminApi.testWebhook(); say('测试消息已发送，请在群内确认'); }
+    catch (e) { say(errText(e), false); }
+    finally { setBusy(false); }
+  };
+  return <div className="notify-block">
+    <div className="admin-form-grid">
+      <label className="toggle-row">
+        <input type="checkbox" checked={form.weekly_report} onChange={(e) => setForm({ ...form, weekly_report: e.target.checked })} />
+        <span>每周一自动生成上周周报</span>
+      </label>
+      <label>掉队预警阈值（天）<input type="number" min={1} max={365} value={form.idle_days} onChange={(e) => setForm({ ...form, idle_days: Number(e.target.value) })} /></label>
+      <label>Webhook 类型<select value={form.webhook_type} onChange={(e) => setForm({ ...form, webhook_type: e.target.value as NotifySettings['webhook_type'] })}>
+        <option value="generic">通用（JSON text）</option>
+        <option value="wecom">企业微信群机器人</option>
+        <option value="dingtalk">钉钉群机器人</option>
+        <option value="feishu">飞书群机器人</option>
+      </select></label>
+      <label className="notify-url">Webhook 地址<input value={form.webhook_url} placeholder="https://…（POST 推送地址）" onChange={(e) => setForm({ ...form, webhook_url: e.target.value })} /></label>
+    </div>
+    <div className="csv-actions">
+      <button className="primary" onClick={() => save()} disabled={busy}><Save size={14} />保存通知设置</button>
+      <button className="btn-ghost" onClick={test} disabled={busy || !form.webhook_url}><Bell size={14} />发送测试消息</button>
+      <button className="btn-ghost" onClick={generate} disabled={reportBusy}><FileText size={14} />立即生成上周周报</button>
+      <button className="btn-ghost" onClick={loadReports}><RefreshCw size={14} />查看历史周报</button>
+      {msg && <span className={`account-json-msg${msg.ok ? '' : ' error'}`}>{msg.text}</span>}
+    </div>
+    {reports && <div className="report-list">
+      {reports.map((r) => (
+        <div className="report-row" key={r.id}>
+          <FileText size={14} />
+          <strong>{r.week_start} ~ {r.week_end}</strong>
+          <small>{new Date(r.generated_at * 1000).toLocaleString('zh-CN', { hour12: false })} · 新解 {r.totals.cur} 题 · 活跃 {r.totals.active_users}/{r.totals.total_users} 人{r.idle.length ? ` · ${r.idle.length} 人掉队` : ''}</small>
+          <button className="btn-ghost" onClick={() => push(r.id)} disabled={!form.webhook_url}>推送</button>
+        </div>
+      ))}
+      {!reports.length && <div className="empty">还没有生成过周报。</div>}
+    </div>}
+  </div>;
+}
+
 // ----------------------------------------------------------------- security
 
-function SecurityTab({ username, onLogout }: { username: string; onLogout: () => void }) {
+const THEME_OPTIONS: Array<{ value: ThemeName; label: string }> = [
+  { value: 'dark', label: '深色' },
+  { value: 'light', label: '浅色' },
+  { value: 'gray', label: '灰色' },
+];
+
+function SecurityTab({ overview, username, onLogout, reload }: { overview: AdminOverview; username: string; onLogout: () => void; reload: () => Promise<void> }) {
   const [oldPassword, setOld] = useState('');
   const [newPassword, setNew] = useState('');
   const [repeat, setRepeat] = useState('');
@@ -466,22 +556,172 @@ function SecurityTab({ username, onLogout }: { username: string; onLogout: () =>
       setOld(''); setNew(''); setRepeat('');
     } catch (e) { setMsg({ text: errText(e), ok: false }); }
   };
+  const [theme, setTheme] = useState<ThemeName>(overview.settings.theme || 'dark');
+  const saveTheme = async (t: ThemeName) => {
+    setTheme(t);
+    document.documentElement.dataset.theme = t;
+    try {
+      await adminApi.saveSettings({ theme: t });
+      setMsg({ text: '站点默认主题已更新（访客仍可在侧栏本地切换）', ok: true });
+      await reload();
+    } catch (e) { setMsg({ text: errText(e), ok: false }); }
+  };
   return (
-    <section className="panel admin-security">
-      <div className="panel-head"><div><small>SECURITY</small><h2>安全设置</h2></div></div>
-      <p className="muted">当前管理员：<strong>{username}</strong></p>
-      <div className="admin-form-grid">
-        <label>原密码<input type="password" value={oldPassword} onChange={(e) => setOld(e.target.value)} /></label>
-        <label>新密码（至少 6 位）<input type="password" value={newPassword} onChange={(e) => setNew(e.target.value)} /></label>
-        <label>确认新密码<input type="password" value={repeat} onChange={(e) => setRepeat(e.target.value)} /></label>
-      </div>
-      {msg && <div className={`account-json-msg${msg.ok ? '' : ' error'}`}>{msg.text}</div>}
-      <div className="csv-actions">
-        <button className="primary" onClick={change} disabled={!oldPassword || newPassword.length < 6}>修改密码</button>
-        <button className="btn-ghost" onClick={async () => { await adminApi.logout(); onLogout(); }}><LogOut size={14} />退出登录</button>
-      </div>
-    </section>
+    <div className="admin-security-wide">
+      <section className="panel admin-security">
+        <div className="panel-head"><div><small>SECURITY</small><h2>安全设置</h2></div></div>
+        <p className="muted">当前管理员：<strong>{username}</strong> · 登录连续失败 5 次将临时锁定（1 分钟起指数递增，上限 30 分钟）。</p>
+        <div className="admin-form-grid">
+          <label>原密码<input type="password" value={oldPassword} onChange={(e) => setOld(e.target.value)} /></label>
+          <label>新密码（至少 6 位）<input type="password" value={newPassword} onChange={(e) => setNew(e.target.value)} /></label>
+          <label>确认新密码<input type="password" value={repeat} onChange={(e) => setRepeat(e.target.value)} /></label>
+        </div>
+        {msg && <div className={`account-json-msg${msg.ok ? '' : ' error'}`}>{msg.text}</div>}
+        <div className="csv-actions">
+          <button className="primary" onClick={change} disabled={!oldPassword || newPassword.length < 6}>修改密码</button>
+          <button className="btn-ghost" onClick={async () => { await adminApi.logout(); onLogout(); }}><LogOut size={14} />退出登录</button>
+        </div>
+      </section>
+      <section className="panel admin-security">
+        <div className="panel-head"><div><small>APPEARANCE</small><h2>站点默认主题</h2></div></div>
+        <div className="segmented seg-inline" style={{ width: 'max-content' }}>
+          {THEME_OPTIONS.map((t) => <button key={t.value} className={theme === t.value ? 'active' : ''} onClick={() => saveTheme(t.value)}>{t.label}</button>)}
+        </div>
+        <p className="muted" style={{ marginTop: 8 }}>所有访客默认使用该主题；前台侧栏底部可本地临时切换。</p>
+      </section>
+      <BackupPanel />
+      <SharePanel overview={overview} />
+    </div>
   );
+}
+
+// ---------------------------------------------------------------- 备份管理
+
+function BackupPanel() {
+  const [backups, setBackups] = useState<BackupInfo[] | null>(null);
+  const [max, setMax] = useState(20);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const say = (text: string, ok = true) => { setMsg({ text, ok }); window.setTimeout(() => setMsg(null), 4200); };
+  const load = async () => {
+    try { const r = await adminApi.listBackups(); setBackups(r.backups); setMax(r.max); } catch (e) { say(errText(e), false); }
+  };
+  useEffect(() => { load(); }, []);
+  const create = async () => {
+    setBusy(true);
+    try { const r = await adminApi.createBackup(); say(`备份完成：${r.name}（${(r.size / 1024).toFixed(1)} KB）`); await load(); }
+    catch (e) { say(errText(e), false); }
+    finally { setBusy(false); }
+  };
+  const restore = async (name: string) => {
+    if (!confirm(`恢复备份「${name}」？当前数据将被覆盖（恢复前建议先手动备份一次）。`)) return;
+    setBusy(true);
+    try { await adminApi.restoreBackup(name); say('已恢复，页面数据将重新加载'); window.setTimeout(() => window.location.reload(), 1200); }
+    catch (e) { say(errText(e), false); }
+    finally { setBusy(false); }
+  };
+  const remove = async (name: string) => {
+    if (!confirm(`删除备份「${name}」？不可恢复。`)) return;
+    try { await adminApi.deleteBackup(name); await load(); }
+    catch (e) { say(errText(e), false); }
+  };
+  const fmtSize = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${(n / 1024).toFixed(1)} KB`);
+  return <section className="panel admin-security">
+    <div className="panel-head"><div><small>BACKUPS</small><h2>数据备份</h2>
+      <p>自动备份：每天首个同步槽位自动创建一份，滚动保留最近 {max} 份。恢复会整体覆盖当前数据。</p></div></div>
+    <div className="csv-actions" style={{ marginBottom: 12 }}>
+      <button className="primary" onClick={create} disabled={busy}><Archive size={14} />立即备份</button>
+      <button className="btn-ghost" onClick={load}><RefreshCw size={14} />刷新列表</button>
+      {msg && <span className={`account-json-msg${msg.ok ? '' : ' error'}`}>{msg.text}</span>}
+    </div>
+    {backups && <div className="backup-list">
+      {backups.map((b) => (
+        <div className="backup-row" key={b.name}>
+          <Archive size={13} />
+          <code>{b.name}</code>
+          <small>{fmtSize(b.size)} · {b.createdAt ? new Date(b.createdAt * 1000).toLocaleString('zh-CN', { hour12: false }) : ''}</small>
+          <button className="btn-ghost" onClick={() => restore(b.name)} disabled={busy}><RotateCcw size={12} />恢复</button>
+          <button className="btn-ghost danger" onClick={() => remove(b.name)}><Trash2 size={12} /></button>
+        </div>
+      ))}
+      {!backups.length && <div className="empty">暂无备份，点击「立即备份」创建第一份。</div>}
+    </div>}
+  </section>;
+}
+
+// ---------------------------------------------------------------- 分享管理
+
+function SharePanel({ overview }: { overview: AdminOverview }) {
+  const [shares, setShares] = useState<ShareInfo[] | null>(null);
+  const [scope, setScope] = useState<'user' | 'group'>('user');
+  const [targetId, setTargetId] = useState('');
+  const [expiresDays, setExpiresDays] = useState('30');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const say = (text: string, ok = true) => { setMsg({ text, ok }); window.setTimeout(() => setMsg(null), 5000); };
+  const load = useCallback(async () => {
+    try { setShares(await adminApi.listShares()); } catch (e) { say(errText(e), false); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => { setTargetId(''); }, [scope]);
+  const create = async () => {
+    if (!targetId) { say('请选择要分享的用户或分组', false); return; }
+    setBusy(true);
+    try {
+      await adminApi.createShare({ scope, target_id: targetId, expires_days: expiresDays ? Number(expiresDays) : null, note });
+      say('分享已创建，点击行内「复制」获取链接');
+      setNote('');
+      await load();
+    } catch (e) { say(errText(e), false); }
+    finally { setBusy(false); }
+  };
+  const remove = async (token: string) => {
+    if (!confirm('删除该分享？链接将立即失效。')) return;
+    try { await adminApi.deleteShare(token); await load(); }
+    catch (e) { say(errText(e), false); }
+  };
+  const linkOf = (s: ShareInfo) => `${window.location.origin}/#/share/${s.token}`;
+  const copy = async (s: ShareInfo) => {
+    try { await navigator.clipboard.writeText(linkOf(s)); say('链接已复制'); }
+    catch { say(`复制失败，请手动复制：${linkOf(s)}`, false); }
+  };
+  const nameOf = (s: ShareInfo) => s.scope === 'user'
+    ? overview.users.find((u) => u.id === s.target_id)?.name || s.target_id
+    : overview.groups.find((g) => g.id === s.target_id)?.name || s.target_id;
+  return <section className="panel admin-security admin-share">
+    <div className="panel-head"><div><small>PUBLIC SHARES</small><h2>公开分享</h2>
+      <p>生成只读分享链接：成员可对外展示自己的刷题数据或分组周榜，不含任何账号凭据，可设置过期天数。</p></div></div>
+    <div className="admin-inline-form">
+      <select value={scope} onChange={(e) => setScope(e.target.value as 'user' | 'group')}>
+        <option value="user">分享用户</option>
+        <option value="group">分享分组</option>
+      </select>
+      <select value={targetId} onChange={(e) => setTargetId(e.target.value)}>
+        <option value="">选择{scope === 'user' ? '用户' : '分组'}…</option>
+        {scope === 'user'
+          ? overview.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)
+          : overview.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+      </select>
+      <input type="number" min={0} placeholder="有效天数（0=永久）" value={expiresDays} onChange={(e) => setExpiresDays(e.target.value)} style={{ maxWidth: 150 }} />
+      <input placeholder="备注（可选）" value={note} onChange={(e) => setNote(e.target.value)} style={{ maxWidth: 160 }} />
+      <button className="btn-ghost" onClick={create} disabled={busy || !targetId}><Plus size={14} />创建分享</button>
+    </div>
+    {msg && <div className={`account-json-msg${msg.ok ? '' : ' error'}`} style={{ marginBottom: 10 }}>{msg.text}</div>}
+    {shares && <div className="share-list">
+      {shares.map((s) => (
+        <div className="share-row" key={s.token}>
+          <Link2 size={13} />
+          <strong>{nameOf(s)}</strong>
+          <small>{s.scope === 'user' ? '用户' : '分组'} · {s.expires_at ? `${new Date(s.expires_at * 1000).toLocaleDateString('zh-CN')} 过期` : '永久'}{s.note ? ` · ${s.note}` : ''}</small>
+          <code className="share-link">{linkOf(s)}</code>
+          <button className="btn-ghost" onClick={() => copy(s)}><Copy size={12} />复制</button>
+          <button className="btn-ghost danger" onClick={() => remove(s.token)}><Trash2 size={12} /></button>
+        </div>
+      ))}
+      {!shares.length && <div className="empty">还没有创建分享链接。</div>}
+    </div>}
+  </section>;
 }
 
 
