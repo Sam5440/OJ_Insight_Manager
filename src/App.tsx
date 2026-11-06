@@ -16,7 +16,7 @@ type TimeKind = 'until' | 'year' | 'custom';
 
 const HASH_PAGES: Page[] = ['overview', 'summary', 'leaderboard', 'feed', 'monitor', 'export', 'report', 'data', 'settings', 'about', ...PLATFORM_ORDER];
 
-const THEME_ORDER: ThemeName[] = ['dark', 'light', 'gray'];
+const THEME_ORDER: ThemeName[] = ['dark', 'light', 'gray', 'shadcn'];
 
 // ---------------------------------------------------------------- AC 数量口径切换
 

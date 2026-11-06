@@ -17,7 +17,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export const DEFAULT_SCHEDULE = { enabled: true, startHour: 0, intervalHours: 4, userStaggerMinutes: 10 };
 export const DEFAULT_NOTIFY = { webhook_url: '', webhook_type: 'generic', weekly_report: false, idle_days: 7 };
-export const THEMES = ['dark', 'light', 'gray'];
+export const THEMES = ['dark', 'light', 'gray', 'shadcn'];
 export const MAX_BACKUPS = 20;
 
 function newId(prefix) {

@@ -1,13 +1,13 @@
 import type { CSSProperties } from 'react';
-import { Activity, BarChart3, CircleHelp, Database, Download, FileText, LayoutDashboard, ListOrdered, Moon, Settings2, ShieldCheck, Sun, Sunset, TrendingUp, Users } from 'lucide-react';
+import { Activity, BarChart3, CircleHelp, Component, Database, Download, FileText, LayoutDashboard, ListOrdered, Moon, Settings2, ShieldCheck, Sun, Sunset, TrendingUp, Users } from 'lucide-react';
 import { PLATFORM_META, PLATFORM_ORDER } from '../lib/platforms';
 import type { GroupInfo, Platform, ThemeName, UserLite } from '../types';
 
 export type Page = 'overview' | 'summary' | 'leaderboard' | 'feed' | 'monitor' | 'export' | 'report' | 'data' | 'settings' | 'about' | Platform;
 
-const THEME_ICONS: Record<ThemeName, typeof Moon> = { dark: Moon, light: Sun, gray: Sunset };
-const THEME_ORDER: ThemeName[] = ['dark', 'light', 'gray'];
-const THEME_LABEL: Record<ThemeName, string> = { dark: '深色', light: '浅色', gray: '灰色' };
+const THEME_ICONS: Record<ThemeName, typeof Moon> = { dark: Moon, light: Sun, gray: Sunset, shadcn: Component };
+const THEME_ORDER: ThemeName[] = ['dark', 'light', 'gray', 'shadcn'];
+const THEME_LABEL: Record<ThemeName, string> = { dark: '深色', light: '浅色', gray: '灰色', shadcn: 'shadcn' };
 
 export default function Sidebar({ page, onChange, users, groups, currentUserId, onChangeUser, open, onClose, isAdmin, theme, onChangeTheme }: {
   page: Page;

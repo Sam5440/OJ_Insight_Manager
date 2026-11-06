@@ -551,6 +551,7 @@ const THEME_OPTIONS: Array<{ value: ThemeName; label: string }> = [
   { value: 'dark', label: '深色' },
   { value: 'light', label: '浅色' },
   { value: 'gray', label: '灰色' },
+  { value: 'shadcn', label: 'shadcn' },
 ];
 
 function SecurityTab({ overview, username, onLogout, reload }: { overview: AdminOverview; username: string; onLogout: () => void; reload: () => Promise<void> }) {

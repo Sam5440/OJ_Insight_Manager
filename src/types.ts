@@ -286,7 +286,7 @@ export interface NotifySettings {
   idle_days: number;
 }
 
-export type ThemeName = 'dark' | 'light' | 'gray';
+export type ThemeName = 'dark' | 'light' | 'gray' | 'shadcn';
 
 export interface ReportGroupSection {
   groupId: string | null;
