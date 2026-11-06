@@ -53,12 +53,15 @@ export class Scheduler {
     const users = this.store.listUsers();
     if (users.length === 0) return;
     for (const slot of this.slotTimes(now)) {
-      const age = now - slot;
-      if (age < 0 || age > MAX_LAG_MS) continue;
       users.forEach((u, i) => {
         const due = slot + i * s.userStaggerMinutes * 60 * 1000;
+        const lag = now - due;
+        // 未到期，或错过该用户计划时刻超过 MAX_LAG 的不补跑；
+        // MAX_LAG 按「每个用户的计划时刻」判断而不是槽位起点——否则错峰
+        // 延迟一旦超过 MAX_LAG（如 13 用户 × 10min），排在后面的用户永远不会被调度。
+        if (lag < 0 || lag > MAX_LAG_MS) return;
         const key = `${slot}:${u.id}`;
-        if (due <= now && !this.executed.has(key)) {
+        if (!this.executed.has(key)) {
           this.executed.add(key);
           this.enqueue(async () => {
             await this.syncUser(u.id, false);

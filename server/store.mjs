@@ -122,6 +122,14 @@ export class Store {
         }
       }
     }
+    // 重启恢复：上一进程可能在同步中途退出，残留的 syncing 状态永远不会被标记完成，
+    // 这里统一改为可感知的中断态（用户重新同步后自然覆盖）。
+    for (const s of Object.values(d.syncState)) {
+      if (s && s.status === 'syncing') {
+        s.status = 'error';
+        s.message = '服务重启，同步中断；请重新同步';
+      }
+    }
     // 默认管理员 admin / qwe123
     if (!d.auth) {
       const salt = crypto.randomBytes(12).toString('hex');

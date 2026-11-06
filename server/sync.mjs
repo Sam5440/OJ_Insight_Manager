@@ -41,12 +41,32 @@ async function getText(url, headers) {
     gate.release(url, { path: safePath(url), status: null, ms: Date.now() - t0, error: String(e.message || e) });
     throw syncError(`网络请求失败：${e.message}`);
   }
-  const text = await resp.text();
+  let text;
+  try {
+    text = await resp.text();
+  } catch (e) {
+    gate.release(url, { path: safePath(url), status: resp.status, ms: Date.now() - t0, error: `读取响应体失败：${e.message}` });
+    throw syncError(`读取响应体失败：${e.message}`);
+  }
   gate.release(url, { path: safePath(url), status: resp.status, ms: Date.now() - t0 });
   if (!resp.ok) {
-    throw syncError(`上游 HTTP ${resp.status}：${host(url)}`);
+    // 带上上游错误原因摘要（如 Codeforces 400 的 "User with handle xxx not found"），便于诊断账号配置问题
+    const reason = upstreamReason(text);
+    throw syncError(`上游 HTTP ${resp.status}：${host(url)}${reason ? ` · ${reason}` : ''}`);
   }
   return text;
+}
+
+/** 从上游错误响应中提取简短原因（JSON comment 字段优先，纯文本截断兜底） */
+function upstreamReason(text, limit = 160) {
+  if (!text) return '';
+  const flat = String(text).replace(/[\x00-\x1f]/g, ' ').trim();
+  try {
+    const j = JSON.parse(flat);
+    const c = j?.comment || j?.error || j?.message;
+    if (c) return String(c).slice(0, limit);
+  } catch { /* 非 JSON，用文本截断 */ }
+  return flat.length > limit ? `${flat.slice(0, limit)}…` : flat;
 }
 
 function safePath(url) {
@@ -82,7 +102,13 @@ async function postJson(url, headers, body) {
     gate.release(url, { method: 'POST', path: safePath(url), status: null, ms: Date.now() - t0, error: String(e.message || e) });
     throw syncError(`网络请求失败：${e.message}`);
   }
-  const text = await resp.text();
+  let text;
+  try {
+    text = await resp.text();
+  } catch (e) {
+    gate.release(url, { method: 'POST', path: safePath(url), status: resp.status, ms: Date.now() - t0, error: `读取响应体失败：${e.message}` });
+    throw syncError(`读取响应体失败：${e.message}`);
+  }
   gate.release(url, { method: 'POST', path: safePath(url), status: resp.status, ms: Date.now() - t0 });
   if (!resp.ok) {
     const hint = resp.status === 403 ? '（可能触发 Cloudflare / 登录校验）' : '';
@@ -183,10 +209,11 @@ async function fetchLeetcodeRatings(account) {
   const user = raw.startsWith('cn:') ? '' : raw;
   if (!user) throw syncError('LeetCode Rating 仅支持国际站账号（中国站账号无法抓取）');
   const query = 'query userContestRankingHistory($username: String!) { userContestRankingHistory(username: $username) { attendedContestsCount rating contest { title startTime } } }';
+  // 注意：postJson 内部会做一次 JSON.stringify，这里必须传对象；传字符串会被二次编码导致上游 400
   const payload = await postJson(
     'https://leetcode.com/graphql',
     { 'content-type': 'application/json', ...BROWSER_HEADERS },
-    JSON.stringify({ query, variables: { username: user } }),
+    { query, variables: { username: user } },
   );
   const history = payload?.data?.userContestRankingHistory;
   if (!Array.isArray(history)) throw syncError('LeetCode 比赛历史不可用（可能未参加比赛或接口变动）');
