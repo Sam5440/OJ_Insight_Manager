@@ -1,14 +1,24 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, CalendarDays, X } from 'lucide-react';
-import { api } from '../lib/api';
-import { PLATFORM_META, PLATFORM_ORDER } from '../lib/platforms';
-import type { DayDetail, Platform, TrendData, TrendPoint } from '../types';
+import { api, isTauri } from '../lib/api';
+import { COUNT_MODES, PLATFORM_META, PLATFORM_ORDER } from '../lib/platforms';
+import type { CountMode, DayDetail, Platform, TrendData, TrendPoint } from '../types';
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const wd = (d: string) => WEEKDAYS[new Date(`${d}T00:00:00Z`).getUTCDay()];
 
-export default function TrendModal({ userId, userName, onClose }: { userId: string; userName: string; onClose: () => void }) {
+/** tooltip 内的数值文本：一并显示时输出「主值 (本期值)」，相等时省略括号 */
+const cnt = (v: number, sub?: number) => (sub !== undefined && sub !== v ? `${v.toLocaleString()} (${sub.toLocaleString()})` : v.toLocaleString());
+
+export default function TrendModal({ userId, userName, initialMode = 'both', onClose }: {
+  userId: string;
+  userName: string;
+  initialMode?: CountMode;
+  onClose: () => void;
+}) {
   const [days, setDays] = useState<30 | 180>(30);
+  // 打开时跟随页面当前口径；弹窗内可独立切换（数据一次请求带双口径，无需重新拉取）
+  const [mode, setMode] = useState<CountMode>(initialMode);
   const [data, setData] = useState<TrendData | null>(null);
   const [error, setError] = useState('');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -57,9 +67,18 @@ export default function TrendModal({ userId, userName, onClose }: { userId: stri
           <small>PROBLEM SOLVING TREND</small>
           <h3>{userName} · 做题曲线</h3>
           <p className="muted">悬停查看当日各平台去重题数 · 点击某天在右侧查看当日全部 AC 明细（UTC+8）</p>
-          <div className="segmented seg-inline seg-mini trend-toggle">
-            <button className={days === 30 ? 'active' : ''} onClick={() => setDays(30)}>30 天</button>
-            <button className={days === 180 ? 'active' : ''} onClick={() => setDays(180)}>180 天</button>
+          <div className="trend-toggles">
+            <div className="segmented seg-inline seg-mini trend-toggle">
+              <button className={days === 30 ? 'active' : ''} onClick={() => setDays(30)}>30 天</button>
+              <button className={days === 180 ? 'active' : ''} onClick={() => setDays(180)}>180 天</button>
+            </div>
+            {!isTauri && (
+              <div className="segmented seg-inline seg-mini trend-toggle count-mode-seg">
+                {COUNT_MODES.map((m) => (
+                  <button key={m.value} className={mode === m.value ? 'active' : ''} title={m.note} onClick={() => setMode(m.value)}>{m.label}</button>
+                ))}
+              </div>
+            )}
           </div>
         </header>
         {error && <div className="admin-error"><AlertTriangle size={14} />{error}</div>}
@@ -67,6 +86,7 @@ export default function TrendModal({ userId, userName, onClose }: { userId: stri
           <div className="trend-left">
             {data && <TrendChart
               points={data.points}
+              mode={mode}
               hoverIdx={hoverIdx}
               selectedDay={selectedDay}
               onHover={setHoverIdx}
@@ -123,8 +143,9 @@ export default function TrendModal({ userId, userName, onClose }: { userId: stri
   );
 }
 
-function TrendChart({ points, hoverIdx, selectedDay, onHover, onSelect }: {
+function TrendChart({ points, mode, hoverIdx, selectedDay, onHover, onSelect }: {
   points: TrendPoint[];
+  mode: CountMode;
   hoverIdx: number | null;
   selectedDay: string | null;
   onHover: (i: number | null) => void;
@@ -132,17 +153,22 @@ function TrendChart({ points, hoverIdx, selectedDay, onHover, onSelect }: {
 }) {
   const W = 640; const H = 210;
   const pad = { l: 34, r: 12, t: 14, b: 24 };
-  const max = Math.max(1, ...points.map((p) => p.count));
+  // 曲线数值：本期去重用 count；全期去重/一并显示用 count_first（旧数据兜底回 count）
+  const pointMain = (p: TrendPoint) => (mode === 'period' ? p.count : (p.count_first ?? p.count));
+  const pointSub = (p: TrendPoint) => (mode === 'both' ? p.count : undefined);
+  const max = Math.max(1, ...points.map(pointMain));
   const iw = W - pad.l - pad.r;
   const ih = H - pad.t - pad.b;
   const step = iw / Math.max(1, points.length);
   const x = (i: number) => pad.l + step * (i + 0.5);
   const y = (v: number) => pad.t + (1 - v / max) * ih;
-  const line = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.count).toFixed(1)}`).join(' ');
+  const line = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(pointMain(p)).toFixed(1)}`).join(' ');
   const area = `${line} L${x(points.length - 1).toFixed(1)},${(pad.t + ih).toFixed(1)} L${x(0).toFixed(1)},${(pad.t + ih).toFixed(1)} Z`;
   const ticks = [0, Math.floor(points.length / 2), points.length - 1];
   const dotEvery = points.length > 90 ? 5 : points.length > 40 ? 2 : 1;
   const hp = hoverIdx != null ? points[hoverIdx] : null;
+  const tipMain = hp ? pointMain(hp) : 0;
+  const tipSub = hp ? pointSub(hp) : undefined;
   return (
     <div className="chart-wrap" onMouseLeave={() => onHover(null)}>
       {hp && (
@@ -151,16 +177,26 @@ function TrendChart({ points, hoverIdx, selectedDay, onHover, onSelect }: {
           style={{ left: `${Math.min(78, Math.max(0, ((hoverIdx! + 0.5) / points.length) * 100))}%` }}
         >
           <div className="tip-date">{hp.day} {wd(hp.day)}</div>
-          <div className="tip-total">合计 {hp.count} 题</div>
-          {PLATFORM_ORDER.filter((p) => (hp.by[p]?.n || 0) > 0).map((p) => (
-            <div className="tip-row" key={p}>
-              <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />
-              {PLATFORM_META[p].name}
-              <b>{hp.by[p]!.n}</b>
-              {hp.by[p]!.approx && <i title="活动量口径">＊</i>}
-            </div>
-          ))}
-          {hp.count === 0 && <div className="tip-row muted">当日无记录</div>}
+          <div className="tip-total">合计 {cnt(tipMain, tipSub)} 题</div>
+          {PLATFORM_ORDER.filter((p) => {
+            const by = hp.by[p];
+            if (!by) return false;
+            const v = mode === 'period' ? by.n : (by.n_first ?? by.n);
+            return v > 0 || (mode === 'both' && by.n > 0);
+          }).map((p) => {
+            const by = hp.by[p]!;
+            const v = mode === 'period' ? by.n : (by.n_first ?? by.n);
+            const sub = mode === 'both' ? by.n : undefined;
+            return (
+              <div className="tip-row" key={p}>
+                <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />
+                {PLATFORM_META[p].name}
+                <b>{cnt(v, sub)}</b>
+                {by.approx && <i title="活动量口径">＊</i>}
+              </div>
+            );
+          })}
+          {tipMain === 0 && tipSub === undefined && <div className="tip-row muted">当日无记录</div>}
           <div className="tip-hint">点击查看当日明细 →</div>
         </div>
       )}
@@ -189,7 +225,7 @@ function TrendChart({ points, hoverIdx, selectedDay, onHover, onSelect }: {
         ))}
         {points.map((p, i) =>
           i % dotEvery === 0 || p.day === selectedDay ? (
-            <circle key={p.day} cx={x(i)} cy={y(p.count)} r={p.day === selectedDay ? 3.6 : 2.3}
+            <circle key={p.day} cx={x(i)} cy={y(pointMain(p))} r={p.day === selectedDay ? 3.6 : 2.3}
               className={p.day === selectedDay ? 'trend-dot sel' : 'trend-dot'} style={{ pointerEvents: 'none' }} />
           ) : null
         )}

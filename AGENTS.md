@@ -87,7 +87,8 @@ auth                { username, salt, hash }   // scrypt(password, salt)
 ```
 GET  /api/health | storage_info | users | public_settings | check_updates
 GET  /api/statuses?userId=            GET /api/cards?period=week|month|year|total
-GET  /api/user_trend?userId=&days=30|180        GET /api/summary?limit=
+GET  /api/leaderboard?period=&groupId=&mode=period|global|both   GET /api/summary?limit=
+GET  /api/user_trend?userId=&days=30|180
 GET  /api/records?userId=(空=全部)&start=&end=   （CSV 数据源，按时间升序）
 GET  /api/monitor                    （监控队列：hosts/platforms/logs，无需登录）
 POST /api/snapshot                   { userId, platform|null, startDay, endDay, metric }
@@ -123,8 +124,10 @@ POST /api/admin/logout
 
 ### 3. 统计口径
 - 卡片（`store.cards`）：提交类平台统计**唯一 AC 题数**（按 `problem_key` 去重，`_countUniqueInRange`）；`activity_only` 平台（洛谷/LeetCode）回退为 dailyCounts 活动量并在 cell 上标 `approx:true`（前端渲染黄色 ＊）。
-- 曲线（`store.userTrend`）：逐日逐平台同样去重；approx 平台用活动量。返回 `points[].by[platform] = {n, approx}`。
+- 曲线（`store.userTrend`）：逐日逐平台同样去重；approx 平台用活动量。返回 `points[].by[platform] = {n, n_first, approx}`。
 - 生涯解题数：优先 `platform_stats.solved_count`，否则 distinct problem_key。
+- **AC 数量双口径**（cells 同时携带两种）：`cur/prev` = **本期去重**（周期内 problem_key 去重，现状口径）；`cur_first/prev_first` = **全期去重**（仅统计「历史上首次 AC 落在区间内」的题目，由 `_firstSolveMap`（platform → problem_key → 最早 epoch）+ `_countFirstInRange` 计算，旧题重刷/补题不计，数值 ≤ 本期去重）。`period='total'` 时两口径恒等。前端三段切换 `CountMode = period|global|both`（localStorage `oj_count_mode`，**全局默认 `both`** 一并显示）：`global/both` 显示 cur_first；`both` 主值为全期去重、右下角括号附注本期去重（两值相等自动省略）。排行榜 `mode` 参数决定排名口径（`both` 按全期去重排），响应带 `mode` 与行内 `cur_first/prev_first`；趋势弹窗的 `count_first`/`by[p].n_first` 为纯本地切换无需重新请求。首次 AC 基于**本地已存提交历史**——增量同步起点之前的历史缺失时全期去重可能偏大。
+- `GET /api/cards` 传 `adminView`（访客视角过滤 adminOnly 用户，与 §9 一致）。
 
 ### 4. 洛谷合成提交（重要语义）
 洛谷公开接口拿不到逐题历史，provider 会：

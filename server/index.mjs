@@ -197,7 +197,10 @@ async function handlePublic(req, res, urlPath, query, body) {
       return ok(res, store.summary(Math.min(Number(query.get('limit')) || 200, 1000), adminView));
     case 'GET /api/leaderboard':
       try {
-        return ok(res, store.leaderboard(String(query.get('period') || 'week'), query.get('groupId') || null, adminView));
+        // mode：period=本期去重（默认）/ global=全期去重 / both=一并显示（排名按全期去重）
+        const rawMode = String(query.get('mode') || 'period');
+        const mode = ['period', 'global', 'both'].includes(rawMode) ? rawMode : 'period';
+        return ok(res, store.leaderboard(String(query.get('period') || 'week'), query.get('groupId') || null, adminView, mode));
       } catch (e) {
         return fail(res, 400, e.message);
       }
@@ -218,7 +221,7 @@ async function handlePublic(req, res, urlPath, query, body) {
       return ok(res, { summaryDefaultPeriod: store.summarySettings().defaultPeriod, theme: store.themeSettings() });
     case 'GET /api/cards':
       try {
-        return ok(res, store.cards(String(query.get('period') || 'week')));
+        return ok(res, store.cards(String(query.get('period') || 'week'), adminView));
       } catch (e) {
         return fail(res, 400, e.message);
       }

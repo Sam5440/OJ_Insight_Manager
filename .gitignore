@@ -15,3 +15,6 @@ server/data-root/
 
 # 测试截图等临时产物
 gui-test-screenshots/
+
+# ZCode 会话临时文件
+.zcode/

@@ -131,6 +131,11 @@ export type TeamFeedItem = RecordItem & { userId: string };
 
 export type CardPeriod = 'week' | 'month' | 'year' | 'total';
 
+/** AC 数量统计口径：period=本期去重 / global=全期去重（期内首次 AC）/ both=一并显示（主值全期、括号本期） */
+export type CountMode = 'period' | 'global' | 'both';
+
+export interface CardCell { cur: number; prev: number; cur_first?: number; prev_first?: number; approx?: boolean }
+
 export interface SummaryCards {
   period: CardPeriod;
   label: string;
@@ -142,7 +147,7 @@ export interface SummaryCards {
     userId: string;
     userName: string;
     groupName: string;
-    cells: Record<Platform, { cur: number; prev: number; approx?: boolean }>;
+    cells: Record<Platform, CardCell>;
     totalCur: number;
     totalPrev: number;
   }>;
@@ -151,7 +156,8 @@ export interface SummaryCards {
 export interface TrendPoint {
   day: string;
   count: number;
-  by: Partial<Record<Platform, { n: number; approx: boolean }>>;
+  count_first?: number;
+  by: Partial<Record<Platform, { n: number; n_first?: number; approx: boolean }>>;
 }
 
 export interface TrendData {
@@ -214,8 +220,10 @@ export interface LeaderboardRow {
   prev_rank: number | null;
   cur: number;
   prev: number;
+  cur_first?: number;
+  prev_first?: number;
   active_days: number;
-  cells: Record<Platform, { cur: number; prev: number; approx?: boolean }>;
+  cells: Record<Platform, CardCell>;
 }
 
 export interface LeaderboardData {
@@ -225,6 +233,7 @@ export interface LeaderboardData {
   prevLabel: string | null;
   ranges: { cur: [string, string] | null; prev: [string, string] | null };
   generated_at: number;
+  mode?: CountMode;
   rows: LeaderboardRow[];
 }
 

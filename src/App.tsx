@@ -9,14 +9,40 @@ import DayDrawer from './components/DayDrawer';
 import { api, isTauri } from './lib/api';
 import { exportHeatmap, exportSubmissionsCsv } from './lib/export';
 import { currentYear, formatDateTime, today } from './lib/date';
-import { METRICS, PLATFORM_META, PLATFORM_ORDER } from './lib/platforms';
-import type { CardPeriod, DayDetail, GroupInfo, LeaderboardData, Metric, Platform, RatingData, Snapshot, SummaryCards, SummaryItem, SyncStatus, TeamFeedItem, ThemeName, TrendData, UserLite } from './types';
+import { COUNT_MODES, METRICS, PLATFORM_META, PLATFORM_ORDER } from './lib/platforms';
+import type { CardCell, CardPeriod, CountMode, DayDetail, GroupInfo, LeaderboardData, Metric, Platform, RatingData, Snapshot, SummaryCards, SummaryItem, SyncStatus, TeamFeedItem, ThemeName, TrendData, UserLite } from './types';
 
 type TimeKind = 'until' | 'year' | 'custom';
 
 const HASH_PAGES: Page[] = ['overview', 'summary', 'leaderboard', 'feed', 'monitor', 'export', 'report', 'data', 'settings', 'about', ...PLATFORM_ORDER];
 
 const THEME_ORDER: ThemeName[] = ['dark', 'light', 'gray'];
+
+// ---------------------------------------------------------------- AC 数量口径切换
+
+const COUNT_MODE_KEY = 'oj_count_mode';
+/** 口径偏好存 localStorage，与主题同款模式；未手动切换过时默认「一并显示」（主值全期去重 + 括号本期去重） */
+function useCountMode(): [CountMode, (m: CountMode) => void] {
+  const [mode, setMode] = useState<CountMode>(() => {
+    const saved = localStorage.getItem(COUNT_MODE_KEY);
+    return saved === 'global' || saved === 'both' || saved === 'period' ? saved : 'both';
+  });
+  useEffect(() => { localStorage.setItem(COUNT_MODE_KEY, mode); }, [mode]);
+  return [mode, setMode];
+}
+
+/** 按口径取 cell 显示值：global/both 取 cur_first/prev_first（旧数据兜底回本期值） */
+function cellValue(cell: CardCell | undefined, mode: CountMode, key: 'cur' | 'prev'): number {
+  if (!cell) return 0;
+  if (mode === 'period') return cell[key];
+  return cell[key === 'cur' ? 'cur_first' : 'prev_first'] ?? cell[key];
+}
+
+/** 一并显示模式：主值右下角括号附注本期值；两值相等（含 total 周期、活动量平台、旧数据）时省略括号 */
+function CountNum({ value, sub }: { value: number; sub?: number }) {
+  const showSub = sub !== undefined && sub !== value;
+  return <>{value.toLocaleString()}{showSub && <em className="count-sub">({sub!.toLocaleString()})</em>}</>;
+}
 
 function applyTheme(theme: ThemeName) {
   const t = THEME_ORDER.includes(theme) ? theme : 'dark';
@@ -321,22 +347,25 @@ const LB_PERIODS: Array<{ value: CardPeriod; label: string }> = [
 
 function LeaderboardPage({ groups }: { groups: GroupInfo[] }) {
   const [period, setPeriod] = useState<CardPeriod>('week');
+  const [mode, setMode] = useCountMode();
   const [groupId, setGroupId] = useState<string>('');
   const [data, setData] = useState<LeaderboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const load = useCallback(async () => {
     setLoading(true);
-    try { setData(await api.leaderboard(period, groupId || null)); setError(''); }
+    try { setData(await api.leaderboard(period, groupId || null, mode)); setError(''); }
     catch (e) { setError(String(e)); }
     finally { setLoading(false); }
-  }, [period, groupId]);
+  }, [period, groupId, mode]);
   useEffect(() => { load(); }, [load]);
+  const modeNote = COUNT_MODES.find((m) => m.value === mode)?.note ?? '';
   return <>
     <header className="topbar">
-      <div><small>LEADERBOARD</small><h1>排行榜</h1><p>按周期统计各成员唯一 AC 题数排名，上下期对比查看名次变化。</p></div>
+      <div><small>LEADERBOARD</small><h1>排行榜</h1><p>按周期统计各成员 AC 题数排名，上下期对比查看名次变化。</p></div>
       <div className="topbar-actions">
         <div className="segmented seg-inline">{LB_PERIODS.map((p) => <button key={p.value} className={period === p.value ? 'active' : ''} onClick={() => setPeriod(p.value)}>{p.label}</button>)}</div>
+        {!isTauri && <div className="segmented seg-inline count-mode-seg">{COUNT_MODES.map((m) => <button key={m.value} className={mode === m.value ? 'active' : ''} title={m.note} onClick={() => setMode(m.value)}>{m.label}</button>)}</div>}
         <div className="select-wrap"><select value={groupId} onChange={(e) => setGroupId(e.target.value)}>
           <option value="">全部分组</option>
           {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
@@ -346,18 +375,22 @@ function LeaderboardPage({ groups }: { groups: GroupInfo[] }) {
     </header>
     {error && <div className="warning"><AlertTriangle size={16} />{error}</div>}
     <section className="panel">
-      <div className="panel-head"><div><small>{data?.label || ''} · 唯一 AC 题数</small><h2>排名{data ? ` · ${data.rows.length} 人` : ''}</h2>
-        <p>{data ? `统计区间 ${data.ranges.cur?.[0] ?? '全部历史'} ~ ${data.ranges.cur?.[1] ?? ''} · 基准 UTC+8` : ''}</p></div></div>
-      {data && <LeaderTable data={data} />}
+      <div className="panel-head"><div><small>{data?.label || ''} · {COUNT_MODES.find((m) => m.value === mode)?.label}</small><h2>排名{data ? ` · ${data.rows.length} 人` : ''}</h2>
+        <p>{modeNote} · {data ? `统计区间 ${data.ranges.cur?.[0] ?? '全部历史'} ~ ${data.ranges.cur?.[1] ?? ''} · 基准 UTC+8` : ''}</p></div></div>
+      {data && <LeaderTable data={data} mode={mode} />}
       {data && !data.rows.length && <div className="empty">当前筛选下没有用户。</div>}
     </section>
   </>;
 }
 
-function LeaderTable({ data }: { data: LeaderboardData }) {
+function LeaderTable({ data, mode }: { data: LeaderboardData; mode: CountMode }) {
   return <div className="leader-table">
     {data.rows.map((r) => {
       const move = r.prev_rank != null ? r.prev_rank - r.rank : null;
+      const mainCur = mode === 'period' ? r.cur : (r.cur_first ?? r.cur);
+      const subCur = mode === 'both' ? r.cur : undefined;
+      const mainPrev = mode === 'period' ? r.prev : (r.prev_first ?? r.prev);
+      const subPrev = mode === 'both' ? r.prev : undefined;
       return <div className="leader-row" key={r.userId}>
         <em className={`leader-rank${r.rank <= 3 ? ` r${r.rank}` : ''}`}>{r.rank}</em>
         <strong>{r.userName}</strong>
@@ -365,16 +398,18 @@ function LeaderTable({ data }: { data: LeaderboardData }) {
         {move != null && move !== 0 && <em className={`leader-move${move > 0 ? ' up' : ' down'}`}>{move > 0 ? `▲${move}` : `▼${-move}`}</em>}
         {move === 0 && <em className="leader-move">—</em>}
         {r.prev_rank == null && <em className="leader-move" />}
-        <b>{r.cur.toLocaleString()}<i> 题</i></b>
-        {data.period !== 'total' && <span>上期 {r.prev.toLocaleString()}</span>}
+        <b><CountNum value={mainCur} sub={subCur} /><i> 题</i></b>
+        {data.period !== 'total' && <span>上期 <CountNum value={mainPrev} sub={subPrev} /></span>}
         {data.period === 'total' && <span />}
         <span>活跃 {r.active_days} 天</span>
         <div className="leader-cells">
           {PLATFORM_ORDER.map((p) => {
             const cell = r.cells[p];
             if (!cell || (cell.cur === 0 && cell.prev === 0)) return null;
-            return <span key={p} className="leader-cell" title={`${PLATFORM_META[p].name}：${cell.cur}${cell.approx ? '（活动量）' : ''}`}>
-              <i style={{ background: PLATFORM_META[p].accent }} />{cell.cur.toLocaleString()}
+            const v = cellValue(cell, mode, 'cur');
+            const sub = mode === 'both' ? cell.cur : undefined;
+            return <span key={p} className="leader-cell" title={`${PLATFORM_META[p].name}：${v.toLocaleString()}${sub !== undefined && sub !== v ? `（本期去重 ${sub.toLocaleString()}）` : ''}${cell.approx ? ' · 活动量口径' : ''}`}>
+              <i style={{ background: PLATFORM_META[p].accent }} /><CountNum value={v} sub={sub} />
             </span>;
           })}
         </div>
@@ -547,6 +582,7 @@ function SummaryPage() {
   const [cards, setCards] = useState<SummaryCards | null>(null);
   // 默认周期来自管理后台设置；加载完成前先不请求 cards，避免闪两次
   const [period, setPeriod] = useState<CardPeriod | null>(null);
+  const [mode, setMode] = useCountMode();
   const [trendUser, setTrendUser] = useState<{ id: string; name: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -575,25 +611,31 @@ function SummaryPage() {
     for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 360;
     return `hsl(${h}, 55%, 62%)`;
   };
+  const modeInfo = COUNT_MODES.find((m) => m.value === mode);
   return <>
     <header className="topbar">
       <div><small>ALL USERS · RECENT</small><h1>全站汇总</h1><p>全部用户做题卡片与最近提交记录，每分钟自动刷新{updatedAt ? ` · 上次更新 ${new Date(updatedAt).toLocaleTimeString('zh-CN', { hour12: false })}` : ''}。</p></div>
       <div className="topbar-actions">
         <div className="segmented seg-inline sum-period-seg">{PERIODS.map((p) => <button key={p.value} className={period === p.value ? 'active' : ''} onClick={() => setPeriod(p.value)}>{p.label}</button>)}</div>
+        {!isTauri && <div className="segmented seg-inline count-mode-seg">{COUNT_MODES.map((m) => <button key={m.value} className={mode === m.value ? 'active' : ''} title={m.note} onClick={() => setMode(m.value)}>{m.label}</button>)}</div>}
         <button className="primary" onClick={() => load()} disabled={loading || period == null}><RefreshCw size={16} className={loading ? 'spin' : ''} />刷新</button>
       </div>
     </header>
     {error && <div className="warning"><AlertTriangle size={16} />{error}</div>}
     <section className="panel sum-cards-panel">
-      <div className="panel-head"><div><small>PER-USER CARDS</small><h2>用户做题卡片{cards ? ` · ${cards.label}` : ''}</h2><p>{cards ? rangeLine(cards) : ''} · 统计唯一 AC 题数（同一题目多次 AC 仅计一次）· 点击卡片可弹出 30 / 180 天做题曲线与当日明细</p></div></div>
+      <div className="panel-head"><div><small>PER-USER CARDS</small><h2>用户做题卡片{cards ? ` · ${cards.label}` : ''}</h2><p>{cards ? rangeLine(cards) : ''} · {modeInfo?.note} · 点击卡片可弹出 30 / 180 天做题曲线与当日明细</p></div></div>
       {!cards?.cards.length && !loading && <div className="empty">还没有用户。管理员在后台创建用户并同步后即可查看。</div>}
       <div className="sum-cards">
-        {cards?.cards.map((c) => (
+        {cards?.cards.map((c) => {
+          // 全期去重总计：cells 的 cur_first 求和（旧数据无该字段时兜底回 cur）
+          const totalMain = PLATFORM_ORDER.reduce((a, p) => a + cellValue(c.cells[p], mode, 'cur'), 0);
+          const totalSub = mode === 'both' ? c.totalCur : undefined;
+          return (
           <article className="sum-card" key={c.userId}>
             <header className="sum-card-head" onClick={() => setTrendUser({ id: c.userId, name: c.userName })} title="点击查看 30 / 180 天做题曲线与当日明细">
               <span className="user-chip" style={{ borderColor: userColor(c.userId), color: userColor(c.userId) }}>{c.userName}</span>
               <small>{c.groupName} · 点击展开曲线</small>
-              <strong>{c.totalCur.toLocaleString()}<small>{period === 'total' ? ' 总计' : ` ${cards.curLabel}`}</small></strong>
+              <strong><CountNum value={totalMain} sub={totalSub} /><small>{period === 'total' ? ' 总计' : ` ${cards.curLabel}`}</small></strong>
             </header>
             <div className="sum-card-cols">
               <span />
@@ -609,14 +651,15 @@ function SummaryPage() {
                   <div className={`sum-card-row${cell.cur > 0 || cell.prev > 0 ? '' : ' zero'}`} key={p}>
                     <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />
                     <span className="sum-pname">{PLATFORM_META[p].name}{cell.approx && <em className="sum-ast" title="该平台仅有活动量数据，此数值为平台活动量而非去重题数">＊</em>}</span>
-                    <span className="sum-cur">{cell.cur.toLocaleString()}</span>
-                    <span className="sum-prev">{period === 'total' ? '' : cell.prev.toLocaleString()}</span>
+                    <span className="sum-cur"><CountNum value={cellValue(cell, mode, 'cur')} sub={mode === 'both' ? cell.cur : undefined} /></span>
+                    <span className="sum-prev">{period === 'total' ? '' : <CountNum value={cellValue(cell, mode, 'prev')} sub={mode === 'both' ? cell.prev : undefined} />}</span>
                   </div>
                 );
               })}
             </div>
           </article>
-        ))}
+          );
+        })}
       </div>
     </section>
     <section className="panel">
@@ -634,7 +677,7 @@ function SummaryPage() {
         ))}
       </div>
     </section>
-    {trendUser && <TrendModal userId={trendUser.id} userName={trendUser.name} onClose={() => setTrendUser(null)} />}
+    {trendUser && <TrendModal userId={trendUser.id} userName={trendUser.name} initialMode={mode} onClose={() => setTrendUser(null)} />}
   </>;
 }
 

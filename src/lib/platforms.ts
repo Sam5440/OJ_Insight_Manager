@@ -1,4 +1,4 @@
-import type { Platform } from '../types';
+import type { CountMode, Platform } from '../types';
 
 export const PLATFORM_ORDER: Platform[] = ['codeforces', 'atcoder', 'luogu', 'nowcoder', 'qoj', 'leetcode'];
 
@@ -17,3 +17,10 @@ export const METRICS = [
   { value: 'accepted_submissions', label: 'AC 提交' },
   { value: 'activity', label: '平台活动' },
 ] as const;
+
+/** AC 数量口径三模式：本期去重 / 全期去重（期内首次 AC）/ 一并显示（主值全期去重 + 括号本期去重） */
+export const COUNT_MODES: Array<{ value: CountMode; label: string; note: string }> = [
+  { value: 'period', label: '本期去重', note: '同一题目本周期内多次 AC 仅计一次' },
+  { value: 'global', label: '全期去重', note: '仅统计历史上首次 AC 落在本周期内的题目，旧题重刷 / 补题不计' },
+  { value: 'both', label: '一并显示', note: '主值为全期去重 AC 题数，括号内为本期去重 AC 题数' },
+];

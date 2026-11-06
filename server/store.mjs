@@ -588,6 +588,34 @@ export class Store {
     return seen.size;
   }
 
+  /** 全历史「首次 AC」表：platform -> Map(problem_key -> 最早 epoch_second)，供「全期去重」口径 */
+  _firstSolveMap(userId) {
+    const byPlatform = new Map();
+    for (const s of this.data.submissions) {
+      if (s.userId !== userId) continue;
+      let m = byPlatform.get(s.platform);
+      if (!m) { m = new Map(); byPlatform.set(s.platform, m); }
+      const prev = m.get(s.problem_key);
+      if (prev === undefined || s.epoch_second < prev) m.set(s.problem_key, s.epoch_second);
+    }
+    return byPlatform;
+  }
+
+  /** 全期去重口径：仅统计「首次 AC 落在区间内」的题目数（旧题重刷不计）；无区间时返回全历史去重总数 */
+  _countFirstInRange(userId, platform, startDay, endDay, firstMap) {
+    const m = firstMap?.get(platform);
+    if (!m) return 0;
+    if (!startDay || !endDay) return m.size;
+    const startTs = dayStartEpoch(startDay);
+    const endTs = dayEndEpoch(endDay);
+    if (startTs === null || endTs === null) return 0;
+    let n = 0;
+    for (const ts of m.values()) {
+      if (ts >= startTs && ts <= endTs) n++;
+    }
+    return n;
+  }
+
   _activitySumInRange(userId, platform, startDay, endDay) {
     if (!startDay || !endDay) {
       // 全期：活动总和
@@ -659,23 +687,39 @@ export class Store {
       const cells = {};
       let totalCur = 0;
       let totalPrev = 0;
+      let totalCurFirst = 0;
+      let totalPrevFirst = 0;
+      // 全历史首次 AC 表一次扫描，供各平台的「全期去重」口径复用
+      const firstMap = this._firstSolveMap(u.id);
       for (const p of PLATFORMS) {
         let cur = 0;
         let prev = 0;
+        let curFirst = 0;
+        let prevFirst = 0;
         const hasSubs = this.data.submissions.some((s) => s.userId === u.id && s.platform === p);
         const activityOnly = this._platformActivityOnly(`${u.id}:${p}`);
         const useActivity = activityOnly || (!hasSubs && !!this.data.dailyCounts.some((c) => c.userId === u.id && c.platform === p));
         if (useActivity) {
           cur = curRange ? this._activitySumInRange(u.id, p, curRange[0], curRange[1]) : this._activitySumInRange(u.id, p, null, null);
           prev = prevRange ? this._activitySumInRange(u.id, p, prevRange[0], prevRange[1]) : 0;
+          // 活动量平台没有逐题历史，无「全期去重」口径，沿用活动量并标 approx
+          curFirst = cur;
+          prevFirst = prev;
         } else {
           // 按题目去重：同一题在周期内多次 AC 仅计一次
           cur = this._countUniqueInRange(u.id, p, curRange?.[0] ?? null, curRange?.[1] ?? null);
           prev = prevRange ? this._countUniqueInRange(u.id, p, prevRange[0], prevRange[1]) : 0;
+          // 全期去重：仅统计历史上首次 AC 落在区间内的题目（旧题重刷/补题不计）
+          curFirst = this._countFirstInRange(u.id, p, curRange?.[0] ?? null, curRange?.[1] ?? null, firstMap);
+          prevFirst = prevRange ? this._countFirstInRange(u.id, p, prevRange[0], prevRange[1], firstMap) : 0;
         }
-        cells[p] = { cur, prev, approx: useActivity };
+        cells[p] = { cur, prev, cur_first: curFirst, prev_first: prevFirst, approx: useActivity };
         totalCur += cur;
-        if (period !== 'total') totalPrev += prev;
+        totalCurFirst += curFirst;
+        if (period !== 'total') {
+          totalPrev += prev;
+          totalPrevFirst += prevFirst;
+        }
       }
       return {
         userId: u.id,
@@ -684,6 +728,8 @@ export class Store {
         cells,
         totalCur,
         totalPrev,
+        totalCurFirst,
+        totalPrevFirst,
       };
     });
     cards.sort((a, b) => b.totalCur - a.totalCur);
@@ -728,22 +774,39 @@ export class Store {
       act[`${c.day}\0${c.platform}`] = (act[`${c.day}\0${c.platform}`] || 0) + c.count;
     }
 
+    // 全期去重口径：每日「首次 AC」题数（该题历史上第一次 AC 落在当天才计入）
+    const firstByDay = new Map(); // `${day}\0${platform}` -> count
+    for (const [p, m] of this._firstSolveMap(userId)) {
+      if (approxPlatform[p]) continue;
+      for (const ts of m.values()) {
+        if (ts < startTs || ts > endTs) continue;
+        const key = `${dayUtc8(ts)}\0${p}`;
+        firstByDay.set(key, (firstByDay.get(key) || 0) + 1);
+      }
+    }
+
     const points = [];
     for (let i = n - 1; i >= 0; i--) {
       const day = dayUtc8(nowEpoch() - i * 86400);
       const by = {};
       let total = 0;
+      let totalFirst = 0;
       for (const p of PLATFORMS) {
         let v = 0;
-        if (approxPlatform[p]) v = act[`${day}\0${p}`] || 0;
-        else {
+        let vFirst = 0;
+        if (approxPlatform[p]) {
+          v = act[`${day}\0${p}`] || 0;
+          vFirst = v;
+        } else {
           const set = seen.get(`${day}\0${p}`);
           v = set ? set.size : 0;
+          vFirst = firstByDay.get(`${day}\0${p}`) || 0;
         }
-        by[p] = { n: v, approx: !!approxPlatform[p] && v > 0 };
+        by[p] = { n: v, n_first: vFirst, approx: !!approxPlatform[p] && v > 0 };
         total += v;
+        totalFirst += vFirst;
       }
-      points.push({ day, count: total, by });
+      points.push({ day, count: total, count_first: totalFirst, by });
     }
     return { userId, userName: user.name, days: n, start, end: today, points };
   }
@@ -1070,15 +1133,18 @@ export class Store {
     return days.size;
   }
 
-  leaderboard(period = 'week', groupId = null, adminView = false) {
+  leaderboard(period = 'week', groupId = null, adminView = false, mode = 'period') {
     const data = this.cards(period, adminView);
+    // mode：'period'=按本期去重排名（默认，同现状）；'global'/'both'=按全期去重（期内首次 AC）排名
+    const rankKey = mode === 'period' ? 'totalCur' : 'totalCurFirst';
+    const prevKey = mode === 'period' ? 'totalPrev' : 'totalPrevFirst';
     const users = new Map(this.listUsers().map((u) => [u.id, u]));
     let rows = data.cards;
     if (groupId) rows = rows.filter((c) => users.get(c.userId)?.groupId === groupId);
-    const ranked = rows.slice().sort((a, b) => b.totalCur - a.totalCur || a.userName.localeCompare(b.userName, 'zh-CN'));
+    const ranked = rows.slice().sort((a, b) => b[rankKey] - a[rankKey] || a.userName.localeCompare(b.userName, 'zh-CN'));
     const prevOrder = data.period === 'total'
       ? []
-      : rows.slice().sort((a, b) => b.totalPrev - a.totalPrev || a.userName.localeCompare(b.userName, 'zh-CN')).map((c) => c.userId);
+      : rows.slice().sort((a, b) => b[prevKey] - a[prevKey] || a.userName.localeCompare(b.userName, 'zh-CN')).map((c) => c.userId);
     const range = data.ranges.cur;
     return {
       period: data.period,
@@ -1087,6 +1153,7 @@ export class Store {
       prevLabel: data.prevLabel,
       ranges: data.ranges,
       generated_at: nowEpoch(),
+      mode,
       rows: ranked.map((c, i) => ({
         userId: c.userId,
         userName: c.userName,
@@ -1095,6 +1162,8 @@ export class Store {
         prev_rank: prevOrder.length ? prevOrder.indexOf(c.userId) + 1 : null,
         cur: c.totalCur,
         prev: c.totalPrev,
+        cur_first: c.totalCurFirst,
+        prev_first: c.totalPrevFirst,
         active_days: this._activeDaysInRange(c.userId, range?.[0] ?? null, range?.[1] ?? null),
         cells: c.cells,
       })),

@@ -13,7 +13,7 @@ export interface HealthInfo {
 
 import { invoke } from '@tauri-apps/api/core';
 import type {
-  AdminOverview, BackupInfo, CardPeriod, DayDetail, GroupInfo, LeaderboardData, Metric, MonitorData, NotifySettings,
+  AdminOverview, BackupInfo, CardPeriod, CountMode, DayDetail, GroupInfo, LeaderboardData, Metric, MonitorData, NotifySettings,
   Platform, RatingData, RecordItem, ShareInfo, ShareView, Snapshot, SummaryCards, SummaryItem, SyncResult, SyncStatus,
   TeamFeedItem, ThemeName, TrendData, UpdateInfo, UserLite, WeeklyReport,
 } from '../types';
@@ -155,7 +155,8 @@ export const api = isTauri
         logs: [],
       }),
       checkForUpdates: () => invoke<UpdateInfo>('check_for_updates'),
-      leaderboard: async (period: CardPeriod): Promise<LeaderboardData> => {
+      // 桌面本地模式没有「全期去重」口径，mode 参数仅为与 Web 分支签名对齐（忽略）
+      leaderboard: async (period: CardPeriod, _groupId: string | null = null, _mode: CountMode = 'period'): Promise<LeaderboardData> => {
         const cards = await api.cards(period);
         const rows = cards.cards.slice().sort((a, b) => b.totalCur - a.totalCur).map((c, i) => ({
           userId: c.userId, userName: c.userName, groupName: c.groupName, rank: i + 1, prev_rank: null,
@@ -211,8 +212,8 @@ export const api = isTauri
         req<TrendData>('GET', `/api/user_trend?${new URLSearchParams({ userId, days: String(days) })}`),
       monitor: () => req<MonitorData>('GET', '/api/monitor'),
       checkForUpdates: () => req<UpdateInfo>('GET', '/api/check_updates'),
-      leaderboard: (period: CardPeriod, groupId: string | null) =>
-        req<LeaderboardData>('GET', `/api/leaderboard?${new URLSearchParams({ period, ...(groupId ? { groupId } : {}) })}`),
+      leaderboard: (period: CardPeriod, groupId: string | null, mode: CountMode = 'period') =>
+        req<LeaderboardData>('GET', `/api/leaderboard?${new URLSearchParams({ period, ...(groupId ? { groupId } : {}), ...(mode !== 'period' ? { mode } : {}) })}`),
       teamFeed: (limit = 100, userId: string | null = null, groupId: string | null = null) =>
         req<TeamFeedItem[]>('GET', `/api/team_feed?${new URLSearchParams({ limit: String(limit), ...(userId ? { userId } : {}), ...(groupId ? { groupId } : {}) })}`),
       ratings: (userId: string) => req<RatingData>('GET', `/api/ratings?${new URLSearchParams({ userId })}`),

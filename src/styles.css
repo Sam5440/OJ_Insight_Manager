@@ -673,6 +673,13 @@ select:focus-visible, input:focus-visible { outline: none; }
 .sum-card-head:hover { background: var(--panel-2); }
 .sum-ast { font-style: normal; color: var(--warn); margin-left: 4px; font-size: 10px; cursor: help; }
 
+/* AC 数量口径：一并显示时主值右下角的括号附注（本期去重值） */
+.count-sub {
+  font-style: normal; font-weight: 500; font-size: 0.66em;
+  color: var(--muted); margin-left: 1px; vertical-align: sub;
+  font-family: var(--mono); font-variant-numeric: tabular-nums;
+}
+
 /* ==========================================================================
    做题曲线弹窗
    ========================================================================== */
@@ -692,6 +699,7 @@ select:focus-visible, input:focus-visible { outline: none; }
 .trend-card-head h3 { font-size: 16px; margin: 0; font-weight: 700; }
 .trend-card-head p { margin: 0; font-size: 11px; color: var(--muted); }
 .trend-toggle { margin-top: 2px; }
+.trend-toggles { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
 .trend-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(250px, 1fr); gap: 16px; padding: 14px 20px 16px; }
 .trend-left { min-width: 0; display: flex; align-items: stretch; }
 .trend-left .chart-wrap { width: 100%; display: flex; align-items: center; }
