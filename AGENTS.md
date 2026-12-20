@@ -86,7 +86,9 @@ auth                { username, salt, hash }   // scrypt(password, salt)
 
 ```
 GET  /api/health | storage_info | users | public_settings | check_updates
-GET  /api/statuses?userId=            GET /api/cards?period=week|month|year|total
+GET  /api/statuses?userId=
+GET  /api/cards?period=week|month|year|total[&anchor=YYYY-MM-DD]   // 周期卡片；anchor 回溯历史周/月/年
+GET  /api/cards?start=YYYY-MM-DD&end=YYYY-MM-DD                     // 自定义区间卡片（对照=紧邻的前一等长区间）
 GET  /api/leaderboard?period=&groupId=&mode=period|global|both   GET /api/summary?limit=
 GET  /api/user_trend?userId=&days=30|180
 GET  /api/records?userId=(空=全部)&start=&end=   （CSV 数据源，按时间升序）
@@ -128,6 +130,8 @@ POST /api/admin/logout
 - 生涯解题数：优先 `platform_stats.solved_count`，否则 distinct problem_key。
 - **AC 数量双口径**（cells 同时携带两种）：`cur/prev` = **本期去重**（周期内 problem_key 去重，现状口径）；`cur_first/prev_first` = **全期去重**（仅统计「历史上首次 AC 落在区间内」的题目，由 `_firstSolveMap`（platform → problem_key → 最早 epoch）+ `_countFirstInRange` 计算，旧题重刷/补题不计，数值 ≤ 本期去重）。`period='total'` 时两口径恒等。前端三段切换 `CountMode = period|global|both`（localStorage `oj_count_mode`，**全局默认 `both`** 一并显示）：`global/both` 显示 cur_first；`both` 主值为全期去重、右下角括号附注本期去重（两值相等自动省略）。排行榜 `mode` 参数决定排名口径（`both` 按全期去重排），响应带 `mode` 与行内 `cur_first/prev_first`；趋势弹窗的 `count_first`/`by[p].n_first` 为纯本地切换无需重新请求。首次 AC 基于**本地已存提交历史**——增量同步起点之前的历史缺失时全期去重可能偏大。
 - `GET /api/cards` 传 `adminView`（访客视角过滤 adminOnly 用户，与 §9 一致）。
+- **周期回溯与自定义区间**：`store.cards(period, adminView, { anchor })` 支持按 `anchor` 回溯历史周/月/年（落在当前周期时区间截止今天，历史周期取完整周期）；`store.customCards(start, end)` 用于任意区间，`prev` = 紧邻其前的**等长**区间，供卡片对照列展示。两者共用 `_buildCards()`，前端共用 `<UserCards>` 组件。前端入口：全站汇总头部 `range-nav`（← → / 今天）与独立页面「自定义统计」（`#/customstats`，默认`本学期` = 最近的 9 月 1 日 → 今天）。
+- **深链 URL 参数**（hash 查询串，`hashParts()` 解析）：全站汇总 `#/?period=week|month|year|total&anchor=YYYY-MM-DD`；自定义统计 `#/customstats?semester=YYYY`（Y-09-01 ~ Y+1-01-31，未结束截止今天）/ `?year=YYYY` / `?month=YYYY-MM` / `?day=YYYY-MM-DD` / `?start=&end=`。页面内切换周期或日期会用 `history.replaceState` 回写最简参数（`replaceHash`），不堆浏览历史。
 
 ### 4. 洛谷合成提交（重要语义）
 洛谷公开接口拿不到逐题历史，provider 会：
@@ -139,7 +143,7 @@ POST /api/admin/logout
 槽位 = 每天 `startHour + k*intervalHours` 点（k≥0，含起始时刻）；同槽内第 i 个用户延后 `i * userStaggerMinutes` 分钟。默认 0 点起、每 4 小时、错开 10 分钟。错过槽位超过 30 分钟（MAX_LAG）不补跑。任务进串行 Promise 队列执行，自动任务日志 tag=`auto`，手动为 `manual`。
 
 ### 6. 前端页面与权限
-- 页面集合 `Page = overview|summary|monitor|export|data|settings|about|平台名`；**hash ↔ page 双向同步**（`pageFromHash/hashFromPage`），深链接可用。
+- 页面集合 `Page = overview|summary|customstats|leaderboard|feed|monitor|export|report|data|settings|about|平台名`；**hash ↔ page 双向同步**（`pageFromHash/hashFromPage`），深链接可用。
 - **默认首页是「全站汇总」**：空 hash / 未知 hash 都落在 `summary`，`hashFromPage('summary') = '#/'`；`overview` 使用深链接 `#/overview`。全站汇总默认周期来自 `settings.summary.defaultPeriod`（当前为 `week`）。
 - `TOOLS` 区（export/data/settings/about）**仅管理员登录可见**：App 挂载时 `verifyAdmin()`（带 Bearer 调 `/api/admin/verify`）决定；未登录访问这些路由渲染 `AdminRequired` 引导页。桌面 Tauri 视为始终管理员。
 - 侧栏 ≤900px 是抽屉（汉堡 `.mobile-topbar` + `.sidebar-backdrop`），选菜单/切用户自动关闭。

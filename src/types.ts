@@ -137,11 +137,13 @@ export type CountMode = 'period' | 'global' | 'both';
 export interface CardCell { cur: number; prev: number; cur_first?: number; prev_first?: number; approx?: boolean }
 
 export interface SummaryCards {
-  period: CardPeriod;
+  period: CardPeriod | 'custom';
   label: string;
   curLabel: string;
   prevLabel: string | null;
   generatedAt: number;
+  /** 周期卡片的基准日：week/month/year 回溯历史周期时使用；custom/total 为 null */
+  anchor?: string | null;
   ranges: { cur: [string, string] | null; prev: [string, string] | null };
   cards: Array<{
     userId: string;
@@ -150,6 +152,8 @@ export interface SummaryCards {
     cells: Record<Platform, CardCell>;
     totalCur: number;
     totalPrev: number;
+    totalCurFirst?: number;
+    totalPrevFirst?: number;
   }>;
 }
 

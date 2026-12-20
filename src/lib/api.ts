@@ -73,6 +73,39 @@ async function adminReq<T>(method: string, path: string, body?: unknown): Promis
 
 const LOCAL_USER: UserLite = { id: 'local', name: '本地账号', groupId: null };
 
+const LOCAL_PLATFORMS: Platform[] = ['codeforces', 'atcoder', 'luogu', 'nowcoder', 'qoj', 'leetcode'];
+
+/** 桌面本地模式：按区间统计提交条数（无逐题去重表，沿用原桌面口径） */
+function localRangeCards(
+  rows: SubmissionLike[],
+  curRange: [string, string] | null,
+  prevRange: [string, string] | null,
+  period: SummaryCards['period'],
+  label: string,
+  curLabel: string,
+  prevLabel: string | null,
+): SummaryCards {
+  const cnt = (r: SubmissionLike[], range: [string, string] | null) => {
+    if (!range) return r.length;
+    const s = Date.parse(`${range[0]}T00:00:00Z`) / 1000 - 8 * 3600;
+    const e = Date.parse(`${range[1]}T00:00:00Z`) / 1000 + 86399 - 8 * 3600;
+    return r.filter((x) => x.epoch_second >= s && x.epoch_second <= e).length;
+  };
+  const cells = Object.fromEntries(
+    LOCAL_PLATFORMS.map((p) => {
+      const sub = rows.filter((x) => x.platform === p);
+      return [p, { cur: cnt(sub, curRange), prev: prevRange ? cnt(sub, prevRange) : 0 }];
+    }),
+  ) as SummaryCards['cards'][number]['cells'];
+  return {
+    period, label, curLabel, prevLabel, generatedAt: Math.floor(Date.now() / 1000), anchor: null,
+    ranges: { cur: curRange, prev: prevRange },
+    cards: [{ userId: 'local', userName: '本地账号', groupName: '', cells, totalCur: cnt(rows, curRange), totalPrev: prevRange ? cnt(rows, prevRange) : 0 }],
+  };
+}
+
+const localAddDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+
 export const api = isTauri
   ? {
       verifyAdmin: async () => ({ admin: true as const, username: 'local' }),
@@ -92,46 +125,45 @@ export const api = isTauri
         invoke<SubmissionLike[]>('get_all_submissions').then((rows) =>
           rows.slice(-limit).reverse().map((r) => ({ ...r, userId: 'local', userName: '本地账号' })),
         ),
-      cards: async (period: CardPeriod): Promise<SummaryCards> => {        const rows = await invoke<SubmissionLike[]>('get_all_submissions');
+      cards: async (period: CardPeriod, anchor?: string): Promise<SummaryCards> => {
+        const rows = await invoke<SubmissionLike[]>('get_all_submissions');
         const today = new Date((Math.floor(Date.now() / 1000) + 8 * 3600) * 1000).toISOString().slice(0, 10);
-        const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
-        const dow = new Date(`${today}T00:00:00Z`).getUTCDay();
+        const base = anchor && /^\d{4}-\d{2}-\d{2}$/.test(anchor) ? anchor : today;
         let cur: [string, string] | null = null;
         let prev: [string, string] | null = null;
         let label = '';
+        let curLabel = '本期';
+        let prevLabel: string | null = '上期';
         if (period === 'week') {
-          const monday = addDays(today, -((dow + 6) % 7));
-          cur = [monday, today]; prev = [addDays(monday, -7), addDays(monday, -1)]; label = '本周 / 上一周';
+          const dow = new Date(`${base}T00:00:00Z`).getUTCDay();
+          const monday = localAddDays(base, -((dow + 6) % 7));
+          const sunday = localAddDays(monday, 6);
+          cur = [monday, sunday > today ? today : sunday];
+          prev = [localAddDays(monday, -7), localAddDays(monday, -1)];
+          label = `${cur[0]} ~ ${cur[1]}`; curLabel = '本周'; prevLabel = '上一周';
         } else if (period === 'month') {
-          const first = `${today.slice(0, 7)}-01`;
-          const pmLast = addDays(first, -1);
-          cur = [first, today]; prev = [`${pmLast.slice(0, 7)}-01`, pmLast]; label = '本月 / 上月';
+          const first = `${base.slice(0, 7)}-01`;
+          const last = new Date(Date.UTC(Number(base.slice(0, 4)), Number(base.slice(5, 7)), 0)).toISOString().slice(0, 10);
+          const prevLast = localAddDays(first, -1);
+          cur = [first, last > today ? today : last];
+          prev = [`${prevLast.slice(0, 7)}-01`, prevLast];
+          label = `${base.slice(0, 4)} 年 ${Number(base.slice(5, 7))} 月`; curLabel = '本月'; prevLabel = '上月';
         } else if (period === 'year') {
-          const y = today.slice(0, 4);
-          cur = [`${y}-01-01`, today]; prev = [`${Number(y) - 1}-01-01`, `${Number(y) - 1}-12-31`]; label = '本年 / 去年';
+          const y = Number(base.slice(0, 4));
+          cur = [`${y}-01-01`, `${y}-12-31` > today ? today : `${y}-12-31`];
+          prev = [`${y - 1}-01-01`, `${y - 1}-12-31`];
+          label = `${y} 年`; curLabel = '本年'; prevLabel = '去年';
         } else {
-          label = '总计';
+          label = '总计'; curLabel = '总计'; prevLabel = null;
         }
-        const cnt = (r: SubmissionLike[], range: [string, string] | null) => {
-          if (!range) return r.length;
-          const s = Date.parse(`${range[0]}T00:00:00Z`) / 1000 - 8 * 3600;
-          const e = Date.parse(`${range[1]}T00:00:00Z`) / 1000 + 86399 - 8 * 3600;
-          return r.filter((x) => x.epoch_second >= s && x.epoch_second <= e).length;
-        };
-        const cells = Object.fromEntries(
-          ['codeforces', 'atcoder', 'luogu', 'nowcoder', 'qoj', 'leetcode'].map((p) => {
-            const sub = rows.filter((x) => x.platform === p);
-            return [p, { cur: cnt(sub, cur), prev: prev ? cnt(sub, prev) : 0 }];
-          }),
-        ) as SummaryCards['cards'][number]['cells'];
-        const labels: Record<CardPeriod, [string, string | null]> = {
-          week: ['本周', '上一周'], month: ['本月', '上月'], year: ['本年', '去年'], total: ['总计', null],
-        };
-        return {
-          period, label, curLabel: labels[period][0], prevLabel: labels[period][1],
-          generatedAt: Math.floor(Date.now() / 1000), ranges: { cur, prev },
-          cards: [{ userId: 'local', userName: '本地账号', groupName: '', cells, totalCur: cnt(rows, cur), totalPrev: prev ? cnt(rows, prev) : 0 }],
-        };
+        return localRangeCards(rows, cur, prev, period, label, curLabel, prevLabel);
+      },
+      cardsRange: async (start: string, end: string): Promise<SummaryCards> => {
+        const rows = await invoke<SubmissionLike[]>('get_all_submissions');
+        const span = Math.max(1, Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000) + 1);
+        const prevEnd = localAddDays(start, -1);
+        const prevStart = localAddDays(prevEnd, -(span - 1));
+        return localRangeCards(rows, [start, end], [prevStart, prevEnd], 'custom', `${start} ~ ${end}`, '统计区间', '对照区间');
       },
       userTrend: async (userId: string, days: 30 | 180): Promise<TrendData> => {
         const rows = await invoke<SubmissionLike[]>('get_all_submissions');
@@ -162,7 +194,7 @@ export const api = isTauri
           userId: c.userId, userName: c.userName, groupName: c.groupName, rank: i + 1, prev_rank: null,
           cur: c.totalCur, prev: c.totalPrev, active_days: 0, cells: c.cells,
         }));
-        return { period: cards.period, label: cards.label, curLabel: cards.curLabel, prevLabel: cards.prevLabel, ranges: cards.ranges, generated_at: cards.generatedAt, rows };
+        return { period: period, label: cards.label, curLabel: cards.curLabel, prevLabel: cards.prevLabel, ranges: cards.ranges, generated_at: cards.generatedAt, rows };
       },
       teamFeed: async (limit = 100): Promise<TeamFeedItem[]> => (await api.summary(limit)) as TeamFeedItem[],
       ratings: async (): Promise<RatingData> => ({ userId: 'local', latest: {}, rows: [] }),
@@ -204,7 +236,13 @@ export const api = isTauri
         return req<RecordItem[]>('GET', `/api/records?${params}`);
       },
       summary: (limit: number) => req<SummaryItem[]>('GET', `/api/summary?limit=${limit}`),
-      cards: (period: CardPeriod) => req<SummaryCards>('GET', `/api/cards?period=${period}`),
+      cards: (period: CardPeriod, anchor?: string) => {
+        const params = new URLSearchParams({ period });
+        if (anchor) params.set('anchor', anchor);
+        return req<SummaryCards>('GET', `/api/cards?${params}`);
+      },
+      cardsRange: (start: string, end: string) =>
+        req<SummaryCards>('GET', `/api/cards?${new URLSearchParams({ start, end })}`),
       publicSettings: (): Promise<{ summaryDefaultPeriod: CardPeriod; theme?: ThemeName }> =>
         req<{ summaryDefaultPeriod: CardPeriod; theme?: ThemeName }>('GET', '/api/public_settings')
           .catch(() => ({ summaryDefaultPeriod: 'week' as CardPeriod })),

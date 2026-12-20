@@ -464,6 +464,39 @@ select:focus-visible, input:focus-visible { outline: none; }
 .custom-range input { font-family: var(--mono); font-size: 12px; }
 .toolbar-note { margin-left: auto; color: var(--faint); font-size: 10.5px; padding-bottom: 8px; font-family: var(--mono); }
 
+/* 汇总页周期回溯导航（上一周期 / 标签 / 下一周期 / 今天） */
+.range-nav {
+  display: flex; align-items: center; gap: 4px;
+  border: 1px solid var(--line); background: var(--panel);
+  border-radius: 7px; padding: 2px;
+}
+.range-nav small {
+  min-width: 104px; text-align: center; color: var(--ink-2);
+  font-size: 11px; font-family: var(--mono); font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.range-nav .nav-arrow {
+  width: 26px; height: 26px; border: 0; border-radius: 5px; background: transparent;
+  display: grid; place-items: center; cursor: pointer; color: var(--ink-2);
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.range-nav .nav-arrow:hover:not(:disabled) { background: var(--panel-2); color: var(--ink); }
+.range-nav .nav-arrow:disabled { opacity: 0.28; cursor: default; }
+.range-nav .nav-today {
+  border: 0; border-radius: 5px; background: transparent; cursor: pointer;
+  padding: 5px 8px; font-size: 10.5px; font-weight: 600; color: var(--ok);
+}
+.range-nav .nav-today:hover { background: var(--panel-2); }
+
+/* 自定义统计：合计条 */
+.custom-summary {
+  display: flex; flex-wrap: wrap; gap: 8px 22px;
+  padding: 10px 0 4px; margin-bottom: 4px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.custom-summary span { display: flex; align-items: baseline; gap: 5px; color: var(--muted); font-size: 11px; }
+.custom-summary strong { color: var(--ink); font-size: 15px; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
 /* ==========================================================================
    消息条:同步进度 / 警告 / toast
    ========================================================================== */

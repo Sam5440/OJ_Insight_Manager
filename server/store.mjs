@@ -642,53 +642,11 @@ export class Store {
     return total;
   }
 
-  cards(period = 'week', adminView = false) {
-    const tz8 = (offsetDays = 0) => {
-      // 以 UTC+8 的「今天」为基准的日期偏移
-      const d = new Date((nowEpoch() + 8 * 3600 + offsetDays * 86400) * 1000);
-      return d.toISOString().slice(0, 10);
-    };
-    const dowUtc8 = (dayStr) => new Date(`${dayStr}T00:00:00Z`).getUTCDay(); // 0=周日
-    const addDays = (dayStr, n) => {
-      const t = Date.parse(`${dayStr}T00:00:00Z`) / 1000 + n * 86400;
-      return new Date(t * 1000).toISOString().slice(0, 10);
-    };
-    const today = tz8();
-
-    let curRange = null;
-    let prevRange = null;
-    let label = '';
-    let curLabel = '本期';
-    let prevLabel = '上期';
-    if (period === 'week') {
-      const monday = addDays(today, -((dowUtc8(today) + 6) % 7));
-      curRange = [monday, today];
-      prevRange = [addDays(monday, -7), addDays(monday, -1)];
-      label = '本周 / 上一周';
-      curLabel = '本周';
-      prevLabel = '上一周';
-    } else if (period === 'month') {
-      const first = `${today.slice(0, 7)}-01`;
-      const prevMonthLast = addDays(first, -1);
-      const prevFirst = `${prevMonthLast.slice(0, 7)}-01`;
-      curRange = [first, today];
-      prevRange = [prevFirst, prevMonthLast];
-      label = '本月 / 上月';
-      curLabel = '本月';
-      prevLabel = '上月';
-    } else if (period === 'year') {
-      const first = `${today.slice(0, 4)}-01-01`;
-      curRange = [first, today];
-      prevRange = [`${Number(today.slice(0, 4)) - 1}-01-01`, `${Number(today.slice(0, 4)) - 1}-12-31`];
-      label = '本年 / 去年';
-      curLabel = '本年';
-      prevLabel = '去年';
-    } else {
-      label = '总计';
-      curLabel = '总计';
-      prevLabel = null;
-    }
-
+  /**
+   * 通用卡片构建：给定本期/上期区间与说明文案，输出与 cards() 相同的结构。
+   * curRange / prevRange 为 null 时代表「全历史」口径（period=total）。
+   */
+  _buildCards(period, curRange, prevRange, label, curLabel, prevLabel, adminView, anchor = null) {
     const users = this.visibleUsers(adminView);
     const groups = new Map(this.listGroups().map((g) => [g.id, g.name]));
     const cards = users.map((u) => {
@@ -741,7 +699,88 @@ export class Store {
       };
     });
     cards.sort((a, b) => b.totalCur - a.totalCur);
-    return { period, label, curLabel, prevLabel, generatedAt: nowEpoch(), ranges: { cur: curRange, prev: prevRange }, cards };
+    return {
+      period, label, curLabel, prevLabel, generatedAt: nowEpoch(), anchor,
+      ranges: { cur: curRange, prev: prevRange }, cards,
+    };
+  }
+
+  /**
+   * 周期卡片。period=week|month|year 时支持 opts.anchor（YYYY-MM-DD）回溯历史周期：
+   * 落在当前周期则区间截止到今天，历史周期取完整周期；opts.anchor 缺省为今天。
+   */
+  cards(period = 'week', adminView = false, opts = {}) {
+    const today = todayUtc8();
+    const anchor = /^\d{4}-\d{2}-\d{2}$/.test(String(opts?.anchor || '')) ? String(opts.anchor) : today;
+    const dowUtc8 = (dayStr) => new Date(`${dayStr}T00:00:00Z`).getUTCDay(); // 0=周日
+    const addDays = (dayStr, n) => {
+      const t = Date.parse(`${dayStr}T00:00:00Z`) / 1000 + n * 86400;
+      return new Date(t * 1000).toISOString().slice(0, 10);
+    };
+    const monthLastDay = (dayStr) =>
+      new Date(Date.UTC(Number(dayStr.slice(0, 4)), Number(dayStr.slice(5, 7)), 0)).toISOString().slice(0, 10);
+
+    let curRange = null;
+    let prevRange = null;
+    let label = '';
+    let curLabel = '本期';
+    let prevLabel = '上期';
+    if (period === 'week') {
+      const monday = addDays(anchor, -((dowUtc8(anchor) + 6) % 7));
+      const sunday = addDays(monday, 6);
+      const end = sunday > today ? today : sunday;
+      const prevMonday = addDays(monday, -7);
+      const prevMondayEnd = addDays(monday, -1);
+      const isCurrent = monday === addDays(today, -((dowUtc8(today) + 6) % 7));
+      curRange = [monday, end];
+      prevRange = [prevMonday, prevMondayEnd];
+      label = `${monday} ~ ${end}`;
+      curLabel = isCurrent ? '本周' : '本期';
+      prevLabel = isCurrent ? '上一周' : '上期';
+    } else if (period === 'month') {
+      const first = `${anchor.slice(0, 7)}-01`;
+      const last = monthLastDay(anchor);
+      const end = last > today ? today : last;
+      const prevLast = addDays(first, -1);
+      const prevFirst = `${prevLast.slice(0, 7)}-01`;
+      const isCurrent = anchor.slice(0, 7) === today.slice(0, 7);
+      curRange = [first, end];
+      prevRange = [prevFirst, prevLast];
+      label = `${anchor.slice(0, 4)} 年 ${Number(anchor.slice(5, 7))} 月`;
+      curLabel = isCurrent ? '本月' : '本期';
+      prevLabel = isCurrent ? '上月' : '上期';
+    } else if (period === 'year') {
+      const y = Number(anchor.slice(0, 4));
+      const yearEnd = `${y}-12-31`;
+      const end = yearEnd > today ? today : yearEnd;
+      const isCurrent = y === Number(today.slice(0, 4));
+      curRange = [`${y}-01-01`, end];
+      prevRange = [`${y - 1}-01-01`, `${y - 1}-12-31`];
+      label = `${y} 年`;
+      curLabel = isCurrent ? '本年' : '本期';
+      prevLabel = isCurrent ? '去年' : '上期';
+    } else {
+      label = '总计';
+      curLabel = '总计';
+      prevLabel = null;
+    }
+    return this._buildCards(period, curRange, prevRange, label, curLabel, prevLabel, adminView, period === 'total' ? null : anchor);
+  }
+
+  /**
+   * 自定义区间卡片：本期 = [startDay, endDay]，上期 = 紧邻其前的等长区间，
+   * 以便在同一张卡片里对比任意时间段。
+   */
+  customCards(startDay, endDay, adminView = false) {
+    const start = String(startDay);
+    const end = String(endDay);
+    const span = Math.max(1, Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000) + 1);
+    const prevEnd = new Date(Date.parse(`${start}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+    const prevStart = new Date(Date.parse(`${prevEnd}T00:00:00Z`) - (span - 1) * 86400000).toISOString().slice(0, 10);
+    return this._buildCards(
+      'custom', [start, end], [prevStart, prevEnd],
+      `${start} ~ ${end}`, '统计区间', '对照区间', adminView, null,
+    );
   }
 
   /** 用户最近 N 天的每日做题曲线：总数 + 分平台唯一 AC 题数（洛谷等活动量平台标记 approx） */

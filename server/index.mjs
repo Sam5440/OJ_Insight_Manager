@@ -221,7 +221,16 @@ async function handlePublic(req, res, urlPath, query, body) {
       return ok(res, { summaryDefaultPeriod: store.summarySettings().defaultPeriod, theme: store.themeSettings() });
     case 'GET /api/cards':
       try {
-        return ok(res, store.cards(String(query.get('period') || 'week'), adminView));
+        // 传 start/end 时为自定义区间统计；否则按 period（可带 anchor 回溯历史周/月/年）
+        const startDay = query.get('start') || '';
+        const endDay = query.get('end') || '';
+        if (startDay || endDay) {
+          const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v);
+          if (!isDay(startDay) || !isDay(endDay)) return fail(res, 400, '日期格式应为 YYYY-MM-DD');
+          if (startDay > endDay) return fail(res, 400, '开始日期不能晚于结束日期');
+          return ok(res, store.customCards(startDay, endDay, adminView));
+        }
+        return ok(res, store.cards(String(query.get('period') || 'week'), adminView, { anchor: query.get('anchor') || undefined }));
       } catch (e) {
         return fail(res, 400, e.message);
       }

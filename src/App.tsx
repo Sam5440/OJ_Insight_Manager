@@ -14,7 +14,7 @@ import type { CardCell, CardPeriod, CountMode, DayDetail, GroupInfo, Leaderboard
 
 type TimeKind = 'until' | 'year' | 'custom';
 
-const HASH_PAGES: Page[] = ['overview', 'summary', 'leaderboard', 'feed', 'monitor', 'export', 'report', 'data', 'settings', 'about', ...PLATFORM_ORDER];
+const HASH_PAGES: Page[] = ['overview', 'summary', 'customstats', 'leaderboard', 'feed', 'monitor', 'export', 'report', 'data', 'settings', 'about', ...PLATFORM_ORDER];
 
 const THEME_ORDER: ThemeName[] = ['dark', 'light', 'gray', 'shadcn'];
 
@@ -52,8 +52,16 @@ function applyTheme(theme: ThemeName) {
 }
 
 // 默认首页是「全站汇总」：空 hash / 未知 hash 都落在 summary；overview 改用 #/overview 深链接
+// hash 支持带查询串（#/customstats?start=…&end=…），查询串只影响页面内部的筛选参数
+function hashParts(): { page: string; query: URLSearchParams } {
+  const raw = window.location.hash.replace(/^#\/?/, '');
+  const at = raw.indexOf('?');
+  if (at < 0) return { page: raw.trim(), query: new URLSearchParams() };
+  return { page: raw.slice(0, at).trim(), query: new URLSearchParams(raw.slice(at + 1)) };
+}
+
 function pageFromHash(): Page {
-  const h = decodeURIComponent(window.location.hash.replace(/^#\/?/, '')).trim();
+  const h = hashParts().page;
   if (!h) return 'summary';
   return (HASH_PAGES as string[]).includes(h) ? (h as Page) : 'summary';
 }
@@ -62,6 +70,11 @@ function hashFromPage(p: Page): string {
   if (p === 'overview') return '#/overview';
   if (p === 'summary') return '#/';
   return `#/${p}`;
+}
+
+/** 只替换 hash，不写入历史记录，避免日期变化时堆出一串浏览历史 */
+function replaceHash(hash: string) {
+  if (window.location.hash !== hash) window.history.replaceState(null, '', hash);
 }
 
 const emptySnapshot: Snapshot = {
@@ -224,6 +237,7 @@ export default function App() {
       {!isAdmin && (page === 'export' || page === 'data' || page === 'settings' || page === 'report') ? <AdminRequired /> :
       <>
       {page === 'summary' ? <SummaryPage /> :
+       page === 'customstats' ? <CustomStatsPage /> :
        page === 'leaderboard' ? <LeaderboardPage groups={groups} /> :
        page === 'feed' ? <TeamFeedPage groups={groups} users={users} /> :
        page === 'monitor' ? <MonitorPage /> :
@@ -577,29 +591,256 @@ function rangeLine(cards: SummaryCards): string {
   return `${parts.join(' · ')} · 基准 UTC+8`;
 }
 
+function badgeColor(id: string) {
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return `hsl(${h}, 55%, 62%)`;
+}
+
+/** 用户做题卡片网格：全站汇总与自定义统计共用。showPrev=false 时隐藏对照列（总计口径） */
+function UserCards({ data, mode, showPrev, onPick }: {
+  data: SummaryCards;
+  mode: CountMode;
+  showPrev: boolean;
+  onPick: (u: { id: string; name: string }) => void;
+}) {
+  return <div className="sum-cards">
+    {data.cards.map((c) => {
+      // 全期去重总计：cells 的 cur_first 求和（旧数据无该字段时兜底回 cur）
+      const totalMain = PLATFORM_ORDER.reduce((a, p) => a + cellValue(c.cells[p], mode, 'cur'), 0);
+      const totalSub = mode === 'both' ? c.totalCur : undefined;
+      return (
+        <article className="sum-card" key={c.userId}>
+          <header className="sum-card-head" onClick={() => onPick({ id: c.userId, name: c.userName })} title="点击查看 30 / 180 天做题曲线与当日明细">
+            <span className="user-chip" style={{ borderColor: badgeColor(c.userId), color: badgeColor(c.userId) }}>{c.userName}</span>
+            <small>{c.groupName} · 点击展开曲线</small>
+            <strong><CountNum value={totalMain} sub={totalSub} /><small> {data.curLabel}</small></strong>
+          </header>
+          <div className="sum-card-cols">
+            <span />
+            <span className="sum-pname" />
+            <span className="sum-cur sum-colhead">{data.curLabel}</span>
+            <span className="sum-prev sum-colhead">{showPrev ? data.prevLabel ?? '' : ''}</span>
+          </div>
+          <div className="sum-card-rows">
+            {PLATFORM_ORDER.map((p) => {
+              const cell = c.cells[p];
+              if (!cell) return null;
+              return (
+                <div className={`sum-card-row${cell.cur > 0 || cell.prev > 0 ? '' : ' zero'}`} key={p}>
+                  <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />
+                  <span className="sum-pname">{PLATFORM_META[p].name}{cell.approx && <em className="sum-ast" title="该平台仅有活动量数据，此数值为平台活动量而非去重题数">＊</em>}</span>
+                  <span className="sum-cur"><CountNum value={cellValue(cell, mode, 'cur')} sub={mode === 'both' ? cell.cur : undefined} /></span>
+                  <span className="sum-prev">{showPrev ? <CountNum value={cellValue(cell, mode, 'prev')} sub={mode === 'both' ? cell.prev : undefined} /> : ''}</span>
+                </div>
+              );
+            })}
+          </div>
+        </article>
+      );
+    })}
+  </div>;
+}
+
+/** 周期基准日后移（delta 可为负）：用于全站汇总回溯历史周/月/年 */
+function shiftAnchor(period: CardPeriod, anchor: string, delta: number): string {
+  if (period === 'year') return `${Number(anchor.slice(0, 4)) + delta}-01-01`;
+  if (period === 'month') {
+    const y = Number(anchor.slice(0, 4));
+    const m = Number(anchor.slice(5, 7)) - 1 + delta;
+    return new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
+  }
+  if (period === 'week') return new Date(Date.parse(`${anchor}T00:00:00Z`) + delta * 7 * 86400000).toISOString().slice(0, 10);
+  return anchor;
+}
+
+// ---------------------------------------------------------------- 时间段助手（学期 / 年 / 月 / 日）
+
+const isDayStr = (v: string | null | undefined): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const clampToToday = (end: string) => (end > today() ? today() : end);
+
+/** 某天所属学期年份：9 月 1 日之后算当年秋季学期，之前算上一年秋季学期 */
+function semesterYear(day = today()): number {
+  const y = Number(day.slice(0, 4));
+  return day >= `${y}-09-01` ? y : y - 1;
+}
+
+/** 学期区间：[Y-09-01, Y+1-01-31]，未结束的学期截止今天 */
+function semesterSpan(y: number): { start: string; end: string } {
+  return { start: `${y}-09-01`, end: clampToToday(`${y + 1}-01-31`) };
+}
+
+function yearSpan(y: number): { start: string; end: string } {
+  return { start: `${y}-01-01`, end: clampToToday(`${y}-12-31`) };
+}
+
+/** ym 形如 2026-09 */
+function monthSpan(ym: string): { start: string; end: string } {
+  const last = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0)).toISOString().slice(0, 10);
+  return { start: `${ym}-01`, end: clampToToday(last) };
+}
+
+/** 最近的 9 月 1 日：若今年尚未到 9 月，则回退到上一年 9 月 1 日（即本学期起点） */
+function lastSeptemberFirst(): string {
+  return `${semesterYear()}-09-01`;
+}
+
+/** 从 URL 查询参数解析统计区间：start/end > day > semester > month > year */
+function rangeFromQuery(q: URLSearchParams): { start: string; end: string } | null {
+  const start = q.get('start');
+  const end = q.get('end');
+  if (isDayStr(start) && isDayStr(end) && start <= end) return { start, end };
+  const day = q.get('day');
+  if (isDayStr(day)) return { start: day, end: day };
+  const sem = q.get('semester');
+  if (sem && /^\d{4}$/.test(sem)) return semesterSpan(Number(sem));
+  const month = q.get('month');
+  if (month && /^\d{4}-\d{2}$/.test(month)) return monthSpan(month);
+  const year = q.get('year');
+  if (year && /^\d{4}$/.test(year)) return yearSpan(Number(year));
+  return null;
+}
+
+/** 反向：把区间写成最简洁的 URL 查询参数（学期 / 年 / 月 / 日 / 任意起止） */
+function queryFromRange(start: string, end: string): string {
+  const semi = semesterYear(start);
+  if (start === `${semi}-09-01` && end === semesterSpan(semi).end) return `semester=${semi}`;
+  const y = Number(start.slice(0, 4));
+  if (start === `${y}-01-01` && end === yearSpan(y).end) return `year=${y}`;
+  const mon = monthSpan(start.slice(0, 7));
+  if (start === mon.start && end === mon.end) return `month=${start.slice(0, 7)}`;
+  if (start === end) return `day=${start}`;
+  return `start=${start}&end=${end}`;
+}
+
+const customDays = (start: string, end: string) =>
+  (Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000 + 1;
+
+/** 自定义时间统计：任意起止日期的全站卡片，并自动给出紧邻的前一等长区间作为对照 */
+function CustomStatsPage() {
+  // URL 可携带筛选参数，便于直接分享/深链打开：#/customstats?semester=2026 / ?month=2026-11 / ?year=2026 / ?day=2026-11-05 / ?start=&end=
+  const boot = useMemo(() => rangeFromQuery(hashParts().query) ?? { start: lastSeptemberFirst(), end: today() }, []);
+  const [start, setStart] = useState(boot.start);
+  const [end, setEnd] = useState(boot.end);
+  const [mode, setMode] = useCountMode();
+  const [cards, setCards] = useState<SummaryCards | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [trendUser, setTrendUser] = useState<{ id: string; name: string } | null>(null);
+  // 防止手输日期时出现非法的中间态（如清空输入框）
+  const valid = /^\d{4}-\d{2}-\d{2}$/.test(start) && /^\d{4}-\d{2}-\d{2}$/.test(end) && start <= end;
+  const load = useCallback(async () => {
+    if (!valid) return;
+    setLoading(true);
+    try { setCards(await api.cardsRange(start, end)); setError(''); }
+    catch (e) { setError(String(e)); setCards(null); }
+    finally { setLoading(false); }
+  }, [start, end, valid]);
+  useEffect(() => { load(); }, [load]);
+  // 日期变化时同步到 URL（替换而非新增历史记录），让任意区间都可直接复制分享
+  useEffect(() => {
+    if (!valid) return;
+    replaceHash(`#/customstats?${queryFromRange(start, end)}`);
+  }, [start, end, valid]);
+  // 在页面内手动改地址栏（浏览器前进/后退或粘贴新参数）时跟随解析
+  useEffect(() => {
+    const onHash = () => {
+      const r = rangeFromQuery(hashParts().query);
+      if (!r) return;
+      setStart((prev) => (prev === r.start ? prev : r.start));
+      setEnd((prev) => (prev === r.end ? prev : r.end));
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+  const sem = semesterYear();
+  const presets: Array<{ label: string; cover: string; range: { start: string; end: string } }> = [
+    { label: '本学期', cover: `${sem} 学年秋季学期 · ${semesterSpan(sem).start} ~ ${semesterSpan(sem).end}`, range: semesterSpan(sem) },
+    { label: '上学期', cover: `${sem - 1} 学年秋季学期 · ${semesterSpan(sem - 1).start} ~ ${semesterSpan(sem - 1).end}`, range: semesterSpan(sem - 1) },
+    { label: '最近 30 天', cover: '滚动 30 天', range: { start: new Date((Date.now() + 8 * 3600e3) - 29 * 86400000).toISOString().slice(0, 10), end: today() } },
+    { label: '最近 90 天', cover: '滚动 90 天', range: { start: new Date((Date.now() + 8 * 3600e3) - 89 * 86400000).toISOString().slice(0, 10), end: today() } },
+    { label: '本年', cover: `${currentYear()} 年至今`, range: yearSpan(currentYear()) },
+    { label: '去年全年', cover: `${currentYear() - 1} 年`, range: yearSpan(currentYear() - 1) },
+  ];
+  const applyRange = (r: { start: string; end: string }) => { setStart(r.start); setEnd(r.end); };
+  const activePreset = valid ? presets.find((p) => p.range.start === start && p.range.end === end)?.label : undefined;
+  const mainTotal = cards ? cards.cards.reduce((a, c) => a + PLATFORM_ORDER.reduce((x, p) => x + cellValue(c.cells[p], mode, 'cur'), 0), 0) : 0;
+  const subTotal = cards && mode === 'both' ? cards.cards.reduce((a, c) => a + c.totalCur, 0) : undefined;
+  const modeInfo = COUNT_MODES.find((m) => m.value === mode);
+  return <>
+    <header className="topbar">
+      <div><small>CUSTOM RANGE · ALL USERS</small><h1>自定义统计</h1><p>任意时间段的全站做题统计：逐用户、逐平台展示区间内 AC 题数，并自动对照紧邻的前一等长区间。</p></div>
+      <div className="topbar-actions">
+        {!isTauri && <div className="segmented seg-inline count-mode-seg">{COUNT_MODES.map((m) => <button key={m.value} className={mode === m.value ? 'active' : ''} title={m.note} onClick={() => setMode(m.value)}>{m.label}</button>)}</div>}
+        <button className="primary" onClick={() => load()} disabled={loading || !valid}><RefreshCw size={16} className={loading ? 'spin' : ''} />刷新</button>
+      </div>
+    </header>
+    {error && <div className="warning"><AlertTriangle size={16} />{error}</div>}
+    <div className="toolbar">
+      <label>起止日期
+        <div className="range-row">
+          <input type="date" value={start} max={end || undefined} onChange={(e) => setStart(e.target.value)} />
+          <span>—</span>
+          <input type="date" value={end} min={start || undefined} onChange={(e) => setEnd(e.target.value)} />
+        </div>
+      </label>
+      <div className="segmented seg-inline range-presets">{presets.map((p) => <button key={p.label} className={activePreset === p.label ? 'active' : ''} title={p.cover} onClick={() => applyRange(p.range)}>{p.label}</button>)}</div>
+      <span className="toolbar-note">日期统计基准：UTC+8</span>
+    </div>
+    {!valid && <div className="warning"><AlertTriangle size={16} />请填写合法的起止日期，且开始日期不能晚于结束日期。</div>}
+    <section className="panel sum-cards-panel">
+      <div className="panel-head"><div><small>PER-USER CARDS{cards ? ` · ${cards.label}` : ''}</small><h2>区间统计{cards ? ` · ${cards.cards.length} 人` : ''}</h2><p>{cards ? rangeLine(cards) : ''} · {modeInfo?.note} · 共 {valid ? customDays(start, end).toLocaleString() : 0} 天 · 点击卡片可查看 30 / 180 天曲线与当日明细</p></div></div>
+      {cards && <div className="custom-summary">
+        <span>区间合计<strong><CountNum value={mainTotal} sub={subTotal} /></strong>题</span>
+        <span>参与用户<strong>{cards.cards.filter((c) => PLATFORM_ORDER.some((p) => (c.cells[p]?.cur ?? 0) > 0)).length}</strong>人</span>
+        <span>统计天数<strong>{valid ? customDays(start, end) : 0}</strong>天</span>
+      </div>}
+      {!cards?.cards.length && !loading && <div className="empty">该区间内没有数据，或还没有任何用户。</div>}
+      {cards && <UserCards data={cards} mode={mode} showPrev onPick={setTrendUser} />}
+    </section>
+    {trendUser && <TrendModal userId={trendUser.id} userName={trendUser.name} initialMode={mode} onClose={() => setTrendUser(null)} />}
+  </>;
+}
+
+/** 全站汇总：周期卡片 + 历史周期回溯（周/月/年）+ 全部用户最近提交 */
 function SummaryPage() {
+  const boot = useMemo(() => hashParts().query, []);
+  const bootPeriod = PERIODS.some((p) => p.value === boot.get('period')) ? boot.get('period') as CardPeriod : null;
+  const bootAnchor = isDayStr(boot.get('anchor')) ? String(boot.get('anchor')) : today();
   const [items, setItems] = useState<SummaryItem[]>([]);
   const [cards, setCards] = useState<SummaryCards | null>(null);
-  // 默认周期来自管理后台设置；加载完成前先不请求 cards，避免闪两次
-  const [period, setPeriod] = useState<CardPeriod | null>(null);
+  // 默认周期来自管理后台设置；URL 带 period 时优先用 URL（支持 #/?period=month&anchor=2026-11-05 直接打开）
+  const [period, setPeriod] = useState<CardPeriod | null>(bootPeriod);
+  // 周期基准日：week/month/year 时可通过左右箭头回溯历史周期
+  const [anchor, setAnchor] = useState(bootAnchor);
   const [mode, setMode] = useCountMode();
   const [trendUser, setTrendUser] = useState<{ id: string; name: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   useEffect(() => {
+    if (bootPeriod) return;
     api.publicSettings().then((s) => setPeriod(s.summaryDefaultPeriod)).catch(() => setPeriod('week'));
+    // bootPeriod 只在首次挂载时生效
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // 周期与基准日同步到 URL，便于分享「某年某月」的直达链接
+  useEffect(() => {
+    if (period == null) return;
+    const q = new URLSearchParams({ period });
+    if (period !== 'total') q.set('anchor', anchor);
+    replaceHash(`#/?${q}`);
+  }, [period, anchor]);
   // silent=true 时为后台自动刷新：不转圈、不禁用按钮，只更新数据与时间戳
   const load = useCallback(async (silent = false) => {
     if (period == null) return;
     if (!silent) setLoading(true);
     try {
-      const [rows, cardData] = await Promise.all([api.summary(300), api.cards(period)]);
+      const [rows, cardData] = await Promise.all([api.summary(300), api.cards(period, period === 'total' ? undefined : anchor)]);
       setItems(rows); setCards(cardData); setError(''); setUpdatedAt(Date.now());
     } catch (e) { setError(String(e)); }
     finally { if (!silent) setLoading(false); }
-  }, [period]);
+  }, [period, anchor]);
   useEffect(() => {
     if (period == null) return;
     load();
@@ -612,11 +853,18 @@ function SummaryPage() {
     return `hsl(${h}, 55%, 62%)`;
   };
   const modeInfo = COUNT_MODES.find((m) => m.value === mode);
+  const atCurrent = !cards || cards.ranges.cur?.[1] === today();
   return <>
     <header className="topbar">
       <div><small>ALL USERS · RECENT</small><h1>全站汇总</h1><p>全部用户做题卡片与最近提交记录，每分钟自动刷新{updatedAt ? ` · 上次更新 ${new Date(updatedAt).toLocaleTimeString('zh-CN', { hour12: false })}` : ''}。</p></div>
       <div className="topbar-actions">
-        <div className="segmented seg-inline sum-period-seg">{PERIODS.map((p) => <button key={p.value} className={period === p.value ? 'active' : ''} onClick={() => setPeriod(p.value)}>{p.label}</button>)}</div>
+        <div className="segmented seg-inline sum-period-seg">{PERIODS.map((p) => <button key={p.value} className={period === p.value ? 'active' : ''} onClick={() => { setPeriod(p.value); setAnchor(today()); }}>{p.label}</button>)}</div>
+        {period && period !== 'total' && <div className="range-nav">
+          <button className="nav-arrow" aria-label="上一周期" title="查看上一周期" onClick={() => setAnchor(shiftAnchor(period, anchor, -1))}><ChevronLeft size={15} /></button>
+          <small title={cards ? rangeLine(cards) : ''}>{cards?.label || anchor}</small>
+          <button className="nav-arrow" aria-label="下一周期" title="查看下一周期" disabled={atCurrent} onClick={() => setAnchor(shiftAnchor(period, anchor, 1))}><ChevronRight size={15} /></button>
+          {!atCurrent && <button className="nav-today" title="回到当前周期" onClick={() => setAnchor(today())}>今天</button>}
+        </div>}
         {!isTauri && <div className="segmented seg-inline count-mode-seg">{COUNT_MODES.map((m) => <button key={m.value} className={mode === m.value ? 'active' : ''} title={m.note} onClick={() => setMode(m.value)}>{m.label}</button>)}</div>}
         <button className="primary" onClick={() => load()} disabled={loading || period == null}><RefreshCw size={16} className={loading ? 'spin' : ''} />刷新</button>
       </div>
@@ -625,42 +873,7 @@ function SummaryPage() {
     <section className="panel sum-cards-panel">
       <div className="panel-head"><div><small>PER-USER CARDS</small><h2>用户做题卡片{cards ? ` · ${cards.label}` : ''}</h2><p>{cards ? rangeLine(cards) : ''} · {modeInfo?.note} · 点击卡片可弹出 30 / 180 天做题曲线与当日明细</p></div></div>
       {!cards?.cards.length && !loading && <div className="empty">还没有用户。管理员在后台创建用户并同步后即可查看。</div>}
-      <div className="sum-cards">
-        {cards?.cards.map((c) => {
-          // 全期去重总计：cells 的 cur_first 求和（旧数据无该字段时兜底回 cur）
-          const totalMain = PLATFORM_ORDER.reduce((a, p) => a + cellValue(c.cells[p], mode, 'cur'), 0);
-          const totalSub = mode === 'both' ? c.totalCur : undefined;
-          return (
-          <article className="sum-card" key={c.userId}>
-            <header className="sum-card-head" onClick={() => setTrendUser({ id: c.userId, name: c.userName })} title="点击查看 30 / 180 天做题曲线与当日明细">
-              <span className="user-chip" style={{ borderColor: userColor(c.userId), color: userColor(c.userId) }}>{c.userName}</span>
-              <small>{c.groupName} · 点击展开曲线</small>
-              <strong><CountNum value={totalMain} sub={totalSub} /><small>{period === 'total' ? ' 总计' : ` ${cards.curLabel}`}</small></strong>
-            </header>
-            <div className="sum-card-cols">
-              <span />
-              <span className="sum-pname" />
-              <span className="sum-cur sum-colhead">{cards.curLabel}</span>
-              <span className="sum-prev sum-colhead">{cards.prevLabel ?? ''}</span>
-            </div>
-            <div className="sum-card-rows">
-              {PLATFORM_ORDER.map((p) => {
-                const cell = c.cells[p];
-                if (!cell) return null;
-                return (
-                  <div className={`sum-card-row${cell.cur > 0 || cell.prev > 0 ? '' : ' zero'}`} key={p}>
-                    <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />
-                    <span className="sum-pname">{PLATFORM_META[p].name}{cell.approx && <em className="sum-ast" title="该平台仅有活动量数据，此数值为平台活动量而非去重题数">＊</em>}</span>
-                    <span className="sum-cur"><CountNum value={cellValue(cell, mode, 'cur')} sub={mode === 'both' ? cell.cur : undefined} /></span>
-                    <span className="sum-prev">{period === 'total' ? '' : <CountNum value={cellValue(cell, mode, 'prev')} sub={mode === 'both' ? cell.prev : undefined} />}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </article>
-          );
-        })}
-      </div>
+      {cards && <UserCards data={cards} mode={mode} showPrev={period !== 'total'} onPick={setTrendUser} />}
     </section>
     <section className="panel">
       <div className="panel-head"><div><small>RECENT SUBMISSIONS · {items.length}</small><h2>最近提交（全部用户）</h2></div></div>
