@@ -1,9 +1,10 @@
 import type { CSSProperties } from 'react';
-import { Activity, BarChart3, CalendarRange, CircleHelp, Component, Database, Download, FileText, LayoutDashboard, ListOrdered, Moon, Settings2, ShieldCheck, Sun, Sunset, TrendingUp, Users } from 'lucide-react';
+import { Activity, BarChart3, CalendarRange, ChartNoAxesCombined, CircleHelp, Component, Database, Download, FileText, LayoutDashboard, ListOrdered, Moon, Settings2, ShieldCheck, Sun, Sunset, TrendingUp, Users } from 'lucide-react';
 import { PLATFORM_META, PLATFORM_ORDER } from '../lib/platforms';
 import type { GroupInfo, Platform, ThemeName, UserLite } from '../types';
+import { Select } from './ui/select';
 
-export type Page = 'overview' | 'summary' | 'customstats' | 'leaderboard' | 'feed' | 'monitor' | 'export' | 'report' | 'data' | 'settings' | 'about' | Platform;
+export type Page = 'overview' | 'summary' | 'customstats' | 'leaderboard' | 'feed' | 'monitor' | 'submissions' | 'compare' | 'export' | 'report' | 'data' | 'settings' | 'about' | Platform;
 
 const THEME_ICONS: Record<ThemeName, typeof Moon> = { dark: Moon, light: Sun, gray: Sunset, shadcn: Component };
 const THEME_ORDER: ThemeName[] = ['dark', 'light', 'gray', 'shadcn'];
@@ -36,17 +37,7 @@ export default function Sidebar({ page, onChange, users, groups, currentUserId, 
         </div>
         <div className="user-switcher">
           <Users size={14} />
-          <select value={currentUserId} onChange={(e) => pick(e.target.value)}>
-            {ordered.map((g) => {
-              const members = users.filter((u) => (u.groupId ?? null) === g.id);
-              if (!members.length) return null;
-              return (
-                <optgroup key={g.name} label={g.name}>
-                  {members.map((u) => <option key={u.id} value={u.id}>{u.name}{u.adminOnly ? ' 🔒' : ''}</option>)}
-                </optgroup>
-              );
-            })}
-          </select>
+          <Select ariaLabel="当前用户" value={currentUserId} onValueChange={pick} options={users.map((user) => ({ value: user.id, label: user.name + (user.adminOnly ? ' 🔒' : '') }))} />
         </div>
         <nav>
           <button className={page === 'overview' ? 'active' : ''} onClick={() => go('overview')}><LayoutDashboard size={16} />总览</button>
@@ -55,13 +46,15 @@ export default function Sidebar({ page, onChange, users, groups, currentUserId, 
           <button className={page === 'leaderboard' ? 'active' : ''} onClick={() => go('leaderboard')}><ListOrdered size={16} />排行榜</button>
           <button className={page === 'feed' ? 'active' : ''} onClick={() => go('feed')}><TrendingUp size={16} />团队动态</button>
           <button className={page === 'monitor' ? 'active' : ''} onClick={() => go('monitor')}><Activity size={16} />监控队列</button>
+          <button className={page === 'submissions' ? 'active' : ''} onClick={() => go('submissions')}><FileText size={16} />提交记录</button>
+          <button className={page === 'compare' ? 'active' : ''} onClick={() => go('compare')}><ChartNoAxesCombined size={16} />跨用户比较</button>
           <div className="nav-title">platforms</div>
           {PLATFORM_ORDER.map((p) => (
             <button key={p} className={page === p ? 'active' : ''} style={{ '--marker': PLATFORM_META[p].accent } as CSSProperties} onClick={() => go(p)}>
               <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />{PLATFORM_META[p].name}
             </button>
           ))}
-          <div className="nav-title">tools</div>
+          <div className="nav-title">public tools</div>
           <button className={page === 'about' ? 'active' : ''} onClick={() => go('about')}><CircleHelp size={16} />关于</button>
           {isAdmin && <>
             <button className={page === 'export' ? 'active' : ''} onClick={() => go('export')}><Download size={16} />导出</button>
@@ -71,7 +64,7 @@ export default function Sidebar({ page, onChange, users, groups, currentUserId, 
           </>}
         </nav>
         <div className="sidebar-foot">
-          <a href="#/admin" onClick={onClose}><ShieldCheck size={13} /> 管理后台</a>
+          <a href="#/admin" onClick={onClose} aria-label="打开独立管理后台"><ShieldCheck size={13} /> 管理后台（独立）</a>
           {onChangeTheme && (
             <div className="theme-seg" role="group" aria-label="界面主题">
               {THEME_ORDER.map((t) => {

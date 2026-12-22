@@ -1,0 +1,51 @@
+import * as SelectPrimitive from '@radix-ui/react-select';
+import { Check, ChevronDown, ChevronUp } from 'lucide-react';
+
+export interface SelectOption {
+  value: string;
+  label: string;
+  disabled?: boolean;
+}
+
+interface SelectProps {
+  value: string;
+  onValueChange: (value: string) => void;
+  options: SelectOption[];
+  placeholder?: string;
+  ariaLabel?: string;
+  className?: string;
+  disabled?: boolean;
+}
+
+const EMPTY_VALUE = '__oj_insight_empty__';
+
+/** Project shadcn/Nova Select primitive used by all application dropdowns. */
+export function Select({ value, onValueChange, options, placeholder, ariaLabel, className, disabled }: SelectProps) {
+  const selected = options.some((option) => option.value === value) ? (value || EMPTY_VALUE) : EMPTY_VALUE;
+
+  return (
+    <SelectPrimitive.Root value={selected} onValueChange={(next) => onValueChange(next === EMPTY_VALUE ? '' : next)} disabled={disabled}>
+      <SelectPrimitive.Trigger aria-label={ariaLabel} className={`ui-select-trigger${className ? ` ${className}` : ''}`}>
+        <SelectPrimitive.Value placeholder={placeholder}>{options.find((option) => option.value === value)?.label ?? placeholder}</SelectPrimitive.Value>
+        <SelectPrimitive.Icon className="ui-select-chevron"><ChevronDown size={15} /></SelectPrimitive.Icon>
+      </SelectPrimitive.Trigger>
+      <SelectPrimitive.Portal>
+        <SelectPrimitive.Content className="ui-select-content" position="popper" sideOffset={5}>
+          <SelectPrimitive.ScrollUpButton className="ui-select-scroll"><ChevronUp size={14} /></SelectPrimitive.ScrollUpButton>
+          <SelectPrimitive.Viewport className="ui-select-viewport">
+            {options.map((option) => {
+              const itemValue = option.value || EMPTY_VALUE;
+              return (
+                <SelectPrimitive.Item className="ui-select-item" key={itemValue} value={itemValue} disabled={option.disabled}>
+                  <SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText>
+                  <SelectPrimitive.ItemIndicator className="ui-select-indicator"><Check size={14} /></SelectPrimitive.ItemIndicator>
+                </SelectPrimitive.Item>
+              );
+            })}
+          </SelectPrimitive.Viewport>
+          <SelectPrimitive.ScrollDownButton className="ui-select-scroll"><ChevronDown size={14} /></SelectPrimitive.ScrollDownButton>
+        </SelectPrimitive.Content>
+      </SelectPrimitive.Portal>
+    </SelectPrimitive.Root>
+  );
+}

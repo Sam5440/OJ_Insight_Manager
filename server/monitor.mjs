@@ -44,15 +44,13 @@ export const monitor = new Monitor();
 export function nextRunFor(schedule, userIndex, now = Date.now()) {
   if (!schedule.enabled) return null;
   const { startHour, intervalHours, userStaggerMinutes } = schedule;
-  const base = new Date();
-  base.setHours(startHour, 0, 0, 0);
   const candidates = [];
+  const utc8Now = now + 8 * 3600 * 1000;
+  const localMidnightUtc = Math.floor(utc8Now / 86400000) * 86400000;
   for (let d = -1; d <= 2; d++) {
-    for (let k = 0; k * intervalHours < 48; k++) {
-      const t = new Date(base);
-      t.setDate(t.getDate() + d);
-      t.setHours(startHour + k * intervalHours);
-      candidates.push(t.getTime() + userIndex * userStaggerMinutes * 60 * 1000);
+    const dayStartUtc = localMidnightUtc + d * 86400000 - 8 * 3600 * 1000;
+    for (let hour = startHour; hour < 24; hour += intervalHours) {
+      candidates.push(dayStartUtc + hour * 3600 * 1000 + userIndex * userStaggerMinutes * 60 * 1000);
     }
   }
   candidates.sort((a, b) => a - b);

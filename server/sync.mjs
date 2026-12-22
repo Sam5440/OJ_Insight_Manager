@@ -13,6 +13,11 @@ const syncAuth = (message) => new SyncError('auth_required', message);
 
 // 洛谷「未实名」标记：写入账号的 secret 字段后，同步时跳过该平台并给出提示（不视为错误重试对象）
 const LUOGU_UNVERIFIED_MARK = 'UNVERIFIED_KYC';
+const REQUEST_TIMEOUT_MS = 20_000;
+const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
+const MAX_SOURCE_BYTES = 1024 * 1024;
+const ATCODER_RESOURCE_TTL_MS = 60 * 60 * 1000;
+const atcoderResources = new Map();
 
 const BROWSER_HEADERS = {
   'user-agent':
@@ -31,30 +36,62 @@ function withReferer(headers, referer) {
   return { ...headers, referer };
 }
 
-async function getText(url, headers) {
+async function readResponseText(response, maxBytes = MAX_RESPONSE_BYTES) {
+  // Unit-test stubs and a few embedded runtimes expose only response.text().
+  // Keep that compatibility while applying the same size guard where possible.
+  const declared = Number(response.headers?.get?.('content-length'));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    try { await response.body?.cancel(); } catch { /* best effort */ }
+    throw syncError('上游响应超过允许大小');
+  }
+  if (!response.body) {
+    if (typeof response.text !== 'function') return '';
+    const text = await response.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) throw syncError('上游响应超过允许大小');
+    return text;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let size = 0;
+  try {
+    for (;;) {
+      const result = await reader.read();
+      if (result.done) break;
+      size += result.value.byteLength;
+      if (size > maxBytes) {
+        try { await reader.cancel(); } catch { /* best effort */ }
+        throw syncError('上游响应超过允许大小');
+      }
+      text += decoder.decode(result.value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return text + decoder.decode();
+}
+
+async function getText(url, headers, options = {}) {
   await gate.acquire(url);
   const t0 = Date.now();
-  let resp;
+  let status = null;
+  let failure = null;
   try {
-    resp = await fetch(url, { headers, redirect: 'follow' });
-  } catch (e) {
-    gate.release(url, { path: safePath(url), status: null, ms: Date.now() - t0, error: String(e.message || e) });
-    throw syncError(`网络请求失败：${e.message}`);
+    const resp = await fetch(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(options.timeoutMs || REQUEST_TIMEOUT_MS) });
+    status = resp.status;
+    const text = await readResponseText(resp, options.maxBytes || MAX_RESPONSE_BYTES);
+    if (!resp.ok) {
+      if (status === 403 && options.resourceLabel) throw syncError(options.resourceLabel + '被上游阻止访问（HTTP 403）');
+      const reason = upstreamReason(text);
+      throw syncError('上游 HTTP ' + status + '：' + host(url) + (reason ? ' · ' + reason : ''));
+    }
+    return text;
+  } catch (error) {
+    failure = error instanceof SyncError ? error : syncError('网络请求失败：' + String(error?.message || error));
+    throw failure;
+  } finally {
+    gate.release(url, { path: safePath(url), status, ms: Date.now() - t0, ...(failure ? { error: failure.message } : {}) });
   }
-  let text;
-  try {
-    text = await resp.text();
-  } catch (e) {
-    gate.release(url, { path: safePath(url), status: resp.status, ms: Date.now() - t0, error: `读取响应体失败：${e.message}` });
-    throw syncError(`读取响应体失败：${e.message}`);
-  }
-  gate.release(url, { path: safePath(url), status: resp.status, ms: Date.now() - t0 });
-  if (!resp.ok) {
-    // 带上上游错误原因摘要（如 Codeforces 400 的 "User with handle xxx not found"），便于诊断账号配置问题
-    const reason = upstreamReason(text);
-    throw syncError(`上游 HTTP ${resp.status}：${host(url)}${reason ? ` · ${reason}` : ''}`);
-  }
-  return text;
 }
 
 /** 从上游错误响应中提取简短原因（JSON comment 字段优先，纯文本截断兜底） */
@@ -78,8 +115,44 @@ function safePath(url) {
   }
 }
 
-async function getJson(url, headers) {
-  const text = await getText(url, headers);
+/** 只解码一次 HTML 实体，保留源码本身的空格、缩进和转义。 */
+function decodeHtml(value) {
+  const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
+  return value.replace(/<br\s*\/?>(?:\r?\n)?/gi, '\n').replace(/&(amp|lt|gt|quot|apos|nbsp|#x[0-9a-f]+|#\d+);/gi, (whole, token) => {
+    const key = token.toLowerCase();
+    if (key[0] !== '#') return entities[key] ?? whole;
+    const point = key.startsWith('#x') ? parseInt(key.slice(2), 16) : Number(key.slice(1));
+    if (!Number.isInteger(point) || point < 0 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) return '\ufffd';
+    return String.fromCodePoint(point);
+  });
+}
+
+function extractPre(html, ids) {
+  const elements = /<(pre|textarea|code)\b([^>]*)>([\s\S]*?)<\/\1\s*>/gi;
+  for (const [, , attributes, content] of html.matchAll(elements)) {
+    const id = /\sid\s*=\s*(["'])([^"']+)\1/i.exec(attributes)?.[2];
+    if (ids.includes(id)) return decodeHtml(content);
+  }
+  return '';
+}
+
+function boundedCode(code) {
+  const bytes = Buffer.from(code, 'utf8');
+  if (bytes.length <= MAX_SOURCE_BYTES) return { code, truncated: false };
+  let end = MAX_SOURCE_BYTES;
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  while (end > 0) {
+    try {
+      return { code: decoder.decode(bytes.subarray(0, end)), truncated: true };
+    } catch {
+      end -= 1;
+    }
+  }
+  return { code: '', truncated: true };
+}
+
+async function getJson(url, headers, options) {
+  const text = await getText(url, headers, options);
   try {
     return JSON.parse(text);
   } catch {
@@ -90,53 +163,49 @@ async function getJson(url, headers) {
 async function postJson(url, headers, body) {
   await gate.acquire(url);
   const t0 = Date.now();
-  let resp;
+  let status = null;
+  let failure = null;
   try {
-    resp = await fetch(url, {
+    const resp = await fetch(url, {
       method: 'POST',
       headers: { ...headers, 'content-type': 'application/json' },
       body: JSON.stringify(body),
       redirect: 'follow',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-  } catch (e) {
-    gate.release(url, { method: 'POST', path: safePath(url), status: null, ms: Date.now() - t0, error: String(e.message || e) });
-    throw syncError(`网络请求失败：${e.message}`);
+    status = resp.status;
+    const text = await readResponseText(resp);
+    if (!resp.ok) {
+      const operation = body.operationName || 'GraphQL';
+      const hint = resp.status === 403 ? ' · 请求被上游阻止访问（HTTP 403）' : '';
+      const detail = upstreamReason(text, 240);
+      throw syncError(operation + ' HTTP ' + resp.status + '：' + host(url) + hint + (detail && resp.status !== 403 ? ' · ' + detail : ''));
+    }
+    let value;
+    try { value = JSON.parse(text); }
+    catch { throw syncError(`上游返回的不是有效 JSON：${host(url)}`); }
+    if (Array.isArray(value.errors)) {
+      const message = value.errors.map((e) => e.message).filter(Boolean).join('; ');
+      if (message) throw syncError(`${host(url)} GraphQL：${message}`);
+    }
+    return value;
+  } catch (error) {
+    failure = error instanceof SyncError ? error : syncError('网络请求失败：' + String(error?.message || error));
+    throw failure;
+  } finally {
+    gate.release(url, { method: 'POST', path: safePath(url), status, ms: Date.now() - t0, ...(failure ? { error: failure.message } : {}) });
   }
-  let text;
-  try {
-    text = await resp.text();
-  } catch (e) {
-    gate.release(url, { method: 'POST', path: safePath(url), status: resp.status, ms: Date.now() - t0, error: `读取响应体失败：${e.message}` });
-    throw syncError(`读取响应体失败：${e.message}`);
-  }
-  gate.release(url, { method: 'POST', path: safePath(url), status: resp.status, ms: Date.now() - t0 });
-  if (!resp.ok) {
-    const hint = resp.status === 403 ? '（可能触发 Cloudflare / 登录校验）' : '';
-    const operation = body.operationName || 'GraphQL';
-    const detail = text.replace(/[\x00-\x1f]/g, '').slice(0, 240);
-    throw syncError(`${operation} HTTP ${resp.status}：${host(url)}${hint} · ${detail}`);
-  }
-  let value;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    throw syncError(`上游返回的不是有效 JSON：${host(url)}`);
-  }
-  if (Array.isArray(value.errors)) {
-    const message = value.errors.map((e) => e.message).filter(Boolean).join('; ');
-    if (message) throw syncError(`${host(url)} GraphQL：${message}`);
-  }
-  return value;
 }
 
-function submission(platform, submissionId, problemKey, problemId, problemName, problemUrl, epochSecond, language, difficulty) {
-  return { platform, submissionId, problemKey, problemId, problemName, problemUrl, epochSecond, language, difficulty };
+function submission(platform, submissionId, problemKey, problemId, problemName, problemUrl, epochSecond, language, difficulty, score = null, verdict = 'AC') {
+  return { platform, submissionId, problemKey, problemId, problemName, problemUrl, epochSecond, language, difficulty, score, verdict };
 }
 
-function remote(platform, account, submissions, aggregates, solvedCount, difficulty, activityOnly, notes, cursorEpoch, replaceSubmissions, replaceAggregates, discoveredProblems) {
+function remote(platform, account, submissions, aggregates, solvedCount, difficulty, activityOnly, notes, cursorEpoch, replaceSubmissions, replaceAggregates, discoveredProblems, attempts = []) {
   return {
     platform, account, submissions, aggregates, solvedCount, difficulty, activityOnly, notes, cursorEpoch, replaceSubmissions, replaceAggregates,
     discoveredProblems: discoveredProblems || null,
+    attempts,
   };
 }
 
@@ -169,6 +238,50 @@ export async function fetchRatingHistory(platform, account) {
   }
 }
 
+/** Read source code on demand from a public submission page. */
+export async function fetchSubmissionCode(platform, account, record) {
+  if (!record || !record.submission_id) throw syncError('提交记录缺少 submission_id');
+  switch (platform) {
+    case 'codeforces': return fetchCodeforcesCode(record);
+    case 'atcoder': return fetchAtCoderCode(record);
+    case 'qoj': return fetchQojCode(account, record);
+    default: throw syncError(`${platform} 暂不提供公开提交代码读取`);
+  }
+}
+
+async function fetchCodeforcesCode(record) {
+  const id = encodeURIComponent(String(record.submission_id));
+  const problemUrl = String(record.problem_url || '');
+  const match = /https?:\/\/codeforces\.com\/(contest|gym)\/(\d+)\/problem\/([^/]+)/i.exec(problemUrl);
+  if (!match) throw syncError('Codeforces 提交缺少 contest/gym 信息，无法定位代码页面');
+  const page = await getText(`https://codeforces.com/${match[1]}/${match[2]}/submission/${id}`, BROWSER_HEADERS, { resourceLabel: 'Codeforces 提交代码页面' });
+  const code = boundedCode(extractPre(page, ['program-source-text']));
+  if (!code.code) throw syncError('Codeforces 提交代码未出现在可读取的源码字段中');
+  return { platform: 'codeforces', submission_id: String(record.submission_id), language: record.language || '', ...code };
+}
+
+async function fetchAtCoderCode(record) {
+  const id = encodeURIComponent(String(record.submission_id));
+  const problemUrl = String(record.problem_url || '');
+  const match = /https?:\/\/atcoder\.jp\/contests\/([^/]+)\/tasks\/([^/]+)/i.exec(problemUrl);
+  if (!match) throw syncError('AtCoder 提交缺少 contest 信息，无法定位代码页面');
+  const page = await getText(`https://atcoder.jp/contests/${encodeURIComponent(match[1])}/submissions/${id}`, BROWSER_HEADERS, { resourceLabel: 'AtCoder 提交代码页面' });
+  const code = boundedCode(extractPre(page, ['submission-code', 'program-source-text']));
+  if (!code.code) throw syncError('AtCoder 提交代码未出现在可读取的源码字段中');
+  return { platform: 'atcoder', submission_id: String(record.submission_id), language: record.language || '', ...code };
+}
+
+async function fetchQojCode(account, record) {
+  const secret = String(account?.secret || '').trim();
+  if (!secret) throw syncAuth('QOJ 读取提交代码需要 UOJSESSID Cookie');
+  const id = encodeURIComponent(String(record.submission_id));
+  const page = await getText(`https://qoj.ac/submission/${id}`, withCookie(BROWSER_HEADERS, secret), { resourceLabel: 'QOJ 提交代码页面' });
+  if (looksLikeLogin(page)) throw syncAuth('QOJ 未登录或 UOJSESSID 已过期');
+  const code = boundedCode(extractPre(page, ['source-code', 'program-source-text', 'submission-code']));
+  if (!code.code) throw syncError('QOJ 提交代码未出现在可读取的源码字段中');
+  return { platform: 'qoj', submission_id: String(record.submission_id), language: record.language || '', ...code };
+}
+
 async function fetchCodeforcesRatings(account) {
   const handle = account.account.trim();
   if (!handle) throw syncError('Codeforces Handle 为空');
@@ -198,6 +311,7 @@ async function fetchAtCoderRatings(account) {
       rank: r.Place ?? null,
       old_rating: r.OldRating ?? null,
       new_rating: r.NewRating ?? null,
+      performance: r.Performance ?? null,
       epoch_second: Math.floor(Date.parse(r.EndTime) / 1000) || 0,
     }))
     .filter((r) => r.epoch_second > 0);
@@ -239,6 +353,7 @@ async function fetchCodeforces(account, full, cursor) {
   let from = 1;
   const pageSize = 10000;
   const out = [];
+  const attempts = [];
   let maxSeen = cursor;
   const stopCursor = full ? 0 : Math.max(0, cursor - 5);
   let page = 0;
@@ -258,7 +373,6 @@ async function fetchCodeforces(account, full, cursor) {
         reachedOld = true;
         continue;
       }
-      if (s.verdict !== 'OK') continue;
       const problem = s.problem || {};
       const contestId = problem.contestId ?? s.contestId ?? null;
       const index = problem.index || '';
@@ -271,39 +385,67 @@ async function fetchCodeforces(account, full, cursor) {
             : `https://codeforces.com/contest/${contestId}/problem/${index}`)
         : 'https://codeforces.com/problemset';
       const rating = problem.rating ?? null;
-      out.push(submission('codeforces', String(s.id ?? ts), key, pid, name, purl, ts, s.programmingLanguage || '', rating != null ? String(rating) : null));
+      const row = submission('codeforces', String(s.id ?? ts), key, pid, name, purl, ts, s.programmingLanguage || '', rating != null ? String(rating) : null, s.points ?? null, s.verdict || 'UNKNOWN');
+      if (s.verdict === 'OK') out.push(row);
+      else attempts.push(row);
     }
     if (reachedOld || rows.length < pageSize) break;
     from += rows.length;
     await sleep(2100);
   }
-  return remote('codeforces', handle, out, [], null, [], false, ['Codeforces 官方 user.status API'], Math.max(maxSeen, nowEpoch() - 2), full, full);
+  return remote('codeforces', handle, out, [], null, [], false, ['Codeforces 官方 user.status API'], Math.max(maxSeen, nowEpoch() - 2), full, full, null, attempts);
 }
 
 // ---------------------------------------------------------------------------
 // AtCoder
 // ---------------------------------------------------------------------------
 
+// 用户间共享题库与难度表。失败后短暂退避，已有的有效数据继续可用。
+async function atcoderResource(name) {
+  const cached = atcoderResources.get(name);
+  if (cached?.pending) return cached.pending;
+  if (cached?.expiresAt > Date.now()) return cached.value;
+
+  const url = `https://kenkoooo.com/atcoder/resources/${name}.json`;
+  const pending = getJson(url, BROWSER_HEADERS, { resourceLabel: 'AtCoder 题库' })
+    .then((data) => {
+      let value;
+      if (name === 'problems') {
+        if (!Array.isArray(data)) throw syncError('AtCoder 题库格式异常');
+        value = new Map();
+        for (const problem of data) {
+          if (problem?.id) value.set(problem.id, [problem.title || problem.id, problem.contest_id || '']);
+        }
+        if (!value.size) throw syncError('AtCoder 题库为空');
+      } else {
+        if (!data || typeof data !== 'object' || Array.isArray(data) || !Object.values(data).some((row) => Number.isFinite(row?.difficulty))) {
+          throw syncError('AtCoder 难度表格式异常');
+        }
+        value = data;
+      }
+      atcoderResources.set(name, { value, expiresAt: Date.now() + ATCODER_RESOURCE_TTL_MS });
+      return value;
+    })
+    .catch((error) => {
+      if (cached?.value) {
+        atcoderResources.set(name, { value: cached.value, expiresAt: Date.now() + 60_000 });
+        return cached.value;
+      }
+      atcoderResources.delete(name);
+      throw error;
+    });
+  atcoderResources.set(name, { pending });
+  return pending;
+}
+
 async function fetchAtCoder(account, full, cursor) {
   const user = account.account.trim();
   if (!user) throw syncError('AtCoder 用户名为空');
   await getText(`https://atcoder.jp/users/${encodeURIComponent(user)}`, BROWSER_HEADERS);
-  let problems = [];
-  try {
-    problems = await getJson('https://kenkoooo.com/atcoder/resources/problems.json', BROWSER_HEADERS);
-  } catch { /* optional resource */ }
-  const titles = new Map();
-  if (Array.isArray(problems)) {
-    for (const p of problems) {
-      if (p.id) titles.set(p.id, [p.title || p.id, p.contest_id || '']);
-    }
-  }
-  let models = {};
-  try {
-    models = await getJson('https://kenkoooo.com/atcoder/resources/problem-models.json', BROWSER_HEADERS);
-  } catch { /* optional resource */ }
+  const [titles, models] = await Promise.all([atcoderResource('problems'), atcoderResource('problem-models')]);
   let fromSecond = full ? 0 : Math.max(0, cursor - 2);
   const out = [];
+  const attempts = [];
   let maxSeen = cursor;
   for (let i = 0; i < 5000; i++) {
     const url = `https://kenkoooo.com/atcoder/atcoder-api/v3/user/submissions?user=${encodeURIComponent(user)}&from_second=${fromSecond}`;
@@ -312,26 +454,27 @@ async function fetchAtCoder(account, full, cursor) {
     for (const s of rows) {
       const ts = s.epoch_second || 0;
       maxSeen = Math.max(maxSeen, ts);
-      if (s.result !== 'AC') continue;
       const problemId = s.problem_id || '';
       const contestId = s.contest_id || '';
       const entry = titles.get(problemId) || [problemId, contestId];
       const cid = contestId || entry[1];
       const diff = models[problemId]?.difficulty;
-      const difficulty = diff != null ? String(Math.round(diff)) : null;
-      out.push(
-        submission(
-          'atcoder',
-          String(s.id ?? ts),
-          problemId,
-          problemId,
-          entry[0],
-          cid ? `https://atcoder.jp/contests/${cid}/tasks/${problemId}` : 'https://atcoder.jp/contests/',
-          ts,
-          s.language || '',
-          difficulty
-        )
+      const difficulty = Number.isFinite(diff) ? String(Math.round(diff)) : null;
+      const record = submission(
+        'atcoder',
+        String(s.id ?? ts),
+        problemId,
+        problemId,
+        entry[0],
+        cid ? `https://atcoder.jp/contests/${cid}/tasks/${problemId}` : 'https://atcoder.jp/contests/',
+        ts,
+        s.language || '',
+        difficulty,
+        s.point ?? s.score ?? null,
+        s.result || 'UNKNOWN'
       );
+      if (s.result === 'AC') out.push(record);
+      else attempts.push(record);
     }
     if (rows.length < 500) break;
     const last = rows[rows.length - 1]?.epoch_second;
@@ -341,7 +484,7 @@ async function fetchAtCoder(account, full, cursor) {
     fromSecond = next;
     await sleep(1100);
   }
-  return remote('atcoder', user, out, [], null, [], false, ['AtCoder Problems submission API'], Math.max(maxSeen, nowEpoch() - 2), full, full);
+  return remote('atcoder', user, out, [], null, [], false, ['AtCoder Problems submission API'], Math.max(maxSeen, nowEpoch() - 2), full, full, null, attempts);
 }
 
 // ---------------------------------------------------------------------------

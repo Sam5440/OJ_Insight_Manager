@@ -7,7 +7,7 @@ import { Store } from './store.mjs';
 import { Auth, bearerToken } from './auth.mjs';
 import { Scheduler } from './scheduler.mjs';
 import { Monitor, monitor, monitorSnapshot } from './monitor.mjs';
-import { fetchPlatform, fetchRatingHistory, SyncError } from './sync.mjs';
+import { fetchPlatform, fetchRatingHistory, fetchSubmissionCode, SyncError } from './sync.mjs';
 import { gate } from './gate.mjs';
 import { PLATFORMS } from './util.mjs';
 import { generateWeeklyReport, reportToText, pushWebhook, weekStartUtc8 } from './report.mjs';
@@ -188,10 +188,51 @@ async function handlePublic(req, res, urlPath, query, body) {
     }
     case 'GET /api/records': {
       try {
-        return ok(res, store.recordsWithUser(query.get('userId') || null, query.get('start') || null, query.get('end') || null, adminView));
+        return ok(res, store.recordsWithUser(query.get('userId') || null, query.get('start') || null, query.get('end') || null, adminView, query.get('platform') || null));
       } catch (e) {
         return fail(res, 400, e.message);
       }
+    }
+    case 'GET /api/submission_code': {
+      try {
+        if (!adminView) return fail(res, 401, '查看提交源码需要管理员登录');
+        const userId = String(query.get('userId') || '');
+        const platform = String(query.get('platform') || '');
+        const submissionId = String(query.get('submissionId') || '');
+        const user = requireVisibleUser(userId, adminView);
+        const record = store.submissionById(userId, platform, submissionId, adminView);
+        const account = store.getAccount(userId, platform);
+        const code = await fetchSubmissionCode(platform, account, record);
+        return ok(res, { ...code, user_id: user.id, user_name: user.name });
+      } catch (e) {
+        const status = e instanceof SyncError && e.status === 'auth_required' ? 401 : 400;
+        return fail(res, status, e.message);
+      }
+    }
+    case 'GET /api/custom_ranges':
+      return ok(res, store.publicCustomRanges());
+    case 'GET /api/user_platforms': {
+      try {
+        const userId = String(query.get('userId') || '');
+        requireVisibleUser(userId, adminView);
+        const raw = String(query.get('platforms') || query.get('platform') || '').split(',').map((x) => x.trim()).filter(Boolean);
+        return ok(res, store.userPlatforms(userId, raw.length ? raw : null, query.get('start') || null, query.get('end') || null, adminView, {
+          limit: query.get('limit'), offset: query.get('offset'), problemKey: query.get('problemKey') || query.get('problem_key'),
+          q: query.get('q'), grouped: query.get('grouped'),
+        }));
+      } catch (e) { return fail(res, 400, e.message); }
+    }
+    case 'GET /api/platform_compare': {
+      try {
+        const platform = String(query.get('platform') || '');
+        const rawIds = String(query.get('userIds') || query.get('user_ids') || '').split(',').map((x) => x.trim()).filter(Boolean);
+        return ok(res, store.platformCompare(platform, rawIds, query.get('start') || null, query.get('end') || null, adminView));
+      } catch (e) { return fail(res, 400, e.message); }
+    }
+    case 'GET /api/submission': {
+      try {
+        return ok(res, store.submissionById(String(query.get('userId') || ''), String(query.get('platform') || ''), String(query.get('submissionId') || ''), adminView));
+      } catch (e) { return fail(res, 404, e.message); }
     }
     case 'GET /api/summary':
       return ok(res, store.summary(Math.min(Number(query.get('limit')) || 200, 1000), adminView));
@@ -318,6 +359,9 @@ async function handleAdmin(req, res, urlPath, query, body) {
 
   try {
     let m;
+    if (req.method === 'GET' && urlPath === '/api/admin/custom_ranges') {
+      return ok(res, store.customRanges());
+    }
     if (req.method === 'PUT' && urlPath === '/api/admin/groups') {
       store.upsertGroup(body);
       return ok(res, store.listGroups());
@@ -350,6 +394,15 @@ async function handleAdmin(req, res, urlPath, query, body) {
       if (body.notify) out.notify = store.setNotifySettings(body.notify);
       if (body.theme) out.theme = store.setThemeSettings(body.theme);
       return ok(res, out);
+    }
+    if (req.method === 'POST' && urlPath === '/api/admin/custom_ranges') {
+      return ok(res, store.saveCustomRange(body));
+    }
+    if (req.method === 'PUT' && urlPath === '/api/admin/custom_ranges') {
+      return ok(res, store.saveCustomRange(body));
+    }
+    if ((m = /^\/api\/admin\/custom_ranges\/([\w-]+)$/.exec(urlPath)) && req.method === 'DELETE') {
+      return ok(res, store.deleteCustomRange(m[1]));
     }
     if (req.method === 'GET' && urlPath === '/api/admin/backups') {
       return ok(res, { backups: store.listBackups(), max: 20 });

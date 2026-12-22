@@ -60,6 +60,7 @@ export class Store {
     if (!Array.isArray(d.users)) d.users = [];
     if (!d.accounts) d.accounts = {};
     if (!Array.isArray(d.submissions)) d.submissions = [];
+    if (!Array.isArray(d.attempts)) d.attempts = [];
     if (!Array.isArray(d.dailyCounts)) d.dailyCounts = [];
     if (!Array.isArray(d.dailyAggregates)) d.dailyAggregates = [];
     if (!d.platformStats) d.platformStats = {};
@@ -73,6 +74,7 @@ export class Store {
     }
     if (!d.settings.notify) d.settings.notify = { ...DEFAULT_NOTIFY };
     else d.settings.notify = { ...DEFAULT_NOTIFY, ...d.settings.notify };
+    if (!Array.isArray(d.settings.custom_ranges)) d.settings.custom_ranges = [];
     if (!THEMES.includes(d.settings.theme)) d.settings.theme = 'dark';
     if (!Array.isArray(d.ratings)) d.ratings = [];
     if (!Array.isArray(d.reports)) d.reports = [];
@@ -257,6 +259,7 @@ export class Store {
     this.data.users.splice(idx, 1);
     delete this.data.accounts[id];
     this.data.submissions = this.data.submissions.filter((x) => x.userId !== id);
+    this.data.attempts = this.data.attempts.filter((x) => x.userId !== id);
     this.data.dailyCounts = this.data.dailyCounts.filter((x) => x.userId !== id);
     this.data.dailyAggregates = this.data.dailyAggregates.filter((x) => x.userId !== id);
     this.data.difficultyStats = this.data.difficultyStats.filter((x) => x.userId !== id);
@@ -369,6 +372,7 @@ export class Store {
     this.getUser(userId);
     const d = this.data;
     d.submissions = d.submissions.filter((x) => !(x.userId === userId && x.platform === platform));
+    d.attempts = d.attempts.filter((x) => !(x.userId === userId && x.platform === platform));
     d.dailyCounts = d.dailyCounts.filter((x) => !(x.userId === userId && x.platform === platform));
     d.dailyAggregates = d.dailyAggregates.filter((x) => !(x.userId === userId && x.platform === platform));
     delete d.platformStats[`${userId}:${platform}`];
@@ -417,6 +421,9 @@ export class Store {
     let updated = 0;
     if (remote.replaceSubmissions) {
       d.submissions = d.submissions.filter((s) => !(s.userId === userId && s.platform === remote.platform));
+      if (Array.isArray(d.attempts)) {
+        d.attempts = d.attempts.filter((s) => !(s.userId === userId && s.platform === remote.platform));
+      }
     }
     if (remote.replaceAggregates) {
       d.dailyAggregates = d.dailyAggregates.filter((a) => !(a.userId === userId && a.platform === remote.platform));
@@ -434,7 +441,12 @@ export class Store {
         epoch_second: s.epochSecond,
         language: s.language,
         difficulty: s.difficulty,
+        score: s.score ?? null,
+        verdict: s.verdict || (remote.activityOnly ? 'activity' : 'AC'),
       };
+      if (Array.isArray(d.attempts)) {
+        d.attempts = d.attempts.filter((attempt) => !(attempt.userId === userId && attempt.platform === stored.platform && String(attempt.submission_id) === String(stored.submission_id)));
+      }
       const idx = d.submissions.findIndex(
         (x) => x.userId === userId && x.platform === stored.platform && x.submission_id === stored.submission_id
       );
@@ -445,6 +457,34 @@ export class Store {
         d.submissions.push(stored);
         inserted += 1;
       }
+    }
+    // Non-AC attempts are retained separately for the per-user explorer. They
+    // never enter summary counts, first-AC calculations, or leaderboards.
+    if (Array.isArray(remote.attempts) && (remote.platform === 'codeforces' || remote.platform === 'atcoder')) {
+      const attempts = Array.isArray(d.attempts) ? d.attempts : (d.attempts = []);
+      for (const s of remote.attempts) {
+        const stored = {
+          userId,
+          platform: s.platform,
+          submission_id: s.submissionId,
+          problem_key: s.problemKey,
+          problem_id: s.problemId,
+          problem_name: s.problemName,
+          problem_url: s.problemUrl,
+          epoch_second: s.epochSecond,
+          language: s.language,
+          difficulty: s.difficulty,
+          score: s.score ?? null,
+          verdict: s.verdict || 'UNKNOWN',
+        };
+        d.submissions = d.submissions.filter((accepted) => !(accepted.userId === userId && accepted.platform === stored.platform && String(accepted.submission_id) === String(stored.submission_id)));
+        const idx = attempts.findIndex((x) => x.userId === userId && x.platform === stored.platform && String(x.submission_id) === String(stored.submission_id));
+        if (idx >= 0) attempts[idx] = stored;
+        else attempts.push(stored);
+      }
+      const statKey = `${userId}:${remote.platform}`;
+      this._setStat(statKey, 'attempts_available', '1');
+      this._setStat(statKey, 'attempts_count', String(attempts.filter((x) => x.userId === userId && x.platform === remote.platform).length));
     }
     for (const a of remote.aggregates) {
       const agg = { userId, platform: remote.platform, day: a.day, metric: a.metric, count: a.count, note: a.note };
@@ -556,10 +596,24 @@ export class Store {
       );
   }
 
-  recordsWithUser(userId, startDay, endDay, adminView = false) {
+  submissionById(userId, platform, submissionId, adminView = false) {
+    const user = this.getUser(userId);
+    if (user.adminOnly && !adminView) throw new Error('用户不存在');
+    if (!PLATFORMS.includes(platform)) throw new Error('不支持的平台');
+    const row = this.data.submissions.find((s) =>
+      s.userId === userId && s.platform === platform && String(s.submission_id) === String(submissionId)
+    ) || this.data.attempts.find((s) =>
+      s.userId === userId && s.platform === platform && String(s.submission_id) === String(submissionId)
+    );
+    if (!row) throw new Error('提交记录不存在');
+    return { ...row };
+  }
+
+  recordsWithUser(userId, startDay, endDay, adminView = false, platform = null) {
+    if (platform && !PLATFORMS.includes(platform)) throw new Error('不支持的平台');
     const rows = this.getAllSubmissions(userId || null).filter((s) => {
       const day = dayUtc8(s.epoch_second);
-      return (!startDay || day >= startDay) && (!endDay || day <= endDay);
+      return (!platform || s.platform === platform) && (!startDay || day >= startDay) && (!endDay || day <= endDay);
     });
     const users = new Map(this.listUsers().map((u) => [u.id, u]));
     const names = new Map([...users.values()].map((u) => [u.id, u.name]));
@@ -1167,6 +1221,316 @@ export class Store {
     return this.themeSettings();
   }
 
+  // 自定义统计区间
+
+  customRanges() {
+    return (this.data.settings.custom_ranges || [])
+      .map((r) => ({
+        id: String(r.id),
+        name: String(r.name || ''),
+        start_day: r.start_day,
+        end_day: r.end_day,
+        is_default: !!r.is_default,
+        created_at: r.created_at || null,
+        updated_at: r.updated_at || null,
+      }))
+      .sort((a, b) => Number(b.is_default) - Number(a.is_default) || String(a.name).localeCompare(String(b.name), 'zh-CN'));
+  }
+
+  publicCustomRanges() {
+    return this.customRanges().map(({ id, name, start_day, end_day, is_default }) => ({ id, name, start_day, end_day, is_default }));
+  }
+
+  saveCustomRange({ id = null, name, start_day, end_day, is_default = false } = {}) {
+    const title = String(name || '').trim();
+    const start = String(start_day || '');
+    const end = String(end_day || '');
+    const validDay = (value) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+      const [y, m, d] = value.split('-').map(Number);
+      const probe = new Date(Date.UTC(y, m - 1, d));
+      return probe.getUTCFullYear() === y && probe.getUTCMonth() === m - 1 && probe.getUTCDate() === d;
+    };
+    if (!title || title.length > 80) throw new Error('区间名称不能为空且不能超过 80 个字符');
+    if (!validDay(start) || !validDay(end)) throw new Error('区间日期格式错误');
+    if (start > end) throw new Error('开始日期不能晚于结束日期');
+    const now = nowEpoch();
+    const rows = this.data.settings.custom_ranges || (this.data.settings.custom_ranges = []);
+    let row = id ? rows.find((x) => String(x.id) === String(id)) : null;
+    if (id && !row) throw new Error('自定义区间不存在');
+    if (!row) {
+      row = { id: newId('range'), created_at: now };
+      rows.push(row);
+    }
+    row.name = title;
+    row.start_day = start;
+    row.end_day = end;
+    row.is_default = !!is_default;
+    row.updated_at = now;
+    this.persist();
+    return this.customRanges().find((x) => x.id === row.id);
+  }
+
+  deleteCustomRange(id) {
+    const rows = this.data.settings.custom_ranges || [];
+    const index = rows.findIndex((x) => String(x.id) === String(id));
+    if (index < 0) throw new Error('自定义区间不存在');
+    rows.splice(index, 1);
+    this.persist();
+    return this.customRanges();
+  }
+
+  _rangeRows(userId, platform, startDay, endDay) {
+    const start = startDay ? dayStartEpoch(startDay) : null;
+    const end = endDay ? dayEndEpoch(endDay) : null;
+    const out = [];
+    for (const row of this.data.submissions) {
+      if (row.userId !== userId || (platform && row.platform !== platform)) continue;
+      if (start != null && row.epoch_second < start) continue;
+      if (end != null && row.epoch_second > end) continue;
+      out.push(row);
+    }
+    return out;
+  }
+
+  _recordMatchesQuery(row, query) {
+    if (query.problemKey && String(row.problem_key || '') !== query.problemKey) return false;
+    if (!query.q) return true;
+    const needle = query.q.toLocaleLowerCase();
+    return [row.problem_id, row.problem_name, row.language, row.verdict]
+      .some((value) => String(value || '').toLocaleLowerCase().includes(needle));
+  }
+
+  _recordGroups(rows) {
+    const groups = new Map();
+    for (const row of rows) {
+      const problemKey = String(row.problem_key || row.problem_id || row.submission_id);
+      const key = row.platform + '\0' + problemKey;
+      let group = groups.get(key);
+      if (!group) {
+        group = {
+          platform: row.platform,
+          problem_key: problemKey,
+          problem_id: row.problem_id || '',
+          problem_name: row.problem_name || row.problem_id || problemKey,
+          problem_url: row.problem_url || '',
+          difficulty: row.difficulty ?? null,
+          submission_count: 0,
+          latest_epoch_second: row.epoch_second,
+        };
+        groups.set(key, group);
+      }
+      group.submission_count += 1;
+      group.latest_epoch_second = Math.max(group.latest_epoch_second, row.epoch_second);
+    }
+    return [...groups.values()].sort((a, b) => b.latest_epoch_second - a.latest_epoch_second);
+  }
+
+  _latestRating(userId, platform) {
+    let row = null;
+    for (const rating of this.data.ratings) {
+      if (rating.userId === userId && rating.platform === platform && (!row || rating.epoch_second > row.epoch_second)) row = rating;
+    }
+    return row ? { rating: row.new_rating ?? row.old_rating ?? null, contest_name: row.contest_name || '', epoch_second: row.epoch_second || null } : null;
+  }
+
+  _dailySubmissionPoints(rows, startDay, endDay, userId) {
+    const map = new Map();
+    for (const row of rows) {
+      const day = dayUtc8(row.epoch_second);
+      map.set(day, (map.get(day) || 0) + 1);
+    }
+    if (startDay && endDay) {
+      const start = dayStartEpoch(startDay);
+      const end = dayStartEpoch(endDay);
+      const span = Math.max(0, Math.min(366, Math.floor((end - start) / 86400) + 1));
+      const points = [];
+      for (let i = 0; i < span; i++) {
+        const day = dayUtc8(start + i * 86400);
+        points.push({ day, count: map.get(day) || 0 });
+      }
+      return points;
+    }
+    return [...map.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, count]) => ({ day, count }));
+  }
+
+  _dailyActivityPoints(userId, platform, startDay, endDay) {
+    const map = new Map();
+    for (const row of this.data.dailyCounts) {
+      if (row.userId !== userId || row.platform !== platform || row.metric !== 'activity') continue;
+      if (startDay && row.day < startDay) continue;
+      if (endDay && row.day > endDay) continue;
+      map.set(row.day, (map.get(row.day) || 0) + Number(row.count || 0));
+    }
+    if (startDay && endDay) {
+      const start = dayStartEpoch(startDay);
+      const end = dayStartEpoch(endDay);
+      const span = Math.max(0, Math.min(366, Math.floor((end - start) / 86400) + 1));
+      const points = [];
+      for (let i = 0; i < span; i++) {
+        const day = dayUtc8(start + i * 86400);
+        points.push({ day, count: map.get(day) || 0 });
+      }
+      return points;
+    }
+    return [...map.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, count]) => ({ day, count }));
+  }
+
+  _activeDaysForPlatform(userId, platform, startDay, endDay) {
+    const days = new Set();
+    const inRange = (day) => (!startDay || day >= startDay) && (!endDay || day <= endDay);
+    for (const row of this.data.dailyCounts) {
+      if (row.userId === userId && row.platform === platform && row.metric === 'activity' && Number(row.count || 0) > 0 && inRange(row.day)) days.add(row.day);
+    }
+    for (const row of this.data.submissions) {
+      if (row.userId === userId && row.platform === platform) {
+        const day = dayUtc8(row.epoch_second);
+        if (inRange(day)) days.add(day);
+      }
+    }
+    return days.size;
+  }
+
+  _validateQueryRange(startDay, endDay, limitDays = 366) {
+    const valid = (value) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+      const [year, month, day] = value.split('-').map(Number);
+      const date = new Date(Date.UTC(year, month - 1, day));
+      return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+    };
+    if (startDay != null && !valid(String(startDay))) throw new Error('开始日期格式错误');
+    if (endDay != null && !valid(String(endDay))) throw new Error('结束日期格式错误');
+    if (startDay != null && endDay != null) {
+      if (startDay > endDay) throw new Error('开始日期不能晚于结束日期');
+      const span = Math.floor((Date.parse(String(endDay) + 'T00:00:00Z') - Date.parse(String(startDay) + 'T00:00:00Z')) / 86400000) + 1;
+      if (span > limitDays) throw new Error('查询范围不能超过 ' + limitDays + ' 天');
+    }
+  }
+
+  _dailyComparisonPoints(platform, users, startDay, endDay) {
+    const days = [];
+    if (startDay && endDay) {
+      const start = dayStartEpoch(startDay);
+      const span = Math.floor((dayStartEpoch(endDay) - start) / 86400) + 1;
+      for (let i = 0; i < span; i++) days.push(dayUtc8(start + i * 86400));
+    } else {
+      const found = new Set();
+      const ids = new Set(users.map((u) => u.id));
+      for (const row of this.data.submissions) if (ids.has(row.userId) && row.platform === platform) found.add(dayUtc8(row.epoch_second));
+      for (const row of this.data.dailyAggregates) if (ids.has(row.userId) && row.platform === platform && row.metric === 'activity') found.add(row.day);
+      days.push(...found);
+      days.sort();
+    }
+    const byDay = new Map(days.map((day) => [day, new Map(users.map((u) => [u.id, { first_ac: 0, unique_ac: 0, accepted_submissions: 0, activity: 0, active_days: 0 }]))]));
+    const dailyProblems = new Map();
+    const activityOnlyUsers = new Set(users.filter((user) => this._platformActivityOnly(user.id + ':' + platform)).map((user) => user.id));
+    for (const row of this.data.submissions) {
+      if (row.platform !== platform || !byDay.has(dayUtc8(row.epoch_second))) continue;
+      const point = byDay.get(dayUtc8(row.epoch_second)).get(row.userId);
+      if (!point || activityOnlyUsers.has(row.userId)) continue;
+      point.accepted_submissions += 1;
+      point.active_days = 1;
+      const key = dayUtc8(row.epoch_second) + '\0' + row.userId;
+      let seen = dailyProblems.get(key);
+      if (!seen) { seen = new Set(); dailyProblems.set(key, seen); }
+      seen.add(row.problem_key);
+    }
+    for (const user of users) {
+      if (activityOnlyUsers.has(user.id)) {
+        for (const point of byDay.values()) { const item = point.get(user.id); item.first_ac = null; item.unique_ac = null; }
+        continue;
+      }
+      const firsts = this._firstSolveMap(user.id).get(platform) || new Map();
+      for (const epoch of firsts.values()) {
+        const day = dayUtc8(epoch);
+        if (byDay.has(day)) byDay.get(day).get(user.id).first_ac += 1;
+      }
+    }
+    for (const [key, seen] of dailyProblems) {
+      const split = key.indexOf('\0');
+      const day = key.slice(0, split);
+      const userId = key.slice(split + 1);
+      byDay.get(day).get(userId).unique_ac = seen.size;
+    }
+    for (const aggregate of this.data.dailyAggregates) {
+      if (aggregate.platform !== platform || aggregate.metric !== 'activity' || !byDay.has(aggregate.day)) continue;
+      const point = byDay.get(aggregate.day).get(aggregate.userId);
+      if (point) point.activity += Number(aggregate.count || 0);
+      if (point && Number(aggregate.count || 0) > 0) point.active_days = 1;
+    }
+    return days.map((day) => ({ day, users: Object.fromEntries(byDay.get(day)) }));
+  }
+
+  userPlatforms(userId, platforms = null, startDay = null, endDay = null, adminView = false, options = {}) {
+    const user = this.getUser(userId);
+    if (user.adminOnly && !adminView) throw new Error('用户不存在');
+    const selected = platforms && platforms.length ? [...new Set(platforms)] : PLATFORMS;
+    if (selected.some((p) => !PLATFORMS.includes(p))) throw new Error('包含不支持的平台');
+    if (startDay || endDay) this._validateQueryRange(startDay, endDay);
+    const limit = Math.min(5000, Math.max(1, Number(options.limit) || 500));
+    const offset = Math.max(0, Number(options.offset) || 0);
+    const query = { problemKey: String(options.problemKey || ''), q: String(options.q || '').trim() };
+    const grouped = options.grouped === true || String(options.grouped || '') === 'true';
+    const allRows = [];
+    const rows = selected.map((platform) => {
+      const accepted = this._rangeRows(userId, platform, startDay, endDay);
+      const attemptRows = (platform === 'codeforces' || platform === 'atcoder')
+        ? (this.data.attempts || []).filter((s) => s.userId === userId && s.platform === platform &&
+          (!startDay || dayUtc8(s.epoch_second) >= startDay) && (!endDay || dayUtc8(s.epoch_second) <= endDay))
+        : [];
+      allRows.push(...accepted, ...attemptRows);
+      const firstMap = this._firstSolveMap(userId).get(platform) || new Map();
+      const first = [...firstMap.values()].filter((ts) => (!startDay || dayUtc8(ts) >= startDay) && (!endDay || dayUtc8(ts) <= endDay)).length;
+      const unique = new Set(accepted.map((s) => s.problem_key)).size;
+      const activityOnly = this._platformActivityOnly(userId + ':' + platform) ||
+        (accepted.length === 0 && this.data.dailyCounts.some((c) => c.userId === userId && c.platform === platform && c.metric === 'activity'));
+      const activity = this._activitySumInRange(userId, platform, startDay, endDay);
+      const coverage = activityOnly ? 'activity' : (this._getStat(userId + ':' + platform, 'attempts_available') === '1' ? 'attempts' : 'accepted');
+      return { platform, first_ac: activityOnly ? null : first, unique_ac: activityOnly ? null : unique, accepted_submissions: activityOnly ? null : accepted.length,
+        activity, active_days: this._activeDaysForPlatform(userId, platform, startDay, endDay), coverage,
+        submission_total: activityOnly ? 0 : accepted.length + attemptRows.length,
+        rating: this._latestRating(userId, platform), difficulty: this._difficultyForPlatform(userId, platform, startDay, endDay),
+        daily_points: activityOnly ? this._dailyActivityPoints(userId, platform, startDay, endDay) : this._dailySubmissionPoints(accepted, startDay, endDay, userId),
+        submissions: [], problem_groups: [] };
+    });
+    const filtered = allRows.filter((row) => this._recordMatchesQuery(row, query)).sort((a, b) => b.epoch_second - a.epoch_second);
+    const recordGroups = this._recordGroups(filtered);
+    const output = { userId, user_id: userId, userName: user.name, start_day: startDay, end_day: endDay, platforms: rows,
+      total: grouped ? recordGroups.length : filtered.length, submission_total: filtered.length, limit, offset };
+    if (grouped) output.problem_groups = recordGroups.slice(offset, offset + limit);
+    else output.records = filtered.slice(offset, offset + limit).map((s) => ({ ...s, userName: user.name }));
+    return output;
+  }
+
+  platformCompare(platform, userIds = [], startDay = null, endDay = null, adminView = false) {
+    if (!PLATFORMS.includes(platform)) throw new Error('不支持的平台');
+    const ids = [...new Set(userIds)].filter(Boolean);
+    if (ids.length > 50) throw new Error('一次最多比较 50 名用户');
+    if (startDay || endDay) this._validateQueryRange(startDay, endDay);
+    const visible = this.visibleUsers(adminView);
+    if (ids.some((id) => !visible.some((u) => u.id === id))) throw new Error('用户不存在');
+    const users = visible.filter((u) => ids.length === 0 || ids.includes(u.id));
+    const resultUsers = users.map((u) => {
+      const rows = this._rangeRows(u.id, platform, startDay, endDay).sort((a, b) => b.epoch_second - a.epoch_second);
+      const keys = new Set(rows.map((s) => s.problem_key));
+      const firstMap = this._firstSolveMap(u.id).get(platform) || new Map();
+      const first = [...firstMap.values()].filter((ts) => (!startDay || dayUtc8(ts) >= startDay) && (!endDay || dayUtc8(ts) <= endDay)).length;
+      const activityOnly = this._platformActivityOnly(u.id + ':' + platform);
+      const visibleRows = rows.map((s) => ({ ...s, userName: u.name }));
+      return { user_id: u.id, user_name: u.name, group_id: u.groupId || null,
+        first_ac: activityOnly ? null : first,
+        unique_ac: activityOnly ? null : keys.size,
+        accepted_submissions: activityOnly ? null : rows.length,
+        active_days: this._activeDaysForPlatform(u.id, platform, startDay, endDay),
+        activity: this._activitySumInRange(u.id, platform, startDay, endDay),
+        coverage: activityOnly ? 'activity' : (this._getStat(u.id + ':' + platform, 'attempts_available') === '1' ? 'attempts' : 'accepted'),
+        rating: this._latestRating(u.id, platform), difficulty: this._difficultyForPlatform(u.id, platform, startDay, endDay),
+        daily_points: activityOnly ? this._dailyActivityPoints(u.id, platform, startDay, endDay) : this._dailySubmissionPoints(rows, startDay, endDay, u.id) };
+    });
+    return { platform, start_day: startDay, end_day: endDay, users: resultUsers,
+      daily_points: this._dailyComparisonPoints(platform, users, startDay, endDay) };
+  }
+
   // ---------------------------------------------------------------- 排行榜
 
   /** 周期内活跃天数：该用户在区间内 dailyCounts 有任意 >0 记录的天数 */
@@ -1300,6 +1664,7 @@ export class Store {
         rank: r.rank ?? null,
         old_rating: r.old_rating ?? null,
         new_rating: r.new_rating ?? null,
+        performance: r.performance ?? null,
         epoch_second: r.epoch_second,
       });
     }
@@ -1376,11 +1741,13 @@ export class Store {
     this.data = parsed;
     // 补全新版本引入的字段（旧备份可能缺失）
     if (!Array.isArray(this.data.ratings)) this.data.ratings = [];
+    if (!Array.isArray(this.data.attempts)) this.data.attempts = [];
     if (!Array.isArray(this.data.reports)) this.data.reports = [];
     if (!Array.isArray(this.data.shares)) this.data.shares = [];
     if (!this.data.settings) this.data.settings = {};
     if (!this.data.settings.schedule) this.data.settings.schedule = { ...DEFAULT_SCHEDULE };
     if (!this.data.settings.notify) this.data.settings.notify = { ...DEFAULT_NOTIFY };
+    if (!Array.isArray(this.data.settings.custom_ranges)) this.data.settings.custom_ranges = [];
     if (!THEMES.includes(this.data.settings.theme)) this.data.settings.theme = 'dark';
     this.persist();
     return this.listBackups().length;

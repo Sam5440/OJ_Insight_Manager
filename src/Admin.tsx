@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import MonitorBoard from './components/MonitorBoard';
 import { adminApi, api } from './lib/api';
+import { Select } from './components/ui/select';
 import { PLATFORM_META, PLATFORM_ORDER } from './lib/platforms';
 import type { AdminOverview, BackupInfo, NotifySettings, Platform, ScheduleSettings, ShareInfo, ThemeName, WeeklyReport } from './types';
 
@@ -145,10 +146,7 @@ function NewUserForm({ overview, reload }: { overview: AdminOverview; reload: ()
   return (
     <div className="admin-inline-form">
       <input placeholder="新用户名称" value={name} onChange={(e) => setName(e.target.value)} />
-      <select value={groupId} onChange={(e) => setGroupId(e.target.value)}>
-        <option value="">未分组</option>
-        {overview.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-      </select>
+      <Select ariaLabel="新用户分组" value={groupId} onValueChange={setGroupId} options={[{ value: '', label: '未分组' }, ...overview.groups.map((g) => ({ value: g.id, label: g.name }))]} />
       <label className="toggle-row admin-only-toggle" title="仅管理员登录后可见">
         <input type="checkbox" checked={adminOnly} onChange={(e) => setAdminOnly(e.target.checked)} />
         <span>仅管理员可见</span>
@@ -254,10 +252,7 @@ function UserEditor({ user, overview, reload }: { user: NonNullable<AdminOvervie
       {msg && <div className={`account-json-msg${msg.ok ? '' : ' error'}`}>{msg.text}</div>}
       <div className="admin-profile-row">
         <label>用户名{profileDirty && <em className="dirty-mark">未保存</em>}<input value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') saveProfile(); }} /></label>
-        <label>所属分组<select value={groupId} onChange={(e) => setGroupId(e.target.value)}>
-          <option value="">未分组</option>
-          {overview.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-        </select></label>
+        <label>所属分组<Select value={groupId} onValueChange={setGroupId} options={[{ value: '', label: '未分组' }, ...overview.groups.map((g) => ({ value: g.id, label: g.name }))]} /></label>
         <label className="toggle-row admin-only-toggle" title="开启后：该用户不出现在排行榜、全站汇总、团队动态、提交记录等任何公开页面，只有管理员登录后可以查看其全部数据">
           <input type="checkbox" checked={adminOnly} onChange={(e) => setAdminOnly(e.target.checked)} />
           <span>仅管理员登录后可见{adminOnly ? '（已开启）' : ''}</span>
@@ -344,18 +339,17 @@ function GroupsTab({ overview, reload }: { overview: AdminOverview; reload: () =
 
 function slotPreview(schedule: ScheduleSettings, userNames: string[], count = 4) {
   const { startHour, intervalHours } = schedule;
-  const base = new Date(); base.setHours(startHour, 0, 0, 0);
   const cands: number[] = [];
+  const now = Date.now();
+  const utc8Now = now + 8 * 3600 * 1000;
+  const localMidnightUtc = Math.floor(utc8Now / 86400000) * 86400000;
   for (let d = -1; d <= 2; d++) {
-    for (let k = 0; k * intervalHours < 48; k++) {
-      const t = new Date(base);
-      t.setDate(t.getDate() + d);
-      t.setHours(startHour + k * intervalHours);
-      cands.push(t.getTime());
+    const dayStartUtc = localMidnightUtc + d * 86400000 - 8 * 3600 * 1000;
+    for (let hour = startHour; hour < 24; hour += intervalHours) {
+      cands.push(dayStartUtc + hour * 3600 * 1000);
     }
   }
   cands.sort((a, b) => a - b);
-  const now = Date.now();
   return cands.filter((t) => t > now).slice(0, count).map((t) => ({ at: new Date(t), users: userNames.slice(0, 3) }));
 }
 
@@ -426,7 +420,7 @@ function ScheduleTab({ settings, reload, onGoMonitor }: { settings: AdminOvervie
         <label>用户间错开分钟（0–720）<input type="number" min={0} max={720} value={form.userStaggerMinutes} onChange={(e) => setForm({ ...form, userStaggerMinutes: Number(e.target.value) })} /></label>
       </div>
       <div className="admin-preview">
-        <small>下次执行预览（服务器本地时间）：</small>
+        <small>下次执行预览（UTC+8）：</small>
         <ul>
           {preview.map(({ at }, i) => (
             <li key={i}>
@@ -516,12 +510,7 @@ function NotifyForm({ settings, reload }: { settings: NotifySettings; reload: ()
         <span>每周一自动生成上周周报</span>
       </label>
       <label>掉队预警阈值（天）<input type="number" min={1} max={365} value={form.idle_days} onChange={(e) => setForm({ ...form, idle_days: Number(e.target.value) })} /></label>
-      <label>Webhook 类型<select value={form.webhook_type} onChange={(e) => setForm({ ...form, webhook_type: e.target.value as NotifySettings['webhook_type'] })}>
-        <option value="generic">通用（JSON text）</option>
-        <option value="wecom">企业微信群机器人</option>
-        <option value="dingtalk">钉钉群机器人</option>
-        <option value="feishu">飞书群机器人</option>
-      </select></label>
+      <label>Webhook 类型<Select value={form.webhook_type} onValueChange={(value) => setForm({ ...form, webhook_type: value as NotifySettings['webhook_type'] })} options={[{ value: 'generic', label: '通用（JSON text）' }, { value: 'wecom', label: '企业微信群机器人' }, { value: 'dingtalk', label: '钉钉群机器人' }, { value: 'feishu', label: '飞书群机器人' }]} /></label>
       <label className="notify-url">Webhook 地址<input value={form.webhook_url} placeholder="https://…（POST 推送地址）" onChange={(e) => setForm({ ...form, webhook_url: e.target.value })} /></label>
     </div>
     <div className="csv-actions">
@@ -704,16 +693,8 @@ function SharePanel({ overview }: { overview: AdminOverview }) {
     <div className="panel-head"><div><small>PUBLIC SHARES</small><h2>公开分享</h2>
       <p>生成只读分享链接：成员可对外展示自己的刷题数据或分组周榜，不含任何账号凭据，可设置过期天数。</p></div></div>
     <div className="admin-inline-form">
-      <select value={scope} onChange={(e) => setScope(e.target.value as 'user' | 'group')}>
-        <option value="user">分享用户</option>
-        <option value="group">分享分组</option>
-      </select>
-      <select value={targetId} onChange={(e) => setTargetId(e.target.value)}>
-        <option value="">选择{scope === 'user' ? '用户' : '分组'}…</option>
-        {scope === 'user'
-          ? overview.users.map((u) => <option key={u.id} value={u.id}>{u.name}{u.adminOnly ? '（仅管理员可见，分享链接对外无效）' : ''}</option>)
-          : overview.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-      </select>
+      <Select ariaLabel="分享类型" value={scope} onValueChange={(value) => { setScope(value as 'user' | 'group'); setTargetId(''); }} options={[{ value: 'user', label: '分享用户' }, { value: 'group', label: '分享分组' }]} />
+      <Select ariaLabel="分享目标" value={targetId} onValueChange={setTargetId} options={[{ value: '', label: '选择' + (scope === 'user' ? '用户' : '分组') + '…' }, ...(scope === 'user' ? overview.users.map((u) => ({ value: u.id, label: u.name + (u.adminOnly ? '（仅管理员可见，分享链接对外无效）' : '') })) : overview.groups.map((g) => ({ value: g.id, label: g.name })))]} />
       <input type="number" min={0} placeholder="有效天数（0=永久）" value={expiresDays} onChange={(e) => setExpiresDays(e.target.value)} style={{ maxWidth: 150 }} />
       <input placeholder="备注（可选）" value={note} onChange={(e) => setNote(e.target.value)} style={{ maxWidth: 160 }} />
       <button className="btn-ghost" onClick={create} disabled={busy || !targetId}><Plus size={14} />创建分享</button>

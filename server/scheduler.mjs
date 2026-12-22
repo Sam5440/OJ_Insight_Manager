@@ -32,15 +32,12 @@ export class Scheduler {
     const s = this.store.scheduleSettings();
     if (!s.enabled) return [];
     const out = new Set();
-    const base = new Date();
-    base.setHours(s.startHour, 0, 0, 0);
-    for (let dayOffset = -1; dayOffset <= 1; dayOffset++) {
-      for (let k = -1; k * s.intervalHours < 48; k++) {
-        const t = new Date(base);
-        t.setDate(t.getDate() + dayOffset);
-        t.setHours(s.startHour + k * s.intervalHours);
-        const ms = t.getTime();
-        if (Number.isFinite(ms)) out.add(ms);
+    const utc8Now = now + 8 * 3600 * 1000;
+    const localMidnightUtc = Math.floor(utc8Now / 86400000) * 86400000;
+    for (let dayOffset = -2; dayOffset <= 1; dayOffset++) {
+      const dayStartUtc = localMidnightUtc + dayOffset * 86400000 - 8 * 3600 * 1000;
+      for (let hour = s.startHour; hour < 24; hour += s.intervalHours) {
+        out.add(dayStartUtc + hour * 3600 * 1000);
       }
     }
     return [...out].sort((a, b) => a - b);

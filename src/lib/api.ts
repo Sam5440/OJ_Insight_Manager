@@ -16,6 +16,7 @@ import type {
   AdminOverview, BackupInfo, CardPeriod, CountMode, DayDetail, GroupInfo, LeaderboardData, Metric, MonitorData, NotifySettings,
   Platform, RatingData, RecordItem, ShareInfo, ShareView, Snapshot, SummaryCards, SummaryItem, SyncResult, SyncStatus,
   TeamFeedItem, ThemeName, TrendData, UpdateInfo, UserLite, WeeklyReport,
+  CustomRange, PlatformCompareData, UserPlatformData, SubmissionCode,
 } from '../types';
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -119,8 +120,8 @@ export const api = isTauri
         invoke<Snapshot>('get_snapshot', { platform, startDay, endDay, metric }),
       dayDetail: (day: string, _userId: string, platform: Platform | null) =>
         invoke<DayDetail>('get_day_detail', { day, platform }),
-      records: (_userId: string | null): Promise<(SubmissionLike & { userName: string })[]> =>
-        invoke<SubmissionLike[]>('get_all_submissions').then((rows) => rows.map((r) => ({ ...r, userName: '本地账号' }))),
+      records: (_userId: string | null, startDay?: string | null, endDay?: string | null, platform?: Platform | null): Promise<(SubmissionLike & { userName: string })[]> =>
+        invoke<SubmissionLike[]>('get_all_submissions').then((rows) => rows.filter((r) => (!platform || r.platform === platform) && (!startDay || new Date(r.epoch_second * 1000).toISOString().slice(0, 10) >= startDay) && (!endDay || new Date(r.epoch_second * 1000).toISOString().slice(0, 10) <= endDay)).map((r) => ({ ...r, userName: '本地账号' }))),
       summary: (limit: number) =>
         invoke<SubmissionLike[]>('get_all_submissions').then((rows) =>
           rows.slice(-limit).reverse().map((r) => ({ ...r, userId: 'local', userName: '本地账号' })),
@@ -198,6 +199,24 @@ export const api = isTauri
       },
       teamFeed: async (limit = 100): Promise<TeamFeedItem[]> => (await api.summary(limit)) as TeamFeedItem[],
       ratings: async (): Promise<RatingData> => ({ userId: 'local', latest: {}, rows: [] }),
+      customRanges: async (): Promise<CustomRange[]> => [],
+      userPlatforms: async (userId: string, platforms: Platform[], start: string | null, end: string | null, _options: { limit?: number; offset?: number; problemKey?: string; q?: string; grouped?: boolean } = {}): Promise<UserPlatformData> => {
+        const selected = platforms.length ? platforms : LOCAL_PLATFORMS;
+        const rows = await api.records(userId, start, end);
+        return { userId, userName: '本地账号', start_day: start, end_day: end, platforms: selected.map((platform) => {
+          const submissions = rows.filter((row) => row.platform === platform);
+          const unique = new Set(submissions.map((row) => row.problem_key)).size;
+          return { platform, first_ac: unique, unique_ac: unique, accepted_submissions: submissions.length, activity: submissions.length,
+            active_days: new Set(submissions.map((row) => new Date((row.epoch_second + 8 * 3600) * 1000).toISOString().slice(0, 10))).size,
+            rating: null, difficulty: [], submissions, problem_groups: [], daily_points: [], coverage: 'accepted', submission_total: submissions.length };
+        }), records: [], problem_groups: [], total: 0, limit: 0, offset: 0 };
+      },
+      platformCompare: async (platform: Platform, userIds: string[], start: string | null, end: string | null): Promise<PlatformCompareData> => {
+        const one = await api.userPlatforms(userIds[0] || 'local', [platform], start, end);
+        const summary = one.platforms[0];
+        return { platform, start_day: start, end_day: end, users: summary ? [{ ...summary, user_id: 'local', user_name: '本地账号', group_id: null }] : [], daily_points: [] };
+      },
+      submissionCode: async (): Promise<SubmissionCode> => { throw new Error('桌面版暂不支持按需读取平台提交代码'); },
       share: async (): Promise<ShareView> => { throw new Error('桌面版不支持公开分享'); },
       openExternal: (url: string) => invoke<void>('open_external', { url }),
     }
@@ -228,11 +247,12 @@ export const api = isTauri
         req<Snapshot>('POST', '/api/snapshot', { userId, platform, startDay, endDay, metric }),
       dayDetail: (day: string, userId: string, platform: Platform | null) =>
         req<DayDetail>('POST', '/api/day_detail', { day, userId, platform }),
-      records: (userId: string | null, startDay?: string | null, endDay?: string | null) => {
+      records: (userId: string | null, startDay?: string | null, endDay?: string | null, platform?: Platform | null) => {
         const params = new URLSearchParams();
         if (userId) params.set('userId', userId);
         if (startDay) params.set('start', startDay);
         if (endDay) params.set('end', endDay);
+        if (platform) params.set('platform', platform);
         return req<RecordItem[]>('GET', `/api/records?${params}`);
       },
       summary: (limit: number) => req<SummaryItem[]>('GET', `/api/summary?limit=${limit}`),
@@ -250,6 +270,10 @@ export const api = isTauri
         req<TrendData>('GET', `/api/user_trend?${new URLSearchParams({ userId, days: String(days) })}`),
       monitor: () => req<MonitorData>('GET', '/api/monitor'),
       checkForUpdates: () => req<UpdateInfo>('GET', '/api/check_updates'),
+      customRanges: () => req<CustomRange[]>('GET', '/api/custom_ranges'),
+  userPlatforms: (userId: string, platforms: Platform[], start: string | null, end: string | null, options: { limit?: number; offset?: number; problemKey?: string; q?: string; grouped?: boolean } = {}) => req<UserPlatformData>('GET', '/api/user_platforms?' + new URLSearchParams({ userId, ...(platforms.length ? { platforms: platforms.join(',') } : {}), ...(start ? { start } : {}), ...(end ? { end } : {}), ...(options.limit !== undefined ? { limit: String(options.limit) } : {}), ...(options.offset !== undefined ? { offset: String(options.offset) } : {}), ...(options.problemKey ? { problemKey: options.problemKey } : {}), ...(options.q ? { q: options.q } : {}), ...(options.grouped ? { grouped: 'true' } : {}) })),
+      platformCompare: (platform: Platform, userIds: string[], start: string | null, end: string | null) => req<PlatformCompareData>('GET', '/api/platform_compare?' + new URLSearchParams({ platform, userIds: userIds.join(','), ...(start ? { start } : {}), ...(end ? { end } : {}) })),
+      submissionCode: (userId: string, platform: Platform, submissionId: string) => req<SubmissionCode>('GET', '/api/submission_code?' + new URLSearchParams({ userId, platform, submissionId })),
       leaderboard: (period: CardPeriod, groupId: string | null, mode: CountMode = 'period') =>
         req<LeaderboardData>('GET', `/api/leaderboard?${new URLSearchParams({ period, ...(groupId ? { groupId } : {}), ...(mode !== 'period' ? { mode } : {}) })}`),
       teamFeed: (limit = 100, userId: string | null = null, groupId: string | null = null) =>
@@ -302,6 +326,12 @@ export const adminApi = {
     notify?: Partial<NotifySettings>;
     theme?: ThemeName;
   }) => adminReq<{ schedule?: unknown; summary?: unknown; notify?: unknown; theme?: unknown }>('PUT', '/api/admin/settings', payload),
+  listCustomRanges: () => adminReq<CustomRange[]>('GET', '/api/admin/custom_ranges'),
+  saveCustomRange: (payload: Omit<CustomRange, 'created_at' | 'updated_at' | 'id'> & { id?: string | null }) =>
+    adminReq<CustomRange>('POST', '/api/admin/custom_ranges', payload),
+  updateCustomRange: (payload: Omit<CustomRange, 'created_at' | 'updated_at'> & { id: string }) =>
+    adminReq<CustomRange>('PUT', '/api/admin/custom_ranges', payload),
+  deleteCustomRange: (id: string) => adminReq<CustomRange[]>('DELETE', "/api/admin/custom_ranges/" + encodeURIComponent(id)),
   changePassword: (oldPassword: string, newPassword: string) =>
     adminReq<void>('POST', '/api/admin/password', { oldPassword, newPassword }),
   sync: (userId: string, platform: Platform | null, full: boolean) =>

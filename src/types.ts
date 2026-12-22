@@ -53,6 +53,9 @@ export interface SubmissionItem {
   epoch_second: number;
   language: string;
   difficulty: string | null;
+  score?: number | null;
+  code_available?: boolean;
+  verdict?: string;
 }
 
 export interface SnapshotStats {
@@ -125,7 +128,73 @@ export interface AdminOverview {
   backups_count: number;
 }
 
-export interface RecordItem extends SubmissionItem { userName: string }
+export interface RecordItem extends SubmissionItem { userName: string; userId?: string }
+
+export interface ProblemSubmissionGroup {
+  platform?: Platform;
+  problem_key: string;
+  problem_id: string;
+  problem_name: string;
+  problem_url: string;
+  difficulty: string | null;
+  submission_count: number;
+  latest_epoch_second?: number;
+  submissions?: RecordItem[];
+}
+
+export interface UserPlatformSummary {
+  platform: Platform;
+  first_ac: number | null;
+  unique_ac: number | null;
+  accepted_submissions: number | null;
+  activity: number;
+  active_days: number;
+  rating: { rating: number | null; contest_name: string; epoch_second: number } | null;
+  difficulty: DifficultyBucket[];
+  submissions: RecordItem[];
+  problem_groups: ProblemSubmissionGroup[];
+  coverage?: 'attempts' | 'accepted' | 'activity';
+  submission_total?: number;
+  daily_points?: Array<{ day: string; count: number }>;
+}
+
+export interface UserPlatformData {
+  userId: string;
+  user_id?: string;
+  userName: string;
+  start_day: string | null;
+  end_day: string | null;
+  platforms: UserPlatformSummary[];
+  records?: RecordItem[];
+  problem_groups?: ProblemSubmissionGroup[];
+  total?: number;
+  limit?: number;
+  offset?: number;
+}
+
+export interface PlatformCompareUser extends UserPlatformSummary {
+  user_id: string;
+  user_name: string;
+  group_id: string | null;
+}
+
+export interface PlatformCompareData {
+  platform: Platform;
+  start_day: string | null;
+  end_day: string | null;
+  users: PlatformCompareUser[];
+  daily_points?: Array<{ day: string; users: Record<string, { first_ac: number | null; unique_ac: number | null; accepted_submissions: number | null; activity: number; active_days: number }> }>;
+}
+
+export interface CustomRange {
+  id: string;
+  name: string;
+  start_day: string;
+  end_day: string;
+  is_default: boolean;
+  created_at?: number | null;
+  updated_at?: number | null;
+}
 
 export type TeamFeedItem = RecordItem & { userId: string };
 
@@ -248,7 +317,18 @@ export interface RatingRow {
   rank: number | null;
   old_rating: number | null;
   new_rating: number | null;
+  performance?: number | null;
   epoch_second: number;
+}
+
+export interface SubmissionCode {
+  platform: Platform;
+  submission_id: string;
+  user_id: string;
+  user_name: string;
+  language: string;
+  code: string;
+  truncated: boolean;
 }
 
 export interface RatingData {

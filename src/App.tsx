@@ -6,7 +6,10 @@ import TrendModal from './components/TrendModal';
 import Heatmap from './components/Heatmap';
 import StatCards from './components/StatCards';
 import DayDrawer from './components/DayDrawer';
-import { api, isTauri } from './lib/api';
+import SubmissionExplorer from './components/SubmissionExplorer';
+import PlatformCompare from './components/PlatformCompare';
+import { adminApi, api, isTauri } from './lib/api';
+import { Select } from './components/ui/select';
 import { exportHeatmap, exportSubmissionsCsv } from './lib/export';
 import { currentYear, formatDateTime, today } from './lib/date';
 import { COUNT_MODES, METRICS, PLATFORM_META, PLATFORM_ORDER } from './lib/platforms';
@@ -14,11 +17,11 @@ import type { CardCell, CardPeriod, CountMode, DayDetail, GroupInfo, Leaderboard
 
 type TimeKind = 'until' | 'year' | 'custom';
 
-const HASH_PAGES: Page[] = ['overview', 'summary', 'customstats', 'leaderboard', 'feed', 'monitor', 'export', 'report', 'data', 'settings', 'about', ...PLATFORM_ORDER];
+const HASH_PAGES: Page[] = ['overview', 'summary', 'customstats', 'leaderboard', 'feed', 'monitor', 'submissions', 'compare', 'export', 'report', 'data', 'settings', 'about', ...PLATFORM_ORDER];
 
 const THEME_ORDER: ThemeName[] = ['dark', 'light', 'gray', 'shadcn'];
 
-// ---------------------------------------------------------------- AC 数量口径切换
+// AC 数量口径切换
 
 const COUNT_MODE_KEY = 'oj_count_mode';
 /** 口径偏好存 localStorage，与主题同款模式；未手动切换过时默认「一并显示」（主值全期去重 + 括号本期去重） */
@@ -241,6 +244,8 @@ export default function App() {
        page === 'leaderboard' ? <LeaderboardPage groups={groups} /> :
        page === 'feed' ? <TeamFeedPage groups={groups} users={users} /> :
        page === 'monitor' ? <MonitorPage /> :
+       page === 'submissions' ? <SubmissionExplorer userId={currentUserId} users={users} /> :
+       page === 'compare' ? <PlatformCompare users={users} groups={groups} /> :
        page === 'report' ? <ReportPage userId={currentUserId} userName={currentUser?.name || ''} metric={metric} /> :
        page === 'settings' ? <SettingsPage statuses={statuses} /> :
        page === 'data' ? <DataPage statuses={statuses} syncing={syncing} onSync={syncOne} onSyncAll={syncAll} onReload={async () => { await Promise.all([loadSnapshot(), loadStatuses()]); }} notify={notify} /> :
@@ -270,11 +275,11 @@ function DashboardPage({ platform, timeKind, setTimeKind, year, setYear, customS
       <label>时间范围
         <div className="range-controls">
           <div className="segmented seg-inline"><button className={timeKind==='until'?'active':''} onClick={()=>setTimeKind('until')}>至今</button><button className={timeKind==='year'?'active':''} onClick={()=>setTimeKind('year')}>按年</button><button className={timeKind==='custom'?'active':''} onClick={()=>setTimeKind('custom')}>自定义</button></div>
-          {timeKind==='year'&&<div className="year-control"><button onClick={()=>move(-1)} disabled={year<=2010}><ChevronLeft size={15}/></button><div className="select-wrap"><select value={year} onChange={(e)=>setYear(Number(e.target.value))}>{years.map(y=><option value={y} key={y}>{y}</option>)}</select><ChevronDown size={14}/></div><button onClick={()=>move(1)} disabled={year>=currentYear()}><ChevronRight size={15}/></button></div>}
+          {timeKind==='year'&&<div className="year-control"><button onClick={()=>move(-1)} disabled={year<=2010}><ChevronLeft size={15}/></button><Select ariaLabel="统计年份" value={String(year)} onValueChange={(value)=>setYear(Number(value))} options={years.map(y=>({value:String(y),label:String(y)}))}/><button onClick={()=>move(1)} disabled={year>=currentYear()}><ChevronRight size={15}/></button></div>}
           {timeKind==='custom'&&<div className="custom-range"><input type="date" value={customStart} onChange={(e)=>setCustomStart(e.target.value)} /><span>—</span><input type="date" value={customEnd} onChange={(e)=>setCustomEnd(e.target.value)} /></div>}
         </div>
       </label>
-      <label>Activity 口径<div className="select-wrap"><select value={metric} onChange={(e) => setMetric(e.target.value as Metric)}>{METRICS.map((m) => <option value={m.value} key={m.value}>{m.label}</option>)}</select><ChevronDown size={14} /></div></label>
+      <label>Activity 口径<Select ariaLabel="Activity 统计口径" value={metric} onValueChange={(value) => setMetric(value as Metric)} options={METRICS.map((m) => ({ value: m.value, label: m.label }))} /></label>
       <span className="toolbar-note">日期统计基准：UTC+8</span>
     </div>
     {!snapshot.metric_available && <div className="warning"><AlertTriangle size={16} />当前平台没有该口径的逐日数据，已显示可用数据为空。</div>}
@@ -287,7 +292,7 @@ function DashboardPage({ platform, timeKind, setTimeKind, year, setYear, customS
       <section className="panel"><div className="panel-head"><div><small>DIFFICULTY PROFILE</small><h2>难度分布</h2></div></div><DifficultyProfile data={snapshot.difficulty} /></section>
     </div>
     <section className="panel"><div className="panel-head"><div><small>RECENT</small><h2>最近 AC</h2></div></div><RecentList items={snapshot.recent} /></section>
-    {!platform && <RatingPanel userId={userId} />}
+    {platform ? <PlatformRatingPanel userId={userId} platform={platform} /> : <RatingPanel userId={userId} />}
   </>;
 }
 
@@ -350,6 +355,26 @@ function RatingPanel({ userId }: { userId: string }) {
   </section>;
 }
 
+function PlatformRatingPanel({ userId, platform }: { userId: string; platform: Platform }) {
+  const [data, setData] = useState<RatingData | null>(null);
+  useEffect(() => {
+    let alive = true;
+    if (!userId) return () => { alive = false; };
+    api.ratings(userId).then((value) => { if (alive) setData(value); }).catch(() => { if (alive) setData(null); });
+    return () => { alive = false; };
+  }, [userId, platform]);
+  const latest = data?.latest[platform];
+  const rows = data?.rows.filter((row) => row.platform === platform && row.new_rating != null) || [];
+  if (!data || (!latest && rows.length === 0)) return null;
+  const min = Math.min(...rows.map((row) => row.new_rating!));
+  const max = Math.max(...rows.map((row) => row.new_rating!));
+  const delta = rows.length > 1 ? rows[rows.length - 1].new_rating! - rows[rows.length - 2].new_rating! : null;
+  return <section className="panel platform-rating-panel"><div className="panel-head"><div><small>{PLATFORM_META[platform].name} · RATING HISTORY</small><h2>竞赛分数</h2></div>{latest && <strong className="rating-latest">{latest.rating?.toLocaleString() || '—'}{delta !== null && <em className={delta >= 0 ? 'up' : 'down'}>{delta >= 0 ? '+' : ''}{delta}</em>}</strong>}</div>
+    {rows.length > 1 && <div className="rating-history-list">{rows.slice(-8).reverse().map((row) => <div key={row.epoch_second}><span>{row.contest_name}</span><strong>{row.new_rating}</strong><small>{new Date(row.epoch_second * 1000).toLocaleDateString('zh-CN')}{row.performance == null ? '' : ' · Performance ' + row.performance}</small></div>)}</div>}
+    <small className="muted">{rows.length} 场 Rating 记录{rows.length ? ' · 区间 ' + min + '–' + max : ''}</small>
+  </section>;
+}
+
 // ---------------------------------------------------------------- 排行榜页面
 
 const LB_PERIODS: Array<{ value: CardPeriod; label: string }> = [
@@ -380,10 +405,7 @@ function LeaderboardPage({ groups }: { groups: GroupInfo[] }) {
       <div className="topbar-actions">
         <div className="segmented seg-inline">{LB_PERIODS.map((p) => <button key={p.value} className={period === p.value ? 'active' : ''} onClick={() => setPeriod(p.value)}>{p.label}</button>)}</div>
         {!isTauri && <div className="segmented seg-inline count-mode-seg">{COUNT_MODES.map((m) => <button key={m.value} className={mode === m.value ? 'active' : ''} title={m.note} onClick={() => setMode(m.value)}>{m.label}</button>)}</div>}
-        <div className="select-wrap"><select value={groupId} onChange={(e) => setGroupId(e.target.value)}>
-          <option value="">全部分组</option>
-          {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-        </select><ChevronDown size={14} /></div>
+        <Select ariaLabel="排行榜分组" value={groupId} onValueChange={setGroupId} options={[{ value: '', label: '全部分组' }, ...groups.map((g) => ({ value: g.id, label: g.name }))]} />
         <button className="primary" onClick={load} disabled={loading}><RefreshCw size={16} className={loading ? 'spin' : ''} />刷新</button>
       </div>
     </header>
@@ -464,14 +486,8 @@ function TeamFeedPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
     <header className="topbar">
       <div><small>TEAM ACTIVITY</small><h1>团队动态</h1><p>全部成员的「新解题」时间流：同一题多次 AC 仅展示首次。每 60 秒自动刷新。</p></div>
       <div className="topbar-actions">
-        <div className="select-wrap"><select value={groupId} onChange={(e) => { setGroupId(e.target.value); setUserId(''); }}>
-          <option value="">全部分组</option>
-          {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-        </select><ChevronDown size={14} /></div>
-        <div className="select-wrap"><select value={userId} onChange={(e) => setUserId(e.target.value)}>
-          <option value="">全部成员</option>
-          {filteredUsers.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-        </select><ChevronDown size={14} /></div>
+        <Select ariaLabel="团队动态分组" value={groupId} onValueChange={(value) => { setGroupId(value); setUserId(''); }} options={[{ value: '', label: '全部分组' }, ...groups.map((g) => ({ value: g.id, label: g.name }))]} />
+        <Select ariaLabel="团队动态成员" value={userId} onValueChange={setUserId} options={[{ value: '', label: '全部成员' }, ...filteredUsers.map((u) => ({ value: u.id, label: u.name }))]} />
         <button className="primary" onClick={load} disabled={loading}><RefreshCw size={16} className={loading ? 'spin' : ''} />刷新</button>
       </div>
     </header>
@@ -727,6 +743,11 @@ function CustomStatsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [trendUser, setTrendUser] = useState<{ id: string; name: string } | null>(null);
+  const [savedRanges, setSavedRanges] = useState<import('./types').CustomRange[]>([]);
+  const [rangeName, setRangeName] = useState('');
+  const [rangeMessage, setRangeMessage] = useState('');
+  const [isAdmin, setIsAdmin] = useState(isTauri);
+  useEffect(() => { api.verifyAdmin().then((result) => setIsAdmin(result.admin)).catch(() => setIsAdmin(false)); }, []);
   // 防止手输日期时出现非法的中间态（如清空输入框）
   const valid = /^\d{4}-\d{2}-\d{2}$/.test(start) && /^\d{4}-\d{2}-\d{2}$/.test(end) && start <= end;
   const load = useCallback(async () => {
@@ -737,6 +758,7 @@ function CustomStatsPage() {
     finally { setLoading(false); }
   }, [start, end, valid]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { api.customRanges().then(setSavedRanges).catch(() => setSavedRanges([])); }, []);
   // 日期变化时同步到 URL（替换而非新增历史记录），让任意区间都可直接复制分享
   useEffect(() => {
     if (!valid) return;
@@ -763,6 +785,18 @@ function CustomStatsPage() {
     { label: '去年全年', cover: `${currentYear() - 1} 年`, range: yearSpan(currentYear() - 1) },
   ];
   const applyRange = (r: { start: string; end: string }) => { setStart(r.start); setEnd(r.end); };
+  const saveRange = async (isDefault: boolean) => {
+    if (!valid) return;
+    try {
+      const row = await adminApi.saveCustomRange({ id: null, name: rangeName.trim() || (start + ' — ' + end), start_day: start, end_day: end, is_default: isDefault });
+      setSavedRanges((current) => [...current.filter((item) => item.id !== row.id), row]);
+      setRangeName(''); setRangeMessage(isDefault ? '区间已保存并设为全站默认' : '区间已保存');
+    } catch (e) { setRangeMessage(String(e)); }
+  };
+  const removeRange = async (id: string) => {
+    try { setSavedRanges(await adminApi.deleteCustomRange(id)); setRangeMessage('已删除保存区间'); }
+    catch (e) { setRangeMessage(String(e)); }
+  };
   const activePreset = valid ? presets.find((p) => p.range.start === start && p.range.end === end)?.label : undefined;
   const mainTotal = cards ? cards.cards.reduce((a, c) => a + PLATFORM_ORDER.reduce((x, p) => x + cellValue(c.cells[p], mode, 'cur'), 0), 0) : 0;
   const subTotal = cards && mode === 'both' ? cards.cards.reduce((a, c) => a + c.totalCur, 0) : undefined;
@@ -785,8 +819,12 @@ function CustomStatsPage() {
         </div>
       </label>
       <div className="segmented seg-inline range-presets">{presets.map((p) => <button key={p.label} className={activePreset === p.label ? 'active' : ''} title={p.cover} onClick={() => applyRange(p.range)}>{p.label}</button>)}</div>
+      {savedRanges.length > 0 && <label>已保存区间<Select ariaLabel="已保存的自定义区间" value={savedRanges.find((row) => row.start_day === start && row.end_day === end)?.id || ''} onValueChange={(id) => { const row = savedRanges.find((item) => item.id === id); if (row) applyRange({ start: row.start_day, end: row.end_day }); }} options={[{ value: '', label: '选择保存区间…' }, ...savedRanges.map((row) => ({ value: row.id, label: row.name + (row.is_default ? ' · 默认' : '') }))]} /></label>}
+      {!isTauri && isAdmin && <div className="saved-range-editor"><input aria-label="保存区间名称" placeholder="保存名称" value={rangeName} onChange={(event) => setRangeName(event.target.value)} /><button className="btn-ghost" onClick={() => saveRange(false)} disabled={!valid}>保存区间</button><button className="btn-ghost" onClick={() => saveRange(true)} disabled={!valid}>收藏为默认</button></div>}
       <span className="toolbar-note">日期统计基准：UTC+8</span>
     </div>
+    {rangeMessage && <div className="account-json-msg">{rangeMessage}</div>}
+    {isAdmin && savedRanges.length > 0 && <div className="saved-range-manage">{savedRanges.map((row) => <span key={row.id}>{row.name} {row.is_default ? '· 默认收藏' : ''}<button className="inline-action" title={'删除 ' + row.name} onClick={() => removeRange(row.id)}>删除</button></span>)}</div>}
     {!valid && <div className="warning"><AlertTriangle size={16} />请填写合法的起止日期，且开始日期不能晚于结束日期。</div>}
     <section className="panel sum-cards-panel">
       <div className="panel-head"><div><small>PER-USER CARDS{cards ? ` · ${cards.label}` : ''}</small><h2>区间统计{cards ? ` · ${cards.cards.length} 人` : ''}</h2><p>{cards ? rangeLine(cards) : ''} · {modeInfo?.note} · 共 {valid ? customDays(start, end).toLocaleString() : 0} 天 · 点击卡片可查看 30 / 180 天曲线与当日明细</p></div></div>
@@ -1016,7 +1054,7 @@ function ExportPage({ accountMap, metric, userId, userName }: { accountMap: Reco
       <section className="panel export-form">
         <label>时间范围<div className="segmented"><button className={!until?'active':''} onClick={()=>setUntil(false)}>自定义区间</button><button className={until?'active':''} onClick={()=>setUntil(true)}>至今（最近一年）</button></div></label>
         {!until&&<label>起止日期<div className="range-row"><input type="date" value={start} onChange={(e)=>setStart(e.target.value)} /><span>—</span><input type="date" value={end} onChange={(e)=>setEnd(e.target.value)} /></div></label>}
-        <label>平台<select value={scope} onChange={(e) => setScope(e.target.value as 'all' | Platform)}><option value="all">所有 OJ 合并</option>{PLATFORM_ORDER.map((p) => <option key={p} value={p} disabled={!accountMap[p]}>{PLATFORM_META[p].name}</option>)}</select></label>
+        <label>平台<Select value={scope} onValueChange={(value) => setScope(value as 'all' | Platform)} options={[{ value: 'all', label: '所有 OJ 合并' }, ...PLATFORM_ORDER.map((p) => ({ value: p, label: PLATFORM_META[p].name, disabled: !accountMap[p] }))]} /></label>
         <label>格式<div className="segmented"><button className={format === 'png' ? 'active' : ''} onClick={() => setFormat('png')}>PNG</button><button className={format === 'svg' ? 'active' : ''} onClick={() => setFormat('svg')}>SVG</button></div></label>
         <button className="primary export-btn" onClick={run} disabled={busy || (!until && start > end)}><Download size={16} />{busy ? '生成中…' : '导出活动图'}</button>
       </section>
@@ -1029,7 +1067,7 @@ function ExportPage({ accountMap, metric, userId, userName }: { accountMap: Reco
     <section className="panel csv-panel">
       <div className="panel-head"><div><small>SUBMISSION RECORDS</small><h2>做题记录 CSV</h2><p>按时间顺序导出 AC 提交为 CSV 表格；支持筛选任意时间段和用户范围。</p></div></div>
       <div className="csv-filter">
-        <label>用户范围<select value={csvUserScope} onChange={(e)=>setCsvUserScope(e.target.value as 'current'|'all')}><option value="current">当前用户{userName?`（${userName}）`:''}</option><option value="all">全部用户</option></select></label>
+        <label>用户范围<Select value={csvUserScope} onValueChange={(value) => setCsvUserScope(value as 'current' | 'all')} options={[{ value: 'current', label: '当前用户' + (userName ? '（' + userName + '）' : '') }, { value: 'all', label: '全部用户' }]} /></label>
         <label>时间范围<div className="segmented"><button className={csvTimeScope==='all'?'active':''} onClick={()=>setCsvTimeScope('all')}>全部时间</button><button className={csvTimeScope==='custom'?'active':''} onClick={()=>setCsvTimeScope('custom')}>自定义区间</button></div></label>
         {csvTimeScope==='custom'&&<label className="csv-dates"><span>起止</span><div className="range-row"><input type="date" value={start} onChange={(e)=>setStart(e.target.value)} /><span>—</span><input type="date" value={end} onChange={(e)=>setEnd(e.target.value)} /></div></label>}
       </div>

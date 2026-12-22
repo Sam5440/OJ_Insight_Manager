@@ -2,7 +2,7 @@ import { host as urlHost } from './util.mjs';
 
 // 全局唯一的共享限流计时器：
 // 所有对 OJ 平台的出站请求都必须经过本网关，底层只有一个 setInterval 驱动
-// 各平台队列的放行，保证同一平台任意时刻只有一个请求在途、且间隔不小于 minGap。
+// 各平台队列的放行，保证同一平台任意时刻只有一个请求在途、且相邻请求至少间隔 minGap。
 const MIN_GAP = {
   'codeforces.com': 2100,
   'atcoder.jp': 1100,
@@ -55,11 +55,13 @@ class RequestGate {
     const now = Date.now();
     for (const [host, queue] of this.queues) {
       if (queue.length === 0) continue;
+      const s = this._stat(host);
+      if (s.running > 0) continue;
       const last = this.lastAt.get(host) || 0;
       if (now - last >= gapFor(host)) {
         this.lastAt.set(host, now);
         const resolve = queue.shift();
-        const s = this._stat(host);
+        s.running = 1;
         s.nextAt = queue.length ? now + gapFor(host) : null;
         resolve();
       }
@@ -77,8 +79,9 @@ class RequestGate {
     }
     const s = this._stat(host);
     s.total += 1;
-    s.running += 1;
-    if (!s.nextAt && queue.length === 0) s.nextAt = Date.now();
+    if (!s.nextAt && queue.length === 0) {
+      s.nextAt = Math.max(Date.now(), (this.lastAt.get(host) || 0) + gapFor(host));
+    }
     const promise = new Promise((resolve) => queue.push(resolve));
     this._tick();
     return promise;
