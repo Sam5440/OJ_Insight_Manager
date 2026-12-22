@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Code2, ExternalLink, RefreshCw, Search } from 'lucide-react';
 import { api, isTauri } from '../lib/api';
 import { PLATFORM_META, PLATFORM_ORDER } from '../lib/platforms';
+import { errText } from '../lib/errors';
 import type { Platform, ProblemSubmissionGroup, RecordItem, SubmissionCode, UserLite } from '../types';
 import { Select } from './ui/select';
 
@@ -28,7 +29,7 @@ export default function SubmissionExplorer({ userId, users }: { userId: string; 
     setLoading(true);
     api.userPlatforms(selectedUser, platform ? [platform as Platform] : [], start || null, end || null, { grouped: true, limit: 100, offset: 0, q: query || undefined })
       .then((data) => { if (alive) { setGroups(data.problem_groups || []); setTotal(data.total || 0); setOffset(data.offset || 0); setAttempts({}); setError(''); } })
-      .catch((e) => { if (alive) setError(String(e)); })
+      .catch((e) => { if (alive) setError(errText(e)); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [selectedUser, platform, start, end, query]);
@@ -37,7 +38,7 @@ export default function SubmissionExplorer({ userId, users }: { userId: string; 
   const openCode = async (row: RecordItem) => {
     setCode(null); setCodeError(''); setCodeLoading(true);
     try { setCode(await api.submissionCode(row.userId || selectedUser, row.platform, row.submission_id)); }
-    catch (e) { setCodeError(String(e)); }
+    catch (e) { setCodeError(errText(e)); }
     finally { setCodeLoading(false); }
   };
   const toggleGroup = async (group: ProblemSubmissionGroup) => {
@@ -48,7 +49,7 @@ export default function SubmissionExplorer({ userId, users }: { userId: string; 
     try {
       const data = await api.userPlatforms(selectedUser, [group.platform as Platform], start || null, end || null, { problemKey: group.problem_key, limit: 5000, offset: 0 });
       setAttempts((current) => ({ ...current, [key]: data.records || [] }));
-    } catch (reason) { setError(String(reason)); }
+    } catch (reason) { setError(errText(reason)); }
   };
   return <>
     <header className="topbar"><div><small>SUBMISSIONS · UTC+8</small><h1>提交记录</h1><p>按成员、平台与日期筛选，展开题目查看每一条已同步提交和可用的判题结果。</p></div>
@@ -83,7 +84,7 @@ export default function SubmissionExplorer({ userId, users }: { userId: string; 
           </div>)}</div>}
         </article>;
       })}</div>
-      {offset + groups.length < total && <button className="btn-ghost" onClick={async () => { const next = offset + 100; setLoading(true); try { const page = await api.userPlatforms(selectedUser, platform ? [platform as Platform] : [], start || null, end || null, { grouped: true, limit: 100, offset: next, q: query || undefined }); setGroups((current) => [...current, ...(page.problem_groups || [])]); setTotal(page.total || 0); setOffset(next); } catch (reason) { setError(String(reason)); } finally { setLoading(false); } }}>加载更多题目</button>}
+      {offset + groups.length < total && <button className="btn-ghost" onClick={async () => { const next = offset + 100; setLoading(true); try { const page = await api.userPlatforms(selectedUser, platform ? [platform as Platform] : [], start || null, end || null, { grouped: true, limit: 100, offset: next, q: query || undefined }); setGroups((current) => [...current, ...(page.problem_groups || [])]); setTotal(page.total || 0); setOffset(next); } catch (reason) { setError(errText(reason)); } finally { setLoading(false); } }}>加载更多题目</button>}
     </section>
     {(code || codeError || codeLoading) && <div className="code-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) { setCode(null); setCodeError(''); } }}>
       <section className="panel code-modal"><div className="panel-head"><div><small>PUBLIC SUBMISSION SOURCE</small><h2>{code ? PLATFORM_META[code.platform].name + ' · #' + code.submission_id : '读取提交源码'}</h2></div><button className="btn-ghost" onClick={() => { setCode(null); setCodeError(''); }}>关闭</button></div>

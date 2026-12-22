@@ -11,6 +11,7 @@ import PlatformCompare from './components/PlatformCompare';
 import { adminApi, api, isTauri } from './lib/api';
 import { Select } from './components/ui/select';
 import { exportHeatmap, exportSubmissionsCsv } from './lib/export';
+import { errText } from './lib/errors';
 import { currentYear, formatDateTime, today } from './lib/date';
 import { COUNT_MODES, METRICS, PLATFORM_META, PLATFORM_ORDER, ratingTone } from './lib/platforms';
 import type { CardCell, CardPeriod, CountMode, DayDetail, GroupInfo, LeaderboardData, Metric, Platform, RatingData, Snapshot, SummaryCards, SummaryItem, SyncStatus, TeamFeedItem, ThemeName, TrendData, UserLite } from './types';
@@ -169,7 +170,7 @@ export default function App() {
         if (saved && us.some((u) => u.id === saved)) return saved;
         return us[0]?.id || '';
       });
-    }).catch((e) => notify(String(e)));
+    }).catch((e) => notify(errText(e)));
   }, []);
 
   useEffect(() => { loadUsers(); }, [loadUsers, isAdmin]);
@@ -178,7 +179,7 @@ export default function App() {
 
   const loadStatuses = useCallback(async () => {
     if (!currentUserId) return;
-    try { setStatuses(await api.getStatuses(currentUserId)); } catch (e) { notify(String(e)); }
+    try { setStatuses(await api.getStatuses(currentUserId)); } catch (e) { notify(errText(e)); }
   }, [currentUserId]);
 
   const loadSnapshot = useCallback(async () => {
@@ -187,7 +188,7 @@ export default function App() {
     try {
       const data = await api.snapshot(currentUserId, selectedPlatform, range.start, range.end, metric);
       setSnapshot(data);
-    } catch (e) { notify(String(e)); }
+    } catch (e) { notify(errText(e)); }
     finally { setLoading(false); }
   }, [currentUserId, selectedPlatform, range.start, range.end, metric]);
 
@@ -201,7 +202,7 @@ export default function App() {
       const result = await api.syncPlatform(currentUserId, platform, full);
       notify(`${PLATFORM_META[platform].name}: ${result.message}`);
       await Promise.all([loadSnapshot(), loadStatuses()]);
-    } catch (e) { notify(`${PLATFORM_META[platform].name}: ${String(e)}`); await loadStatuses(); }
+    } catch (e) { notify(`${PLATFORM_META[platform].name}: ${errText(e)}`); await loadStatuses(); }
     finally { setSyncing(null); }
   };
 
@@ -218,7 +219,7 @@ export default function App() {
       }
       notify(`同步检查完成：${done}/${done} · 新增 ${added} · 失败 ${failed}`);
       await Promise.all([loadSnapshot(), loadStatuses()]);
-    } catch (e) { notify(String(e)); }
+    } catch (e) { notify(errText(e)); }
     finally { setSyncing(null); window.setTimeout(()=>setSyncProgress(null),2500); }
   };
 
@@ -226,7 +227,7 @@ export default function App() {
     if (!currentUserId) return;
     setDayLoading(true); setDayDetail({ day, items: [], aggregates: [] });
     try { setDayDetail(await api.dayDetail(day, currentUserId, selectedPlatform)); }
-    catch (e) { notify(String(e)); }
+    catch (e) { notify(errText(e)); }
     finally { setDayLoading(false); }
   };
 
@@ -408,7 +409,7 @@ function LeaderboardPage({ groups }: { groups: GroupInfo[] }) {
   const load = useCallback(async () => {
     setLoading(true);
     try { setData(await api.leaderboard(period, groupId || null, mode)); setError(''); }
-    catch (e) { setError(String(e)); }
+    catch (e) { setError(errText(e)); }
     finally { setLoading(false); }
   }, [period, groupId, mode]);
   useEffect(() => { load(); }, [load]);
@@ -479,7 +480,7 @@ function TeamFeedPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
   const load = useCallback(async () => {
     setLoading(true);
     try { setItems(await api.teamFeed(200, userId || null, groupId || null)); setError(''); }
-    catch (e) { setError(String(e)); }
+    catch (e) { setError(errText(e)); }
     finally { setLoading(false); }
   }, [groupId, userId]);
   useEffect(() => { load(); }, [load]);
@@ -539,7 +540,7 @@ function ReportPage({ userId, userName, metric }: { userId: string; userName: st
       const data = await api.snapshot(userId, null, start, end, metric);
       setSnapshot(data);
       setError('');
-    } catch (e) { setError(String(e)); }
+    } catch (e) { setError(errText(e)); }
     finally { setLoading(false); }
   }, [userId, metric]);
   useEffect(() => { load(); }, [load]);
@@ -768,7 +769,7 @@ function CustomStatsPage() {
     if (!valid) return;
     setLoading(true);
     try { setCards(await api.cardsRange(start, end)); setError(''); }
-    catch (e) { setError(String(e)); setCards(null); }
+    catch (e) { setError(errText(e)); setCards(null); }
     finally { setLoading(false); }
   }, [start, end, valid]);
   useEffect(() => { load(); }, [load]);
@@ -805,11 +806,11 @@ function CustomStatsPage() {
       const row = await adminApi.saveCustomRange({ id: null, name: rangeName.trim() || (start + ' — ' + end), start_day: start, end_day: end, is_default: isDefault });
       setSavedRanges((current) => [...current.filter((item) => item.id !== row.id), row]);
       setRangeName(''); setRangeMessage(isDefault ? '区间已保存并设为全站默认' : '区间已保存');
-    } catch (e) { setRangeMessage(String(e)); }
+    } catch (e) { setRangeMessage(errText(e)); }
   };
   const removeRange = async (id: string) => {
     try { setSavedRanges(await adminApi.deleteCustomRange(id)); setRangeMessage('已删除保存区间'); }
-    catch (e) { setRangeMessage(String(e)); }
+    catch (e) { setRangeMessage(errText(e)); }
   };
   const activePreset = valid ? presets.find((p) => p.range.start === start && p.range.end === end)?.label : undefined;
   const mainTotal = cards ? cards.cards.reduce((a, c) => a + PLATFORM_ORDER.reduce((x, p) => x + cellValue(c.cells[p], mode, 'cur'), 0), 0) : 0;
@@ -890,7 +891,7 @@ function SummaryPage() {
     try {
       const [rows, cardData] = await Promise.all([api.summary(300), api.cards(period, period === 'total' ? undefined : anchor)]);
       setItems(rows); setCards(cardData); setError(''); setUpdatedAt(Date.now());
-    } catch (e) { setError(String(e)); }
+    } catch (e) { setError(errText(e)); }
     finally { if (!silent) setLoading(false); }
   }, [period, anchor]);
   useEffect(() => {
@@ -973,7 +974,7 @@ function SettingsPage({ statuses }: { statuses: SyncStatus[] }) {
     const payload: Array<{ platform: Platform; account: string }> = [];
     for (const s of statuses) if (s.account) payload.push({ platform: s.platform, account: s.account });
     try { await navigator.clipboard.writeText(JSON.stringify(payload, null, 2)); alert('已复制当前用户绑定的账号 JSON。'); }
-    catch (e) { alert(`复制失败：${String(e)}`); }
+    catch (e) { alert(`复制失败：${errText(e)}`); }
   };
   return <>
     <header className="topbar"><div><small>ACCOUNTS · READ ONLY</small><h1>账号绑定</h1><p>各用户的平台绑定由管理员在后台统一配置，这里仅展示当前用户的绑定情况。</p></div>
@@ -1045,7 +1046,7 @@ function ExportPage({ accountMap, metric, userId, userName }: { accountMap: Reco
         `OJ Insight · ${scope === 'all' ? '所有 OJ' : PLATFORM_META[scope].name}${userName ? ` · ${userName}` : ''} · ${r.start} — ${r.end}`,
         snap.daily, Number(r.start.slice(0, 4)), Number(r.end.slice(0, 4)), format, r.start, r.end,
       );
-    } catch (e) { setCsvMsg(`导出失败：${String(e)}`); }
+    } catch (e) { setCsvMsg(`导出失败：${errText(e)}`); }
     finally { setBusy(false); }
   };
 
@@ -1058,7 +1059,7 @@ function ExportPage({ accountMap, metric, userId, userName }: { accountMap: Reco
       rows.sort((a, b) => a.epoch_second - b.epoch_second);
       await exportSubmissionsCsv(rows, `OJ-Insight-records-${csvUserScope === 'all' ? 'all-users' : (userId || 'user')}.csv`);
       setCsvMsg(`已导出 ${rows.length} 条记录（按时间升序${csvTimeScope==='custom'?'，已按日期过滤':''}）。`);
-    } catch (e) { setCsvMsg(`导出失败：${String(e)}`); }
+    } catch (e) { setCsvMsg(`导出失败：${errText(e)}`); }
     finally { setBusy(false); }
   };
 
@@ -1095,7 +1096,7 @@ function ExportPage({ accountMap, metric, userId, userName }: { accountMap: Reco
 
 function AboutPage(){
   const[update,setUpdate]=useState<Awaited<ReturnType<typeof api.checkForUpdates>>|null>(null);const[checking,setChecking]=useState(false);const[error,setError]=useState('');
-  const check=async()=>{setChecking(true);setError('');try{setUpdate(await api.checkForUpdates());}catch(e){setError(String(e));}finally{setChecking(false);}};
+  const check=async()=>{setChecking(true);setError('');try{setUpdate(await api.checkForUpdates());}catch(e){setError(errText(e));}finally{setChecking(false);}};
   return <><header className="topbar"><div><small>ABOUT</small><h1>关于 OJ Insight</h1><p>统一整理与呈现多个 Online Judge 的训练数据。</p></div></header>
   <section className="panel about-card"><div className="about-mark" aria-hidden="true">{Array.from({ length: 9 }, (_, i) => <span key={i} />)}</div><h2>OJ Insight Manager</h2><p>版本 0.2.0 · 多用户群组管理版（基于 Whalica/OJ_Insight v0.2.0 二次开发）</p>{update?<div className={update.updateAvailable?'update-state available':'update-state'}><strong>{update.updateAvailable?`发现新版本 · v${update.latestVersion}`:'当前已是最新版本'}</strong>{update.updateAvailable&&<button onClick={()=>api.openExternal(update.releaseUrl)}>查看发布页 <ExternalLink size={14}/></button>}</div>:<button className="primary" onClick={check} disabled={checking}><RefreshCw size={15} className={checking?'spin':''}/>{checking?'正在检查…':'检查更新'}</button>}{error&&<div className="warning"><AlertTriangle size={15}/>{error}</div>}
   <div className="about-repos">

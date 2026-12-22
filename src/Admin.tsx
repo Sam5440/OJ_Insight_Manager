@@ -5,16 +5,12 @@ import {
 } from 'lucide-react';
 import MonitorBoard from './components/MonitorBoard';
 import { adminApi, api } from './lib/api';
+import { errText } from './lib/errors';
 import { Select } from './components/ui/select';
 import { PLATFORM_META, PLATFORM_ORDER } from './lib/platforms';
 import type { AdminOverview, BackupInfo, NotifySettings, Platform, ScheduleSettings, ShareInfo, ThemeName, WeeklyReport } from './types';
 
 type Tab = 'users' | 'groups' | 'schedule' | 'monitor' | 'security';
-
-const errText = (e: unknown) => {
-  const msg = (e as { message?: string })?.message;
-  return String(msg || e);
-};
 
 export default function AdminPage() {
   const [hasToken, setHasToken] = useState(() => !!localStorage.getItem('oj_admin_token'));

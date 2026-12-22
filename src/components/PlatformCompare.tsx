@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { api } from '../lib/api';
 import { PLATFORM_META, PLATFORM_ORDER, ratingTone } from '../lib/platforms';
+import { errText } from '../lib/errors';
 import type { GroupInfo, Platform, PlatformCompareData, UserLite } from '../types';
 import { Select } from './ui/select';
 
@@ -28,7 +29,7 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
     let alive = true;
     setLoading(true);
     api.platformCompare(platform, selected, start || null, end || null).then((value) => { if (alive) { setData(value); setError(''); } })
-      .catch((reason) => { if (alive) setError(String(reason)); }).finally(() => { if (alive) setLoading(false); });
+      .catch((reason) => { if (alive) setError(errText(reason)); }).finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [platform, selected, start, end, refreshKey]);
   const visibleUsers = users.filter((user) => !group || user.groupId === group);

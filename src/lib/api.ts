@@ -21,10 +21,26 @@ import type {
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
+// 网络层失败时 fetch 只会抛一个干巴巴的「Failed to fetch」，看不出到底是后端没启动、
+// 端口写错还是网络断开。这里统一换成能指导用户下一步的提示，其余错误原样上抛。
+const OFFLINE_HINT = isTauri
+  ? '连不上本地服务，请重启应用后重试'
+  : `连不上后端服务（${typeof location !== 'undefined' ? location.origin : ''} 无响应）：请确认服务已启动（npm run server），并检查端口与防火墙`;
+
+async function safeFetch(input: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, init);
+  } catch (error) {
+    // 主动中断（AbortError）保留原样，避免把取消误报成掉线
+    if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    throw new Error(OFFLINE_HINT);
+  }
+}
+
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   // 公开接口也附带管理员 token：已登录管理员可以看到 adminOnly 用户的完整数据
   const adminToken = localStorage.getItem('oj_admin_token');
-  const res = await fetch(path, {
+  const res = await safeFetch(path, {
     method,
     cache: 'no-store',
     headers: {
@@ -48,7 +64,7 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
 
 async function adminReq<T>(method: string, path: string, body?: unknown): Promise<T> {
   const token = localStorage.getItem('oj_admin_token') || '';
-  const res = await fetch(path, {
+  const res = await safeFetch(path, {
     method,
     cache: 'no-store',
     headers: {
