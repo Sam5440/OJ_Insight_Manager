@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { api } from '../lib/api';
-import { PLATFORM_META, PLATFORM_ORDER } from '../lib/platforms';
+import { PLATFORM_META, PLATFORM_ORDER, ratingTone } from '../lib/platforms';
 import type { GroupInfo, Platform, PlatformCompareData, UserLite } from '../types';
 import { Select } from './ui/select';
 
@@ -60,7 +60,10 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
       const color = 'hsl(' + ((index * 67 + 144) % 360) + ' 58% 58%)';
       return <div className="compare-bar-row" key={user.user_id}><span>{user.user_name}</span><div><i style={{ width: width + '%', background: color }}/></div><strong>{value.toLocaleString()}</strong></div>;
     })}</div>}
-    {!!rows.length && <div className="compare-summary-grid">{rows.map((user) => <article key={user.user_id}><div className="compare-summary-head"><strong>{user.user_name}</strong><span>{user.rating?.rating == null ? 'Rating —' : 'Rating ' + user.rating.rating.toLocaleString()}</span></div><div className="compare-stats"><span>首次 AC <b>{user.first_ac ?? '—'}</b></span><span>区间去重 <b>{user.unique_ac ?? '—'}</b></span><span>AC 提交 <b>{user.accepted_submissions}</b></span><span>活跃天 <b>{user.active_days}</b></span><span>平台活动 <b>{user.activity}</b></span></div><div className="compare-difficulty">{user.difficulty.length ? user.difficulty.map((item) => <span key={item.label}>{item.label}<b>{item.count}</b></span>) : <small>暂无难度分布</small>}</div></article>)}</div>}
+    {!!rows.length && <div className="compare-summary-grid">{rows.map((user) => {
+      // AtCoder 分数带上段位色：光看数字很难判断 172 / 408 / 682 的差距，颜色忠实还原官方段位
+      const tone = ratingTone(platform, user.rating?.rating);
+      return <article key={user.user_id}><div className="compare-summary-head"><strong>{user.user_name}</strong><span style={tone ? { color: tone.color, borderColor: tone.color } : undefined}>{user.rating?.rating == null || user.rating.rating <= 0 ? (platform === 'atcoder' ? 'Rating 未定级' : 'Rating —') : 'Rating ' + user.rating.rating.toLocaleString()}{tone ? ` · ${tone.label}` : ''}</span></div><div className="compare-stats"><span>首次 AC <b>{user.first_ac ?? '—'}</b></span><span>区间去重 <b>{user.unique_ac ?? '—'}</b></span><span>AC 提交 <b>{user.accepted_submissions}</b></span><span>活跃天 <b>{user.active_days}</b></span><span>平台活动 <b>{user.activity}</b></span></div><div className="compare-difficulty">{user.difficulty.length ? user.difficulty.map((item) => <span key={item.label}>{item.label}<b>{item.count}</b></span>) : <small>暂无难度分布</small>}</div></article>; })}</div>}
     {!!rows.length && <div className="compare-daily"><div className="panel-head"><div><small>DAILY TREND</small><h2>逐日趋势</h2></div></div><div className="daily-bars">{rows.map((user, index) => <div className="daily-user" key={user.user_id}><strong>{user.user_name}</strong><div>{(data?.daily_points || []).map((point) => { const count = point.users?.[user.user_id]?.[metric] || 0; const peak = Math.max(1, ...(data?.daily_points || []).flatMap((item) => Object.values(item.users || {}).map((value) => Number(value[metric] || 0)))); return <i key={point.day} title={point.day + ' · ' + count} style={{ height: Math.max(count ? 3 : 1, Number(count) / peak * 100) + '%', background: 'hsl(' + ((index * 67 + 144) % 360) + ' 58% 58%)' }} />; })}</div></div>)}</div></div>}
     </section>
   </>;

@@ -2,6 +2,7 @@
 import { Scheduler } from '../server/scheduler.mjs';
 import { gate } from '../server/gate.mjs';
 import { fetchRatingHistory, fetchPlatform } from '../server/sync.mjs';
+import { atcoderRatingColor } from '../server/platforms.mjs';
 import { Store } from '../server/store.mjs';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -214,6 +215,58 @@ console.log('\n== T4 重启后残留 syncing 状态的恢复 ==');
     ok(st.status !== 'syncing', 'T4.1 重启后 syncing 状态应被纠正（不得永远显示正在同步）');
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// ===========================================================================
+console.log('\n== T5 AtCoder 段位色标 ==');
+{
+  const band = atcoderRatingColor(2600);
+  ok(band?.key === 'orange', 'T5.1 2600 属于橙段', String(band?.key));
+  ok(atcoderRatingColor(399)?.key === 'gray', 'T5.2 399 属于灰段');
+  ok(atcoderRatingColor(400)?.key === 'brown', 'T5.3 400 进入茶段');
+  ok(atcoderRatingColor(3000)?.key === 'red', 'T5.4 超出上限归红段');
+  ok(atcoderRatingColor(0) === null, 'T5.5 未定级（0 分）不归入任何段位');
+  ok(atcoderRatingColor(null) === null, 'T5.6 空值不归入任何段位');
+}
+
+// ===========================================================================
+// T6：增量同步游标不得越过上游尚未收录的提交
+console.log('\n== T6 AtCoder 增量同步回溯窗口 ==');
+{
+  // 游标｜本地已同步到的最后一条（2026-12-05）
+  const CURSOR = 1796477786;
+  const seen = [];
+  // 用最少的桩替代网络：kenkoooo 在 from_second 之后返回一条「迟到的」旧提交
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = new URL(String(url));
+    if (u.host.endsWith('kenkoooo.com')) {
+      // 题库 / 难度表资源：给出最小可用形态，让 provider 能继续走到提交接口
+      if (u.pathname.endsWith('/problems.json')) {
+        return new Response(JSON.stringify([{ id: 'abc999_a', title: 'A', contest_id: 'abc999' }]), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (u.pathname.endsWith('/problem-models.json')) {
+        return new Response(JSON.stringify({ abc999_a: { difficulty: 100 } }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      seen.push(Number(u.searchParams.get('from_second')));
+      // 该用户此刻「上游才收录」的一条提交，时间早于游标之后的同步时刻
+      const late = { id: 1, epoch_second: CURSOR + 3600, problem_id: 'abc999_a', contest_id: 'abc999', user_id: 'u', language: 'C++', point: 100, length: 10, result: 'AC', execution_time: 5 };
+      return new Response(JSON.stringify(seen.length === 1 ? [late] : []), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  // gate 的放行定时器是 unref 的，测试进程里需要自己握住事件循环，否则会提前退出
+  const keep = setInterval(() => {}, 200);
+  try {
+    const remote = await fetchPlatform('atcoder', { account: 'u', secret: '' }, false, CURSOR);
+    const from = seen[0];
+    ok(from < CURSOR, 'T6.1 增量同步从游标之前开始（保留回溯窗口）', String(from));
+    ok(remote.submissions.length === 1, 'T6.2 回溯窗口内的迟到提交被拉取到', String(remote.submissions.length));
+    ok(remote.cursorEpoch >= CURSOR + 3600, 'T6.3 游标推进到已拉到的最新提交', String(remote.cursorEpoch));
+  } finally {
+    clearInterval(keep);
+    globalThis.fetch = realFetch;
   }
 }
 

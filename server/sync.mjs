@@ -17,6 +17,8 @@ const REQUEST_TIMEOUT_MS = 20_000;
 const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
 const MAX_SOURCE_BYTES = 1024 * 1024;
 const ATCODER_RESOURCE_TTL_MS = 60 * 60 * 1000;
+// 增量同步的回溯窗口（秒）：吸收 kenkoooo 入库延迟，避免「上游稍后才收录的提交永久漏掉」
+const ATCODER_LOOKBACK_SECONDS = 7 * 24 * 3600;
 const atcoderResources = new Map();
 
 const BROWSER_HEADERS = {
@@ -440,10 +442,12 @@ async function atcoderResource(name) {
 
 async function fetchAtCoder(account, full, cursor) {
   const user = account.account.trim();
-  if (!user) throw syncError('AtCoder 用户名为空');
+  if (!user) throw syncError('AtCoder 用户名不能为空');
   await getText(`https://atcoder.jp/users/${encodeURIComponent(user)}`, BROWSER_HEADERS);
   const [titles, models] = await Promise.all([atcoderResource('problems'), atcoderResource('problem-models')]);
-  let fromSecond = full ? 0 : Math.max(0, cursor - 2);
+  // 增量同步从「上次游标 - 回溯窗口」开始：kenkoooo 的入库比比赛结束稍晚，
+  // 只用游标边界会遗漏那些在两次同步之间才被上游收录的提交。窗口内的重复记录由 store 按 submission_id 去重。
+  let fromSecond = full ? 0 : Math.max(0, cursor - ATCODER_LOOKBACK_SECONDS);
   const out = [];
   const attempts = [];
   let maxSeen = cursor;
@@ -484,7 +488,13 @@ async function fetchAtCoder(account, full, cursor) {
     fromSecond = next;
     await sleep(1100);
   }
-  return remote('atcoder', user, out, [], null, [], false, ['AtCoder Problems submission API'], Math.max(maxSeen, nowEpoch() - 2), full, full, null, attempts);
+  // 游标只向前推进到「已确认有数据到达」的边界：
+  // 旧实现直接写 nowEpoch()-2，等于声称「到现在为止全部拉完了」。可 kenkoooo 有入库延迟，
+  // 某个提交当时还没被上游收录，之后就再也不会被查到，该用户该时间段的数据永久丢失
+  // （已观测到多位成员漏同步若干场 ABC 的 AC 记录）。
+  // 现在改为：游标停在已拉到的最新提交时间，并保留 7 天回溯窗口吸收上游延迟。
+  const nextCursor = Math.max(maxSeen, cursor);
+  return remote('atcoder', user, out, [], null, [], false, ['AtCoder Problems submission API'], nextCursor, full, full, null, attempts);
 }
 
 // ---------------------------------------------------------------------------

@@ -12,6 +12,7 @@ import {
   todayUtc8,
   dayDiff,
 } from './util.mjs';
+import { atcoderRatingColor } from './platforms.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -1331,7 +1332,11 @@ export class Store {
     for (const rating of this.data.ratings) {
       if (rating.userId === userId && rating.platform === platform && (!row || rating.epoch_second > row.epoch_second)) row = rating;
     }
-    return row ? { rating: row.new_rating ?? row.old_rating ?? null, contest_name: row.contest_name || '', epoch_second: row.epoch_second || null } : null;
+    if (!row) return null;
+    const value = row.new_rating ?? row.old_rating ?? null;
+    // AtCoder 分数只是数字时看不出水平，带上官方等级色标（CF/LC 保持原样）。
+    const tone = platform === 'atcoder' ? atcoderRatingColor(value) : null;
+    return { rating: value, contest_name: row.contest_name || '', epoch_second: row.epoch_second || null, tone };
   }
 
   _dailySubmissionPoints(rows, startDay, endDay, userId) {
@@ -1679,7 +1684,13 @@ export class Store {
       .sort((a, b) => a.epoch_second - b.epoch_second);
     const latest = {};
     for (const r of rows) {
-      latest[r.platform] = { rating: r.new_rating ?? r.old_rating ?? null, contest_name: r.contest_name, epoch_second: r.epoch_second };
+      const value = r.new_rating ?? r.old_rating ?? null;
+      latest[r.platform] = {
+        rating: value,
+        contest_name: r.contest_name,
+        epoch_second: r.epoch_second,
+        tone: r.platform === 'atcoder' ? atcoderRatingColor(value) : null,
+      };
     }
     return { userId, latest, rows };
   }

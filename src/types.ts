@@ -149,7 +149,7 @@ export interface UserPlatformSummary {
   accepted_submissions: number | null;
   activity: number;
   active_days: number;
-  rating: { rating: number | null; contest_name: string; epoch_second: number } | null;
+  rating: { rating: number | null; contest_name: string; epoch_second: number; tone?: RatingTone | null } | null;
   difficulty: DifficultyBucket[];
   submissions: RecordItem[];
   problem_groups: ProblemSubmissionGroup[];
@@ -310,6 +310,13 @@ export interface LeaderboardData {
   rows: LeaderboardRow[];
 }
 
+/** 平台等级色标（AtCoder 段位色）；其它平台为 null */
+export interface RatingTone {
+  key: string;
+  color: string;
+  label: string;
+}
+
 export interface RatingRow {
   userId: string;
   platform: Platform;
@@ -333,7 +340,7 @@ export interface SubmissionCode {
 
 export interface RatingData {
   userId: string;
-  latest: Partial<Record<Platform, { rating: number | null; contest_name: string; epoch_second: number }>>;
+  latest: Partial<Record<Platform, { rating: number | null; contest_name: string; epoch_second: number; tone?: RatingTone | null }>>;
   rows: RatingRow[];
 }
 

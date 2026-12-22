@@ -486,6 +486,12 @@ select:focus-visible, input:focus-visible { outline: none; }
 .compare-summary-head, .compare-stats span, .compare-difficulty span { display: flex; justify-content: space-between; gap: 8px; }
 .compare-summary-head { margin-bottom: 10px; }
 .compare-summary-head span, .compare-stats, .compare-difficulty { color: var(--muted); font-size: 10.5px; }
+.compare-summary-head span[style*='color'] {
+  border: 1px solid transparent; border-radius: 5px; padding: 1px 6px;
+  font-weight: 700; font-family: var(--mono); font-variant-numeric: tabular-nums;
+}
+/* AtCoder 段位色：浅色主题下按色系整体压暗，保证白底上可读 */
+[data-theme='light'] .compare-summary-head span[style*='color'] { filter: brightness(0.85) saturate(1.15); }
 .compare-stats { display: grid; gap: 5px; }
 .compare-stats b, .compare-difficulty b { color: var(--ink); font-family: var(--mono); }
 .compare-difficulty { display: grid; gap: 5px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
@@ -824,6 +830,28 @@ select:focus-visible, input:focus-visible { outline: none; }
 .rating-latest em { font-style: normal; font-size: 10px; font-weight: 700; }
 .rating-latest em.up { color: var(--ok); }
 .rating-latest em.down { color: var(--bad); }
+/* AtCoder 段位标签（灰/茶/绿/水/蓝/黄/橙/红）附在分数右侧 */
+.rating-latest .rating-stage {
+  font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 4px;
+  border: 1px solid currentColor; opacity: .9; line-height: 1.5;
+}
+/* 单平台竞赛分数：历史列表（比赛名 / 分数 / 日期与 Performance）*/
+.platform-rating-panel .rating-history-list { display: grid; gap: 0; margin: 6px 0 10px; }
+.platform-rating-panel .rating-history-list > div {
+  display: grid; grid-template-columns: 1fr auto; align-items: baseline;
+  column-gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line-soft);
+}
+.platform-rating-panel .rating-history-list > div:last-child { border-bottom: 0; }
+.platform-rating-panel .rating-history-list span {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12px; color: var(--ink);
+}
+.platform-rating-panel .rating-history-list strong {
+  font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 12.5px; text-align: right;
+}
+.platform-rating-panel .rating-history-list small {
+  grid-column: 1 / -1; color: var(--faint); font-size: 10.5px; font-family: var(--mono); margin-top: 2px;
+}
 .rating-chart { padding: 4px 0 2px; }
 .trend-svg { width: 100%; height: auto; display: block; }
 .rating-grid { stroke: var(--line-soft); stroke-width: 1; }

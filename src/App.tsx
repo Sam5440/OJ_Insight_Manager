@@ -12,7 +12,7 @@ import { adminApi, api, isTauri } from './lib/api';
 import { Select } from './components/ui/select';
 import { exportHeatmap, exportSubmissionsCsv } from './lib/export';
 import { currentYear, formatDateTime, today } from './lib/date';
-import { COUNT_MODES, METRICS, PLATFORM_META, PLATFORM_ORDER } from './lib/platforms';
+import { COUNT_MODES, METRICS, PLATFORM_META, PLATFORM_ORDER, ratingTone } from './lib/platforms';
 import type { CardCell, CardPeriod, CountMode, DayDetail, GroupInfo, LeaderboardData, Metric, Platform, RatingData, Snapshot, SummaryCards, SummaryItem, SyncStatus, TeamFeedItem, ThemeName, TrendData, UserLite } from './types';
 
 type TimeKind = 'until' | 'year' | 'custom';
@@ -311,8 +311,19 @@ function RatingPanel({ userId }: { userId: string }) {
   }, [userId]);
   const platforms = data ? (Object.keys(data.latest) as Platform[]).filter((p) => (data.rows.filter((r) => r.platform === p).length) >= 2) : [];
   if (!data || platforms.length === 0) return null;
-  const rows = data.rows.filter((r) => r.platform === selected && r.new_rating != null);
+  const rows = data.rows.filter((r) => r.platform === selected && r.new_rating != null && r.new_rating > 0);
+  // 未定级（0 分 / 无 Rated 记录）时曲线为空：此时用一段占位文案代替「min/max 为 Infinity」的崩溃或负刻度
+  if (rows.length === 0) return <section className="panel" style={{ marginTop: 12 }}>
+    <div className="panel-head"><div><small>RATING HISTORY · {PLATFORM_META[selected!].name}</small><h2>Rating 曲线</h2></div>
+      <div className="topbar-actions"><div className="difficulty-tabs" style={{ marginBottom: 0 }}>
+        {platforms.map((p) => <button className={p === selected ? 'active' : ''} onClick={() => setSelected(p)} key={p}>{PLATFORM_META[p].short}</button>)}
+      </div><span className="rating-latest">未定级</span></div>
+    </div>
+    <div className="empty">{PLATFORM_META[selected!].name} 还没有计入 Rating 的比赛，完成一场 Rated 比赛后这里会出现分数曲线。</div>
+  </section>;
   const latest = selected ? data.latest[selected] : null;
+  // AtCoder 分数按段位染色（灰/茶/绿/水/蓝/黄/橙/红），其它平台用平台主色
+  const latestTone = selected === 'atcoder' ? (latest?.tone ?? ratingTone('atcoder', latest?.rating)) : null;
   const W = 640, H = 170, PAD_X = 46, PAD_Y = 22;
   const min = Math.min(...rows.map((r) => r.new_rating!)) - 60;
   const max = Math.max(...rows.map((r) => r.new_rating!)) + 60;
@@ -320,7 +331,7 @@ function RatingPanel({ userId }: { userId: string }) {
   const y = (v: number) => PAD_Y + (1 - (v - min) / Math.max(1, max - min)) * (H - PAD_Y * 2);
   const points = rows.map((r, i) => `${x(i)},${y(r.new_rating!)}`).join(' ');
   const delta = rows.length >= 2 ? rows[rows.length - 1].new_rating! - rows[rows.length - 2].new_rating! : null;
-  const color = selected ? PLATFORM_META[selected].accent : '#64d98a';
+  const color = latestTone?.color ?? (selected ? PLATFORM_META[selected].accent : '#64d98a');
   return <section className="panel" style={{ marginTop: 12 }}>
     <div className="panel-head"><div><small>RATING HISTORY · {PLATFORM_META[selected!].name}</small><h2>Rating 曲线</h2></div>
       <div className="topbar-actions">
@@ -328,7 +339,8 @@ function RatingPanel({ userId }: { userId: string }) {
           {platforms.map((p) => <button className={p === selected ? 'active' : ''} onClick={() => setSelected(p)} key={p}>{PLATFORM_META[p].short}</button>)}
         </div>
         {latest && <span className="rating-latest" style={{ borderColor: color, color }}>
-          {latest.rating?.toLocaleString()}
+          {latest.rating != null && latest.rating > 0 ? latest.rating.toLocaleString() : '未定级'}
+          {latestTone && <b className="rating-stage">{latestTone.label}</b>}
           {delta != null && <em className={delta >= 0 ? 'up' : 'down'}>{delta >= 0 ? `+${delta}` : delta}</em>}
         </span>}
       </div>
@@ -343,7 +355,7 @@ function RatingPanel({ userId }: { userId: string }) {
         ))}
         <polyline points={points} fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" opacity=".85" />
         {rows.map((r, i) => (
-          <circle key={i} cx={x(i)} cy={y(r.new_rating!)} r="3" fill={color} opacity=".9">
+          <circle key={i} cx={x(i)} cy={y(r.new_rating!)} r="3" fill={ratingTone(selected!, r.new_rating)?.color ?? color} opacity=".9">
             <title>{`${r.contest_name}\n${new Date(r.epoch_second * 1000).toLocaleDateString('zh-CN')} · ${r.old_rating ?? '—'} → ${r.new_rating ?? '—'}${r.rank != null ? ` · 排名 ${r.rank}` : ''}`}</title>
           </circle>
         ))}
@@ -366,12 +378,14 @@ function PlatformRatingPanel({ userId, platform }: { userId: string; platform: P
   const latest = data?.latest[platform];
   const rows = data?.rows.filter((row) => row.platform === platform && row.new_rating != null) || [];
   if (!data || (!latest && rows.length === 0)) return null;
-  const min = Math.min(...rows.map((row) => row.new_rating!));
-  const max = Math.max(...rows.map((row) => row.new_rating!));
+  const scored = rows.filter((row) => (row.new_rating ?? 0) > 0);
+  const min = scored.length ? Math.min(...scored.map((row) => row.new_rating!)) : null;
+  const max = scored.length ? Math.max(...scored.map((row) => row.new_rating!)) : null;
   const delta = rows.length > 1 ? rows[rows.length - 1].new_rating! - rows[rows.length - 2].new_rating! : null;
-  return <section className="panel platform-rating-panel"><div className="panel-head"><div><small>{PLATFORM_META[platform].name} · RATING HISTORY</small><h2>竞赛分数</h2></div>{latest && <strong className="rating-latest">{latest.rating?.toLocaleString() || '—'}{delta !== null && <em className={delta >= 0 ? 'up' : 'down'}>{delta >= 0 ? '+' : ''}{delta}</em>}</strong>}</div>
-    {rows.length > 1 && <div className="rating-history-list">{rows.slice(-8).reverse().map((row) => <div key={row.epoch_second}><span>{row.contest_name}</span><strong>{row.new_rating}</strong><small>{new Date(row.epoch_second * 1000).toLocaleDateString('zh-CN')}{row.performance == null ? '' : ' · Performance ' + row.performance}</small></div>)}</div>}
-    <small className="muted">{rows.length} 场 Rating 记录{rows.length ? ' · 区间 ' + min + '–' + max : ''}</small>
+  const tone = platform === 'atcoder' ? (latest?.tone ?? ratingTone('atcoder', latest?.rating)) : null;
+  return <section className="panel platform-rating-panel"><div className="panel-head"><div><small>{PLATFORM_META[platform].name} · RATING HISTORY</small><h2>竞赛分数</h2></div>{latest && <strong className="rating-latest" style={tone ? { color: tone.color, borderColor: tone.color } : undefined}>{latest.rating != null && latest.rating > 0 ? latest.rating.toLocaleString() : '未定级'}{tone && <b className="rating-stage">{tone.label}</b>}{delta !== null && <em className={delta >= 0 ? 'up' : 'down'}>{delta >= 0 ? '+' : ''}{delta}</em>}</strong>}</div>
+    {rows.length > 1 && <div className="rating-history-list">{rows.slice(-8).reverse().map((row) => <div key={row.epoch_second}><span>{row.contest_name}</span><strong style={platform === 'atcoder' ? { color: ratingTone('atcoder', row.new_rating)?.color } : undefined}>{row.new_rating}</strong><small>{new Date(row.epoch_second * 1000).toLocaleDateString('zh-CN')}{row.performance == null ? '' : ' · Performance ' + row.performance}</small></div>)}</div>}
+    <small className="muted">{rows.length} 场 Rating 记录{min != null && max != null ? ' · 区间 ' + min + '–' + max : ' · 尚未定级'}</small>
   </section>;
 }
 
