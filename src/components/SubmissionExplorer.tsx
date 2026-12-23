@@ -26,6 +26,7 @@ import { errText } from '@/lib/errors';
 import { preferredRecordUrl } from '@/lib/submissions';
 import { useI18n } from '@/lib/i18n';
 import { getPlatformName, PLATFORM_ORDER } from '@/lib/platforms';
+import ProgressRangeControls, { type TimeFilterControls } from './ProgressRangeControls';
 import { ProblemGroupCard, type TimelineItem } from './RecordsSurface';
 import type { Platform, ProblemSubmissionGroup, SubmissionCode, UserLite } from '@/types';
 
@@ -33,16 +34,18 @@ export default function SubmissionExplorer({
   userId,
   users,
   isAdmin = false,
+  time,
 }: {
   userId: string;
   users: UserLite[];
   isAdmin?: boolean;
+  time: TimeFilterControls;
 }) {
   const { t, locale, formatNumber } = useI18n();
   const [selectedUser, setSelectedUser] = useState(userId);
   const [platform, setPlatform] = useState('');
-  const [start, setStart] = useState('');
-  const [end, setEnd] = useState('');
+  const start = time.filter.start;
+  const end = time.filter.end;
   const [queryInput, setQueryInput] = useState('');
   const [query, setQuery] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
@@ -202,7 +205,9 @@ export default function SubmissionExplorer({
       </header>
 
       <Card>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <ProgressRangeControls {...time} onInvalid={(msg) => showToast(msg, { tone: 'warning' })} />
+
+        <div className="grid gap-3 border-t border-border-soft pt-3 sm:grid-cols-2 lg:grid-cols-3">
           {users.length > 1 && (
             <Field label={t('sub.filterUser')}>
               <Select ariaLabel={t('sub.filterUser')} value={selectedUser} onValueChange={setSelectedUser} options={userOptions} />
@@ -210,12 +215,6 @@ export default function SubmissionExplorer({
           )}
           <Field label={t('sub.filterPlatform')}>
             <Select ariaLabel={t('sub.filterPlatform')} value={platform} onValueChange={setPlatform} options={platformOptions} />
-          </Field>
-          <Field label={t('range.startDate')}>
-            <Input type="date" value={start} max={end || undefined} onChange={(e) => setStart(e.target.value)} className="font-mono text-xs" />
-          </Field>
-          <Field label={t('range.endDate')}>
-            <Input type="date" value={end} min={start || undefined} onChange={(e) => setEnd(e.target.value)} className="font-mono text-xs" />
           </Field>
           <Field label={t('sub.searchLabel')} className={users.length > 1 ? '' : 'sm:col-span-2'}>
             <div className="relative flex items-center">

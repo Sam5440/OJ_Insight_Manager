@@ -160,9 +160,16 @@ export const api = isTauri
       },
       records: (_userId: string | null, startDay?: string | null, endDay?: string | null, platform?: Platform | null): Promise<(SubmissionLike & { userName: string })[]> =>
         invoke<SubmissionLike[]>('get_all_submissions').then((rows) => rows.filter((r) => (!platform || r.platform === platform) && (!startDay || new Date(r.epoch_second * 1000).toISOString().slice(0, 10) >= startDay) && (!endDay || new Date(r.epoch_second * 1000).toISOString().slice(0, 10) <= endDay)).map((r) => ({ ...r, userName: '本地账号' }))),
-      summary: (limit: number) =>
+      summary: (limit: number, startDay?: string | null, endDay?: string | null) =>
         invoke<SubmissionLike[]>('get_all_submissions').then((rows) =>
-          rows.slice(-limit).reverse().map((r) => ({ ...r, userId: 'local', userName: '本地账号' })),
+          rows
+            .filter((r) => {
+              const day = toDay(r.epoch_second);
+              return (!startDay || day >= startDay) && (!endDay || day <= endDay);
+            })
+            .sort((a, b) => b.epoch_second - a.epoch_second)
+            .slice(0, limit)
+            .map((r) => ({ ...r, userId: 'local', userName: '本地账号' })),
         ),
       cards: async (period: CardPeriod, anchor?: string): Promise<SummaryCards> => {
         const rows = await invoke<SubmissionLike[]>('get_all_submissions');
@@ -204,19 +211,31 @@ export const api = isTauri
         const prevStart = localAddDays(prevEnd, -(span - 1));
         return localRangeCards(rows, [start, end], [prevStart, prevEnd], 'custom', `${start} ~ ${end}`, '统计区间', '对照区间');
       },
-      userTrend: async (userId: string, days: 30 | 180): Promise<TrendData> => {
+      userTrend: async (userId: string, days: 30 | 180, startDay?: string | null, endDay?: string | null): Promise<TrendData> => {
         const rows = await invoke<SubmissionLike[]>('get_all_submissions');
-        const n = days;
+        let n: number;
+        let start: string;
+        let end: string;
+        if (startDay && endDay) {
+          start = startDay;
+          end = endDay;
+          n = Math.max(1, Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000) + 1);
+        } else {
+          n = days;
+          end = new Date((Math.floor(Date.now() / 1000) + 8 * 3600) * 1000).toISOString().slice(0, 10);
+          start = localAddDays(end, -(n - 1));
+        }
         const map: Record<string, number> = {};
         for (const r of rows) {
-          const d = new Date((r.epoch_second + 8 * 3600) * 1000).toISOString().slice(0, 10);
+          const d = toDay(r.epoch_second);
+          if (d < start || d > end) continue;
           map[d] = (map[d] || 0) + 1;
         }
         const points = Array.from({ length: n }, (_, i) => {
-          const d = new Date((Math.floor(Date.now() / 1000) - (n - 1 - i) * 86400 + 8 * 3600) * 1000).toISOString().slice(0, 10);
-          return { day: d, count: map[d] || 0, by: {} };
+          const day = localAddDays(start, i);
+          return { day, count: map[day] || 0, by: {} };
         });
-        return { userId, userName: '本地账号', days: n, start: points[0].day, end: points[n - 1].day, points };
+        return { userId, userName: '本地账号', days: n, start, end, points };
       },      publicSettings: async (): Promise<PublicSettings> => ({ summaryDefaultPeriod: 'week', difficulty_scheme: 'native', clist_configured: false }),
       monitor: async (): Promise<MonitorData> => ({
         generatedAt: Date.now(),
@@ -237,7 +256,7 @@ export const api = isTauri
         }));
         return { period: period, label: cards.label, curLabel: cards.curLabel, prevLabel: cards.prevLabel, ranges: cards.ranges, generated_at: cards.generatedAt, rows };
       },
-      teamFeed: async (limit = 100): Promise<TeamFeedItem[]> => (await api.summary(limit)) as TeamFeedItem[],
+      teamFeed: async (limit = 100, _userId: string | null = null, _groupId: string | null = null, startDay: string | null = null, endDay: string | null = null): Promise<TeamFeedItem[]> => (await api.summary(limit, startDay, endDay)) as TeamFeedItem[],
       ratings: async (): Promise<RatingData> => ({ userId: 'local', latest: {}, rows: [] }),
       customRanges: async (): Promise<CustomRange[]> => [],
       userPlatforms: async (userId: string, platforms: Platform[], start: string | null, end: string | null, options: { limit?: number; offset?: number; problemKey?: string; q?: string; grouped?: boolean } = {}): Promise<UserPlatformData> => {
@@ -332,7 +351,12 @@ export const api = isTauri
         if (span) params.set('span', String(span));
         return req<BucketActivity>('GET', `/api/bucket_activity?${params}`);
       },
-      summary: (limit: number) => req<SummaryItem[]>('GET', `/api/summary?limit=${limit}`),
+      summary: (limit: number, startDay?: string | null, endDay?: string | null) => {
+        const params = new URLSearchParams({ limit: String(limit) });
+        if (startDay) params.set('start', startDay);
+        if (endDay) params.set('end', endDay);
+        return req<SummaryItem[]>('GET', `/api/summary?${params}`);
+      },
       cards: (period: CardPeriod, anchor?: string) => {
         const params = new URLSearchParams({ period });
         if (anchor) params.set('anchor', anchor);
@@ -343,8 +367,8 @@ export const api = isTauri
       publicSettings: (): Promise<PublicSettings> =>
         req<PublicSettings>('GET', '/api/public_settings')
           .catch(() => ({ summaryDefaultPeriod: 'week' as CardPeriod, difficulty_scheme: 'clist' as DifficultyScheme })),
-      userTrend: (userId: string, days: 30 | 180) =>
-        req<TrendData>('GET', `/api/user_trend?${new URLSearchParams({ userId, days: String(days) })}`),
+      userTrend: (userId: string, days: 30 | 180, startDay?: string | null, endDay?: string | null) =>
+        req<TrendData>('GET', `/api/user_trend?${new URLSearchParams({ userId, days: String(days), ...(startDay ? { start: startDay } : {}), ...(endDay ? { end: endDay } : {}) })}`),
       monitor: () => req<MonitorData>('GET', '/api/monitor'),
       checkForUpdates: () => req<UpdateInfo>('GET', '/api/check_updates'),
       customRanges: () => req<CustomRange[]>('GET', '/api/custom_ranges'),
@@ -353,8 +377,8 @@ export const api = isTauri
       submissionCode: (userId: string, platform: Platform, submissionId: string) => req<SubmissionCode>('GET', '/api/submission_code?' + new URLSearchParams({ userId, platform, submissionId })),
       leaderboard: (period: CardPeriod, groupId: string | null, mode: CountMode = 'period', options: { anchor?: string; startDay?: string; endDay?: string } = {}) =>
         req<LeaderboardData>('GET', `/api/leaderboard?${new URLSearchParams({ period, ...(groupId ? { groupId } : {}), ...(mode !== 'period' ? { mode } : {}), ...(options.anchor ? { anchor: options.anchor } : {}), ...(options.startDay ? { start: options.startDay } : {}), ...(options.endDay ? { end: options.endDay } : {}) })}`),
-      teamFeed: (limit = 100, userId: string | null = null, groupId: string | null = null) =>
-        req<TeamFeedItem[]>('GET', `/api/team_feed?${new URLSearchParams({ limit: String(limit), ...(userId ? { userId } : {}), ...(groupId ? { groupId } : {}) })}`),
+      teamFeed: (limit = 100, userId: string | null = null, groupId: string | null = null, startDay: string | null = null, endDay: string | null = null) =>
+        req<TeamFeedItem[]>('GET', `/api/team_feed?${new URLSearchParams({ limit: String(limit), ...(userId ? { userId } : {}), ...(groupId ? { groupId } : {}), ...(startDay ? { start: startDay } : {}), ...(endDay ? { end: endDay } : {}) })}`),
       ratings: (userId: string) => req<RatingData>('GET', `/api/ratings?${new URLSearchParams({ userId })}`),
       share: (token: string) => req<ShareView>('GET', `/api/share/${encodeURIComponent(token)}`),
       openExternal: (url: string) => {

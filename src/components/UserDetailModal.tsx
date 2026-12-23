@@ -10,12 +10,11 @@ import {
   EmptyState,
   ExternalLinkIcon,
   InlineNotice,
-  Segmented,
   showToast,
   Skeleton,
 } from '@/components/ui';
 import { api, isTauri } from '@/lib/api';
-import { toDay, today } from '@/lib/date';
+import { toDay } from '@/lib/date';
 import { useI18n } from '@/lib/i18n';
 import { getPlatformName, PLATFORM_META, PLATFORM_ORDER } from '@/lib/platforms';
 import { isAcceptedSubmission } from '@/lib/submissions';
@@ -23,9 +22,6 @@ import { cn } from '@/lib/utils';
 import { CountModeSwitch } from './AnalyticsPrimitives';
 import { SubmissionRecordRow } from './SubmissionPrimitives';
 import type { CountMode, RecordItem, TrendData, TrendPoint, UserPlatformData, UserPlatformSummary } from '@/types';
-
-const shiftDay = (day: string, delta: number) =>
-  new Date(Date.parse(`${day}T00:00:00Z`) + delta * 86400000).toISOString().slice(0, 10);
 
 /**
  * User Detail Dialog:
@@ -36,16 +32,19 @@ const shiftDay = (day: string, delta: number) =>
 export default function UserDetailModal({
   userId,
   userName,
+  start,
+  end,
   initialMode = 'both',
   onClose,
 }: {
   userId: string;
   userName: string;
+  start: string;
+  end: string;
   initialMode?: CountMode;
   onClose: () => void;
 }) {
   const { t, locale, formatNumber, formatWeekdayShort } = useI18n();
-  const [days, setDays] = useState<30 | 180>(180);
   const [mode, setMode] = useState<CountMode>(initialMode);
   const [data, setData] = useState<TrendData | null>(null);
   const [records, setRecords] = useState<RecordItem[]>([]);
@@ -68,7 +67,7 @@ export default function UserDetailModal({
     setData(null);
     setSelectedDay(null);
     setTrendError('');
-    api.userTrend(userId, days)
+    api.userTrend(userId, 180, start, end)
       .then((d) => {
         if (!alive) return;
         setData(d);
@@ -77,7 +76,7 @@ export default function UserDetailModal({
       })
       .catch((e) => { if (alive) setTrendError(String((e as Error)?.message || e)); });
     return () => { alive = false; };
-  }, [userId, days]);
+  }, [userId, start, end]);
 
   useEffect(() => {
     let alive = true;
@@ -88,8 +87,6 @@ export default function UserDetailModal({
     setRecordOffset(0);
     setRecordTotal(0);
     setRecordSummary(undefined);
-    const end = today();
-    const start = shiftDay(end, -(days - 1));
     api.userPlatforms(userId, [], start, end, { limit: 500, offset: 0 })
       .then((d) => {
         if (!alive) return;
@@ -107,7 +104,7 @@ export default function UserDetailModal({
       })
       .finally(() => { if (alive) setLoadingRecords(false); });
     return () => { alive = false; };
-  }, [userId, days]);
+  }, [userId, start, end]);
 
   useEffect(() => () => { if (flashTimer.current) window.clearTimeout(flashTimer.current); }, []);
 
@@ -173,8 +170,6 @@ export default function UserDetailModal({
   const loadMore = async () => {
     setLoadingMore(true);
     try {
-      const end = today();
-      const start = shiftDay(end, -(days - 1));
       const next = await api.userPlatforms(userId, [], start, end, { limit: 500, offset: recordOffset });
       setRecords((curr) => [...curr, ...(next.records || [])]);
       setRecordOffset((next.offset || recordOffset) + (next.records?.length || 0));
@@ -195,21 +190,11 @@ export default function UserDetailModal({
       >
         <DialogHeader scrolled>
           <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
-            USER INSIGHT · {days}D
+            USER INSIGHT · {start} — {end}
           </span>
           <DialogTitle>{t('ud.title', { name: userName })}</DialogTitle>
           <DialogDescription>{t('ud.subtitle')}</DialogDescription>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Segmented
-              size="sm"
-              value={String(days)}
-              onValueChange={(v) => setDays(Number(v) as 30 | 180)}
-              ariaLabel="Trend window"
-              options={[
-                { value: '30', label: t('ud.days30') },
-                { value: '180', label: t('ud.days180') },
-              ]}
-            />
             {!isTauri && <CountModeSwitch mode={mode} onChange={setMode} compact />}
           </div>
         </DialogHeader>

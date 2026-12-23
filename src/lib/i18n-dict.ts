@@ -124,8 +124,8 @@ export const zhCN = {
   'period.prev': '上一周期',
   'period.next': '下一周期',
   'period.backToday': '回到当前周期',
-  'range.filter.period': '1 · 周期进度',
-  'range.filter.custom': '2 · 区间进度',
+  'range.filter.period': '周期进度',
+  'range.filter.custom': '区间进度',
   'range.preset.semester': '本学期',
   'range.preset.semesterPrev': '上学期',
   'range.preset.last30': '近 30 天',
@@ -172,7 +172,7 @@ export const zhCN = {
   // Insights Page
   'insights.eyebrow': 'TEAM PROGRESS · UTC+8',
   'insights.title': '进度总览',
-  'insights.desc': '统一查看周期与自定义区间的成员刷题卡片、排行榜与近期提交。',
+  'insights.desc': '统一查看成员刷题卡片、排行榜与近期提交；顶部时间筛选在全站所有子界面共享。',
   'insights.tab.cards': '用户卡片',
   'insights.tab.rank': '排行榜',
   'insights.tab.recent': '最近提交',
@@ -187,7 +187,7 @@ export const zhCN = {
   'insights.emptyCards': '当前区间暂无成员卡片数据。',
   'insights.emptyRank': '当前区间暂无排行数据。',
   'insights.emptyRecent': '暂无最近提交记录。',
-  'insights.recentLimitNote': '展示最近 {n} 条团队提交（全局最新，不受上方区间筛选影响）',
+  'insights.recentLimitNote': '展示当前时间筛选范围内最近 {n} 条团队提交',
   'insights.totalMembers': '{n} 位成员',
   'insights.activeDaysShort': '活跃 {n} 天',
   'insights.pickHint': '点击查看该用户提交明细',
@@ -266,7 +266,7 @@ export const zhCN = {
   // Team Feed
   'feed.eyebrow': 'TEAM FEED · UTC+8',
   'feed.title': '团队动态',
-  'feed.desc': '实时汇总团队成员在各平台的最新刷题记录。',
+  'feed.desc': '按顶部时间筛选汇总团队成员在各平台的首次解出记录。',
   'feed.limit': '条数上限',
   'feed.filterUser': '按成员筛选',
   'feed.filterPlatform': '按平台筛选',
@@ -328,7 +328,7 @@ export const zhCN = {
   // Submissions Explorer
   'sub.eyebrow': 'SUBMISSIONS · UTC+8',
   'sub.title': '提交记录',
-  'sub.desc': '按成员、平台与日期筛选；每题默认显示首次 AC 与 AC 前尝试次数，展开查看时间线。',
+  'sub.desc': '按成员与平台筛选，时间范围跟随顶部时间筛选；每题默认显示首次 AC 与 AC 前尝试次数，展开查看时间线。',
   'sub.filterUser': '用户',
   'sub.filterPlatform': '平台',
   'sub.searchLabel': '搜索题目 / 语言',
@@ -408,7 +408,7 @@ export const zhCN = {
   // Export, Report, Data, Settings, About
   'export.eyebrow': 'EXPORT CENTER',
   'export.title': '数据导出',
-  'export.desc': '导出高清热力图（跟随当前亮/暗主题）或结构化 CSV 提交记录。',
+  'export.desc': '按顶部时间筛选导出高清热力图（跟随当前亮/暗主题）或结构化 CSV 提交记录。',
   'export.heatmapCard': '热力图图片',
   'export.heatmapDesc': '支持 SVG 矢量图与 2× 高清 PNG 位图，自动匹配当前主题配色。',
   'export.csvCard': '提交记录 CSV',
@@ -425,7 +425,7 @@ export const zhCN = {
 
   'report.eyebrow': 'PRINTABLE REPORT',
   'report.title': '个人报告',
-  'report.desc': '针对打印与 PDF 导出排版的单页汇总报告。',
+  'report.desc': '针对打印与 PDF 导出排版的单页汇总报告，时间范围跟随顶部时间筛选。',
   'report.print': '打印 / 存为 PDF',
 
   'data.eyebrow': 'DATA SOURCES',
@@ -732,8 +732,8 @@ export const enUS: Record<I18nKey, string> = {
   'period.prev': 'Previous period',
   'period.next': 'Next period',
   'period.backToday': 'Back to current period',
-  'range.filter.period': '1 · Period',
-  'range.filter.custom': '2 · Date Range',
+  'range.filter.period': 'Period',
+  'range.filter.custom': 'Date Range',
   'range.preset.semester': 'Semester',
   'range.preset.semesterPrev': 'Last Sem',
   'range.preset.last30': '30d',
@@ -780,7 +780,7 @@ export const enUS: Record<I18nKey, string> = {
   // Insights Page
   'insights.eyebrow': 'TEAM PROGRESS · UTC+8',
   'insights.title': 'Progress Overview',
-  'insights.desc': 'Track member progress cards, leaderboards, and recent solves across periods or custom ranges.',
+  'insights.desc': 'Track member progress cards, leaderboards, and recent solves; the time filter at the top is shared across all views.',
   'insights.tab.cards': 'Cards',
   'insights.tab.rank': 'Leaderboard',
   'insights.tab.recent': 'Recent',
@@ -795,7 +795,7 @@ export const enUS: Record<I18nKey, string> = {
   'insights.emptyCards': 'No member cards for this range.',
   'insights.emptyRank': 'No leaderboard data for this range.',
   'insights.emptyRecent': 'No recent submissions yet.',
-  'insights.recentLimitNote': 'Showing latest {n} team submissions (global feed, ignores range filter)',
+  'insights.recentLimitNote': 'Showing the latest {n} team submissions within the selected time range',
   'insights.totalMembers': '{n} members',
   'insights.activeDaysShort': '{n}d active',
   'insights.pickHint': 'Click to inspect submissions',
@@ -874,7 +874,7 @@ export const enUS: Record<I18nKey, string> = {
   // Team Feed
   'feed.eyebrow': 'TEAM FEED · UTC+8',
   'feed.title': 'Team Feed',
-  'feed.desc': 'Stream of latest problem solves across all linked platforms.',
+  'feed.desc': 'First-solve events across all linked platforms within the selected time range.',
   'feed.limit': 'Limit',
   'feed.filterUser': 'Member',
   'feed.filterPlatform': 'Platform',
@@ -936,7 +936,7 @@ export const enUS: Record<I18nKey, string> = {
   // Submissions Explorer
   'sub.eyebrow': 'SUBMISSIONS · UTC+8',
   'sub.title': 'Submissions',
-  'sub.desc': 'Filter by member, platform, and dates. Expand any problem to view its submission timeline.',
+  'sub.desc': 'Filter by member and platform; the date range follows the global time filter. Expand any problem to view its submission timeline.',
   'sub.filterUser': 'Member',
   'sub.filterPlatform': 'Platform',
   'sub.searchLabel': 'Search problem / language',
@@ -1016,7 +1016,7 @@ export const enUS: Record<I18nKey, string> = {
   // Export, Report, Data, Settings, About
   'export.eyebrow': 'EXPORT CENTER',
   'export.title': 'Export Data',
-  'export.desc': 'Download theme-matched activity heatmaps or Excel-ready CSV submission logs.',
+  'export.desc': 'Download theme-matched activity heatmaps or Excel-ready CSV logs for the selected time range.',
   'export.heatmapCard': 'Heatmap Image',
   'export.heatmapDesc': 'Exports crisp SVG or 2× PNG matching your active light/dark theme.',
   'export.csvCard': 'Submissions CSV',
@@ -1033,7 +1033,7 @@ export const enUS: Record<I18nKey, string> = {
 
   'report.eyebrow': 'PRINTABLE REPORT',
   'report.title': 'Member Report',
-  'report.desc': 'Clean print-ready summary designed for PDF export.',
+  'report.desc': 'Clean print-ready summary for PDF export using the selected time range.',
   'report.print': 'Print / Save PDF',
 
   'data.eyebrow': 'DATA SOURCES',

@@ -7,8 +7,6 @@ import {
   CardHeader,
   CardTitleGroup,
   CheckIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
   ClipboardCopyIcon,
   DownloadIcon,
   EmptyState,
@@ -42,7 +40,7 @@ import StatCards from './components/StatCards';
 import DayDrawer from './components/DayDrawer';
 import SubmissionExplorer from './components/SubmissionExplorer';
 import PlatformCompare from './components/PlatformCompare';
-import ProgressRangeControls from './components/ProgressRangeControls';
+import ProgressRangeControls, { type TimeFilterControls } from './components/ProgressRangeControls';
 import {
   CountModeSwitch,
   CountValue,
@@ -58,9 +56,20 @@ import { adminApi, api, isTauri } from './lib/api';
 import { exportHeatmap, exportSubmissionsCsv } from './lib/export';
 import { errText } from './lib/errors';
 import { preferredRecordUrl } from './lib/submissions';
-import { currentYear, today } from './lib/date';
+import { today } from './lib/date';
 import { LanguageSwitcher, useI18n } from './lib/i18n';
-import { customDays, insightPresets, isDayStr, PERIODS, queryFromRange, rangeFromQuery, type InsightRange } from './lib/range';
+import {
+  customDays,
+  insightPresets,
+  isDayStr,
+  PERIODS,
+  queryFromRange,
+  rangeFromQuery,
+  resolveTimeFilter,
+  type InsightRange,
+  type RangeBase,
+  type TimeFilter,
+} from './lib/range';
 import {
   getCountModeLabel,
   getCountModeNote,
@@ -90,7 +99,14 @@ import type {
   UserLite,
 } from './types';
 
-type TimeKind = 'until' | 'year' | 'custom';
+type TimeState = {
+  base: RangeBase;
+  period: CardPeriod;
+  anchor: string;
+  rangeSel: InsightRange;
+  draftStart: string;
+  draftEnd: string;
+};
 
 const HASH_PAGES: Page[] = ['overview', 'insights', 'feed', 'monitor', 'submissions', 'compare', 'export', 'report', 'data', 'settings', 'about', ...PLATFORM_ORDER];
 const LEGACY_HASH: Record<string, Page> = { summary: 'insights', customstats: 'insights', leaderboard: 'insights' };
@@ -131,21 +147,54 @@ const emptySnapshot: Snapshot = {
   warnings: [],
 };
 
-function scopeRange(kind: TimeKind, year: number, customStart: string, customEnd: string) {
-  if (kind === 'year') return { start: `${year}-01-01`, end: `${year}-12-31` };
-  if (kind === 'custom') return { start: customStart || '2010-01-01', end: customEnd || today() };
-  const end = new Date(`${today()}T00:00:00Z`);
-  const start = new Date(end);
-  start.setUTCDate(start.getUTCDate() - 364);
-  return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
+function defaultRangeSelection(): InsightRange {
+  const preset = insightPresets('zh-CN')[0];
+  return { key: preset.key, start: preset.start, end: preset.end };
+}
+
+/** 从 hash 查询串恢复统一时间筛选；支持 period+anchor 与区间深链接 */
+function readTimeStateFromQuery(q: URLSearchParams): TimeState {
+  const periods = insightPresets('zh-CN');
+  const presetRange = defaultRangeSelection();
+  const defaultPeriod: CardPeriod = 'week';
+  const defaultAnchor = isDayStr(q.get('anchor')) ? String(q.get('anchor')) : today();
+
+  const period = PERIODS.find((p) => p.value === q.get('period'))?.value;
+  if (period) {
+    return {
+      base: 'period', period, anchor: defaultAnchor, rangeSel: presetRange,
+      draftStart: presetRange.start, draftEnd: presetRange.end,
+    };
+  }
+  const range = rangeFromQuery(q);
+  if (range) {
+    const hit = periods.find((p) => p.start === range.start && p.end === range.end);
+    const rangeSel: InsightRange = hit
+      ? { key: hit.key, start: hit.start, end: hit.end }
+      : { key: 'custom', start: range.start, end: range.end };
+    return {
+      base: 'range', period: defaultPeriod, anchor: today(), rangeSel,
+      draftStart: rangeSel.start, draftEnd: rangeSel.end,
+    };
+  }
+  return {
+    base: 'period', period: defaultPeriod, anchor: today(), rangeSel: presetRange,
+    draftStart: presetRange.start, draftEnd: presetRange.end,
+  };
+}
+
+function timeStateQuery(state: Pick<TimeState, 'base' | 'period' | 'anchor' | 'rangeSel'>): string {
+  if (state.base === 'period') {
+    const q = new URLSearchParams({ period: state.period });
+    if (state.period !== 'total') q.set('anchor', state.anchor);
+    return q.toString();
+  }
+  return queryFromRange(state.rangeSel.start, state.rangeSel.end);
 }
 
 export default function App() {
   const { t, locale } = useI18n();
-  const [timeKind, setTimeKind] = useState<TimeKind>('until');
-  const [year, setYear] = useState(currentYear());
-  const [customStart, setCustomStart] = useState('');
-  const [customEnd, setCustomEnd] = useState(today());
+  const [time, setTime] = useState<TimeState>(() => readTimeStateFromQuery(hashParts().query));
   const [metric, setMetric] = useState<Metric>('activity');
   const [snapshot, setSnapshot] = useState<Snapshot>(emptySnapshot);
   const [users, setUsers] = useState<UserLite[]>([]);
@@ -162,6 +211,48 @@ export default function App() {
   const [page, setPage] = useState<Page>(pageFromHash);
   const [theme, setTheme] = useTheme();
   const snapSeq = useRef(0);
+  const bootHasTimeQuery = useMemo(() => {
+    const q = hashParts().query;
+    return !!PERIODS.find((p) => p.value === q.get('period')) || !!rangeFromQuery(q);
+  }, []);
+
+  const onPeriod = useCallback((next: CardPeriod) => {
+    setTime((prev) => ({
+      ...prev,
+      base: 'period',
+      period: next,
+      anchor: next !== 'total' ? today() : prev.anchor,
+    }));
+  }, []);
+  const onAnchor = useCallback((anchor: string) => {
+    setTime((prev) => ({ ...prev, base: 'period', anchor }));
+  }, []);
+  const onRange = useCallback((next: InsightRange) => {
+    setTime((prev) => ({
+      ...prev,
+      base: 'range',
+      rangeSel: next,
+      draftStart: next.start,
+      draftEnd: next.end,
+    }));
+  }, []);
+  const onDraftStart = useCallback((day: string) => {
+    setTime((prev) => ({ ...prev, draftStart: day }));
+  }, []);
+  const onDraftEnd = useCallback((day: string) => {
+    setTime((prev) => ({ ...prev, draftEnd: day }));
+  }, []);
+
+  const resolved = useMemo(() => resolveTimeFilter(time), [time]);
+  const filter = useMemo<TimeFilter>(() => ({ ...time, ...resolved }), [time, resolved]);
+  const range = useMemo(() => ({ start: filter.start, end: filter.end }), [filter.start, filter.end]);
+  const timeControls = useMemo<TimeFilterControls>(() => ({
+    filter, onPeriod, onAnchor, onRange, onDraftStart, onDraftEnd,
+  }), [filter, onPeriod, onAnchor, onRange, onDraftStart, onDraftEnd]);
+  const hashQuery = useMemo(
+    () => timeStateQuery(time),
+    [time.base, time.period, time.anchor, time.rangeSel.start, time.rangeSel.end],
+  );
 
   // Single centralized admin check
   useEffect(() => {
@@ -173,24 +264,51 @@ export default function App() {
     const onHash = () => {
       if (isStandaloneHash(window.location.hash)) return;
       setPage(pageFromHash());
+      const q = hashParts().query;
+      if (PERIODS.find((p) => p.value === q.get('period')) || rangeFromQuery(q)) {
+        const next = readTimeStateFromQuery(q);
+        setTime((prev) => {
+          if (
+            prev.base === next.base && prev.period === next.period && prev.anchor === next.anchor &&
+            prev.rangeSel.key === next.rangeSel.key &&
+            prev.rangeSel.start === next.rangeSel.start && prev.rangeSel.end === next.rangeSel.end
+          ) return prev;
+          return next;
+        });
+      }
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
+  useEffect(() => {
+    if (isTauri || bootHasTimeQuery) return;
+    api.publicSettings().then((s) => {
+      if (s.summaryDefaultPeriod && PERIODS.some((p) => p.value === s.summaryDefaultPeriod)) {
+        setTime((prev) => (prev.base === 'period' && prev.period === 'week'
+          ? { ...prev, period: s.summaryDefaultPeriod as CardPeriod }
+          : prev));
+      }
+    }).catch(() => { /* ignore */ });
+  }, [bootHasTimeQuery]);
+
   useEffect(() => { setDayDetail(null); }, [page, currentUserId]);
+
+  useEffect(() => {
+    if (isStandaloneHash(window.location.hash)) return;
+    const want = `${hashFromPage(page)}?${hashQuery}`;
+    replaceHash(want);
+  }, [page, hashQuery]);
 
   const currentUser = users.find((u) => u.id === currentUserId) || null;
   const selectedPlatform: Platform | null = PLATFORM_ORDER.includes(page as Platform) ? (page as Platform) : null;
 
   const changePage = (p: Page) => {
     setPage(p);
-    const want = hashFromPage(p);
+    const want = `${hashFromPage(p)}?${hashQuery}`;
     if (window.location.hash !== want) window.location.hash = want;
     setNavOpen(false);
   };
-
-  const range = useMemo(() => scopeRange(timeKind, year, customStart, customEnd), [timeKind, year, customStart, customEnd]);
   const accountMap = useMemo(() => {
     const map: Record<string, string> = {};
     for (const s of statuses) map[s.platform] = s.account;
@@ -342,17 +460,17 @@ export default function App() {
           {!isAdmin && (page === 'export' || page === 'data' || page === 'settings' || page === 'report') ? (
             <AdminRequired />
           ) : page === 'insights' ? (
-            <InsightsPage groups={groups} users={users} isAdmin={isAdmin} />
+            <InsightsPage groups={groups} users={users} isAdmin={isAdmin} time={timeControls} />
           ) : page === 'feed' ? (
-            <TeamFeedPage groups={groups} users={users} />
+            <TeamFeedPage groups={groups} users={users} time={timeControls} />
           ) : page === 'monitor' ? (
             <MonitorPage />
           ) : page === 'submissions' ? (
-            <SubmissionExplorer userId={currentUserId} users={users} isAdmin={isAdmin} />
+            <SubmissionExplorer userId={currentUserId} users={users} isAdmin={isAdmin} time={timeControls} />
           ) : page === 'compare' ? (
-            <PlatformCompare users={users} groups={groups} />
+            <PlatformCompare users={users} groups={groups} time={timeControls} />
           ) : page === 'report' ? (
-            <ReportPage userId={currentUserId} userName={currentUser?.name || ''} metric={metric} />
+            <ReportPage userId={currentUserId} userName={currentUser?.name || ''} metric={metric} time={timeControls} />
           ) : page === 'settings' ? (
             <SettingsPage statuses={statuses} notify={notify} />
           ) : page === 'data' ? (
@@ -365,21 +483,13 @@ export default function App() {
               notify={notify}
             />
           ) : page === 'export' ? (
-            <ExportPage accountMap={accountMap} metric={metric} userId={currentUserId} userName={currentUser?.name || ''} theme={theme} />
+            <ExportPage accountMap={accountMap} metric={metric} userId={currentUserId} userName={currentUser?.name || ''} theme={theme} time={timeControls} />
           ) : page === 'about' ? (
             <AboutPage />
           ) : (
             <DashboardPage
               platform={selectedPlatform}
-              timeKind={timeKind}
-              setTimeKind={setTimeKind}
-              year={year}
-              setYear={setYear}
-              customStart={customStart}
-              setCustomStart={setCustomStart}
-              customEnd={customEnd}
-              setCustomEnd={setCustomEnd}
-              range={range}
+              time={timeControls}
               metric={metric}
               setMetric={setMetric}
               snapshot={snapshot}
@@ -407,7 +517,6 @@ export default function App() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 type InsightTab = 'cards' | 'rank' | 'recent';
-type InsightBase = 'period' | 'range';
 type InsightSort = 'total' | 'name';
 
 function localizeServerLabel(label: string | null | undefined, locale: string): string {
@@ -430,27 +539,12 @@ function localizeServerLabel(label: string | null | undefined, locale: string): 
   return map[label] || label;
 }
 
-function InsightsPage({ groups, users, isAdmin }: { groups: GroupInfo[]; users: UserLite[]; isAdmin: boolean }) {
+function InsightsPage({ groups, users, isAdmin, time }: { groups: GroupInfo[]; users: UserLite[]; isAdmin: boolean; time: TimeFilterControls }) {
   const { t, locale, formatNumber, formatDateTime } = useI18n();
   const confirm = useConfirm();
-  const boot = useMemo(() => hashParts().query, []);
-  const presets = useMemo(() => insightPresets(locale), [locale]);
-  const bootPeriod = PERIODS.find((p) => p.value === boot.get('period'))?.value ?? null;
-  const bootRange = rangeFromQuery(boot);
-
+  const { filter } = time;
+  const { base, period, anchor, rangeSel, draftStart, draftEnd } = filter;
   const [tab, setTab] = useState<InsightTab>('cards');
-  const [base, setBase] = useState<InsightBase>(bootPeriod ? 'period' : 'range');
-  const [period, setPeriod] = useState<CardPeriod>(bootPeriod ?? 'week');
-  const [anchor, setAnchor] = useState(() => (isDayStr(boot.get('anchor')) ? String(boot.get('anchor')) : today()));
-  const [rangeSel, setRangeSel] = useState<InsightRange>(() => {
-    if (bootRange) {
-      const hit = presets.find((p) => p.start === bootRange.start && p.end === bootRange.end);
-      return { key: hit ? hit.key : 'custom', start: bootRange.start, end: bootRange.end };
-    }
-    return { key: presets[0].key, start: presets[0].start, end: presets[0].end };
-  });
-  const [draftStart, setDraftStart] = useState(rangeSel.start);
-  const [draftEnd, setDraftEnd] = useState(rangeSel.end);
   const [groupId, setGroupId] = useState('');
   const [memberId, setMemberId] = useState('');
   const [sortBy, setSortBy] = useState<InsightSort>('total');
@@ -468,32 +562,10 @@ function InsightsPage({ groups, users, isAdmin }: { groups: GroupInfo[]; users: 
   const [refreshKey, setRefreshKey] = useState(0);
   const loadSeq = useRef(0);
 
-  // Respect Admin default period setting when no deep-link query is provided
   useEffect(() => {
     if (isTauri) return;
     api.customRanges().then(setSavedRanges).catch(() => setSavedRanges([]));
-    if (!bootPeriod && !bootRange) {
-      api.publicSettings().then((s) => {
-        if (s.summaryDefaultPeriod && PERIODS.some((p) => p.value === s.summaryDefaultPeriod)) {
-          setPeriod(s.summaryDefaultPeriod as CardPeriod);
-        }
-      }).catch(() => { /* ignore */ });
-    }
   }, []);
-
-  // Sync filter state back to hash cleanly
-  useEffect(() => {
-    if (isStandaloneHash(window.location.hash)) return;
-    const curPage = hashParts().page;
-    if (curPage && curPage !== 'insights' && !LEGACY_HASH[curPage]) return;
-    if (base === 'period') {
-      const q = new URLSearchParams({ period });
-      if (period !== 'total') q.set('anchor', anchor);
-      replaceHash(`#/?${q}`);
-    } else {
-      replaceHash(`#/?${queryFromRange(rangeSel.start, rangeSel.end)}`);
-    }
-  }, [base, period, anchor, rangeSel]);
 
   // Fetch only the active tab's data with race-condition sequence protection
   const load = useCallback(async (silent = false) => {
@@ -515,7 +587,7 @@ function InsightsPage({ groups, users, isAdmin }: { groups: GroupInfo[]; users: 
         );
         if (seq === loadSeq.current) setBoard(boardData);
       } else {
-        const rows = await api.summary(300);
+        const rows = await api.summary(300, filter.start, filter.end);
         if (seq === loadSeq.current) setRecent(rows);
       }
       if (seq === loadSeq.current) setError('');
@@ -524,7 +596,7 @@ function InsightsPage({ groups, users, isAdmin }: { groups: GroupInfo[]; users: 
     } finally {
       if (seq === loadSeq.current && !silent) setLoading(false);
     }
-  }, [tab, base, period, anchor, rangeSel, groupId, mode, refreshKey]);
+  }, [tab, base, period, anchor, rangeSel.start, rangeSel.end, filter.start, filter.end, groupId, mode, refreshKey]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
@@ -566,10 +638,7 @@ function InsightsPage({ groups, users, isAdmin }: { groups: GroupInfo[]; users: 
   const memberOptions = useMemo(() => users.filter((u) => !groupId || u.groupId === groupId), [users, groupId]);
 
   const applyRange = (next: InsightRange) => {
-    setBase('range');
-    setRangeSel(next);
-    setDraftStart(next.start);
-    setDraftEnd(next.end);
+    time.onRange(next);
     setRangeFeedback(null);
   };
 
@@ -612,7 +681,6 @@ function InsightsPage({ groups, users, isAdmin }: { groups: GroupInfo[]; users: 
   };
 
   const statsRange = cards?.ranges.cur ?? null;
-  const atCurrent = !cards || cards.ranges.cur?.[1] === today();
   const mainTotal = shownCards
     ? shownCards.cards.reduce((sum, c) => sum + PLATFORM_ORDER.reduce((acc, p) => acc + countCellValue(c.cells[p], mode, 'cur'), 0), 0)
     : 0;
@@ -645,18 +713,8 @@ function InsightsPage({ groups, users, isAdmin }: { groups: GroupInfo[]; users: 
       {/* Filters */}
       <Card>
         <ProgressRangeControls
-          base={base}
-          period={period}
-          anchor={anchor}
-          rangeSel={rangeSel}
-          draftStart={draftStart}
-          draftEnd={draftEnd}
-          atCurrent={atCurrent}
-          onPeriod={(next) => { setBase('period'); setPeriod(next); if (next !== 'total') setAnchor(today()); }}
-          onAnchor={setAnchor}
+          {...time}
           onRange={applyRange}
-          onDraftStart={setDraftStart}
-          onDraftEnd={setDraftEnd}
           onInvalid={(msg) => setRangeFeedback({ text: msg, tone: 'warning' })}
         />
 
@@ -946,7 +1004,16 @@ function InsightsPage({ groups, users, isAdmin }: { groups: GroupInfo[]; users: 
         </TabsContent>
       </Tabs>
 
-      {pick && <UserDetailModal userId={pick.id} userName={pick.name} initialMode={mode} onClose={() => setPick(null)} />}
+      {pick && (
+        <UserDetailModal
+          userId={pick.id}
+          userName={pick.name}
+          start={filter.start}
+          end={filter.end}
+          initialMode={mode}
+          onClose={() => setPick(null)}
+        />
+      )}
     </div>
   );
 }
@@ -957,15 +1024,7 @@ function InsightsPage({ groups, users, isAdmin }: { groups: GroupInfo[]; users: 
 
 function DashboardPage({
   platform,
-  timeKind,
-  setTimeKind,
-  year,
-  setYear,
-  customStart,
-  setCustomStart,
-  customEnd,
-  setCustomEnd,
-  range,
+  time,
   metric,
   setMetric,
   snapshot,
@@ -979,15 +1038,7 @@ function DashboardPage({
   userId,
 }: {
   platform: Platform | null;
-  timeKind: TimeKind;
-  setTimeKind: (k: TimeKind) => void;
-  year: number;
-  setYear: (y: number) => void;
-  customStart: string;
-  setCustomStart: (v: string) => void;
-  customEnd: string;
-  setCustomEnd: (v: string) => void;
-  range: { start: string; end: string };
+  time: TimeFilterControls;
   metric: Metric;
   setMetric: (m: Metric) => void;
   snapshot: Snapshot;
@@ -1002,7 +1053,7 @@ function DashboardPage({
 }) {
   const { t, locale, formatNumber } = useI18n();
   const title = platform ? getPlatformName(platform, locale) : t('dash.overviewTitle', { name: userName || '—' });
-  const years = Array.from({ length: currentYear() - 2009 }, (_, i) => currentYear() - i);
+  const range = { start: time.filter.start, end: time.filter.end };
 
   return (
     <div className="flex flex-col gap-4 min-w-0">
@@ -1030,43 +1081,11 @@ function DashboardPage({
       )}
 
       <Card>
-        <div className="flex flex-wrap items-end gap-4">
-          <div className="flex flex-col gap-2">
-            <span className="text-xs font-medium text-muted-foreground">{t('dash.timeRange')}</span>
-            <div className="flex flex-wrap items-center gap-2">
-              <Segmented
-                size="sm"
-                value={timeKind}
-                onValueChange={(v) => setTimeKind(v as TimeKind)}
-                options={[
-                  { value: 'until', label: t('dash.time.until') },
-                  { value: 'year', label: t('dash.time.year') },
-                  { value: 'custom', label: t('dash.time.custom') },
-                ]}
-              />
-              {timeKind === 'year' && (
-                <div className="flex items-center gap-1">
-                  <Button variant="outline" size="icon-sm" disabled={year <= 2010} onClick={() => setYear(year - 1)} aria-label={t('period.prev')}>
-                    <ChevronLeftIcon size={14} trigger="parent" />
-                  </Button>
-                  <div className="w-24">
-                    <Select size="sm" value={String(year)} onValueChange={(v) => setYear(Number(v))} options={years.map((y) => ({ value: String(y), label: String(y) }))} />
-                  </div>
-                  <Button variant="outline" size="icon-sm" disabled={year >= currentYear()} onClick={() => setYear(year + 1)} aria-label={t('period.next')}>
-                    <ChevronRightIcon size={14} trigger="parent" />
-                  </Button>
-                </div>
-              )}
-              {timeKind === 'custom' && (
-                <div className="flex items-center gap-2">
-                  <Input type="date" value={customStart} onChange={(e) => setCustomStart(e.target.value)} className="h-8 w-36 font-mono text-xs" />
-                  <span className="text-subtle">—</span>
-                  <Input type="date" value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} className="h-8 w-36 font-mono text-xs" />
-                </div>
-              )}
-            </div>
-          </div>
-
+        <ProgressRangeControls
+          {...time}
+          onInvalid={(msg) => showToast(msg, { tone: 'warning' })}
+        />
+        <div className="flex flex-wrap items-end gap-4 border-t border-border-soft pt-3">
           <Field label={t('cmp.metric')} className="w-44">
             <Select
               size="sm"
@@ -1313,7 +1332,7 @@ function RatingPanel({
 // Team Feed
 // ─────────────────────────────────────────────────────────────────────────────
 
-function TeamFeedPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[] }) {
+function TeamFeedPage({ groups, users, time }: { groups: GroupInfo[]; users: UserLite[]; time: TimeFilterControls }) {
   const { t, formatDateTime } = useI18n();
   const [items, setItems] = useState<TeamFeedItem[]>([]);
   const [groupId, setGroupId] = useState('');
@@ -1321,19 +1340,21 @@ function TeamFeedPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const seqRef = useRef(0);
+  const rangeStart = time.filter.start;
+  const rangeEnd = time.filter.end;
 
   const load = useCallback(async (silent = false) => {
     const seq = ++seqRef.current;
     if (!silent) setLoading(true);
     try {
-      const list = await api.teamFeed(200, userId || null, groupId || null);
+      const list = await api.teamFeed(200, userId || null, groupId || null, rangeStart, rangeEnd);
       if (seq === seqRef.current) { setItems(list); setError(''); }
     } catch (e) {
       if (seq === seqRef.current) setError(errText(e));
     } finally {
       if (seq === seqRef.current && !silent) setLoading(false);
     }
-  }, [groupId, userId]);
+  }, [groupId, userId, rangeStart, rangeEnd]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
@@ -1366,6 +1387,10 @@ function TeamFeedPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
       </header>
 
       {error && <InlineNotice tone="error">{error}</InlineNotice>}
+
+      <Card>
+        <ProgressRangeControls {...time} onInvalid={(msg) => showToast(msg, { tone: 'warning' })} />
+      </Card>
 
       <Card>
         {loading && !items.length ? (
@@ -1450,21 +1475,23 @@ function MonitorPage() {
   );
 }
 
-function ReportPage({ userId, userName, metric }: { userId: string; userName: string; metric: Metric }) {
+function ReportPage({ userId, userName, metric, time }: { userId: string; userName: string; metric: Metric; time: TimeFilterControls }) {
   const { t } = useI18n();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const rangeStart = time.filter.start;
+  const rangeEnd = time.filter.end;
 
   const load = useCallback(async () => {
     if (!userId) return;
     setLoading(true);
     try {
-      setSnapshot(await api.snapshot(userId, null, `${currentYear()}-01-01`, today(), metric));
+      setSnapshot(await api.snapshot(userId, null, rangeStart, rangeEnd, metric));
       setError('');
     } catch (e) { setError(errText(e)); }
     finally { setLoading(false); }
-  }, [userId, metric]);
+  }, [userId, metric, rangeStart, rangeEnd]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -1487,18 +1514,21 @@ function ReportPage({ userId, userName, metric }: { userId: string; userName: st
           </Button>
         </div>
       </header>
+      <Card className="no-print">
+        <ProgressRangeControls {...time} onInvalid={(msg) => showToast(msg, { tone: 'warning' })} />
+      </Card>
       {error && <InlineNotice tone="error">{error}</InlineNotice>}
       {loading && !snapshot && <Skeleton className="h-64 w-full" />}
       {snapshot && (
         <div className="flex flex-col gap-4">
           <Card className="print-card">
-            <CardHeader><CardTitleGroup eyebrow={`${currentYear()}-01-01 — ${today()}`} title={userName} /></CardHeader>
+            <CardHeader><CardTitleGroup eyebrow={`${rangeStart} — ${rangeEnd}`} title={userName} /></CardHeader>
             <StatCards stats={snapshot.stats} />
             <StatCards stats={snapshot.career} />
           </Card>
           <Card className="print-card">
             <CardHeader><CardTitleGroup title={t('dash.heatmapTitle')} /></CardHeader>
-            <Heatmap startDay={`${currentYear()}-01-01`} endDay={today()} daily={snapshot.daily} />
+            <Heatmap startDay={rangeStart} endDay={rangeEnd} daily={snapshot.daily} />
           </Card>
           <div className="grid gap-4 lg:grid-cols-2">
             <Card className="print-card">
@@ -1670,26 +1700,23 @@ function ExportPage({
   userId,
   userName,
   theme,
+  time,
 }: {
   accountMap: Record<string, string>;
   metric: Metric;
   userId: string;
   userName: string;
   theme: 'light' | 'dark';
+  time: TimeFilterControls;
 }) {
   const { t, locale } = useI18n();
-  const [until, setUntil] = useState(true);
-  const [imgStart, setImgStart] = useState(`${currentYear()}-01-01`);
-  const [imgEnd, setImgEnd] = useState(today());
+  const rangeStart = time.filter.start;
+  const rangeEnd = time.filter.end;
   const [scope, setScope] = useState<'all' | Platform>('all');
   const [format, setFormat] = useState<'png' | 'svg'>('png');
   const [imgBusy, setImgBusy] = useState(false);
   const [imgMsg, setImgMsg] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
-
   const [csvUserScope, setCsvUserScope] = useState<'current' | 'all'>('current');
-  const [csvTimeScope, setCsvTimeScope] = useState<'all' | 'custom'>('all');
-  const [csvStart, setCsvStart] = useState(`${currentYear()}-01-01`);
-  const [csvEnd, setCsvEnd] = useState(today());
   const [csvBusy, setCsvBusy] = useState(false);
   const [csvMsg, setCsvMsg] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
 
@@ -1697,16 +1724,15 @@ function ExportPage({
     setImgBusy(true);
     setImgMsg(null);
     try {
-      const r = until ? scopeRange('until', currentYear(), '', '') : { start: imgStart, end: imgEnd };
-      const snap = await api.snapshot(userId, scope === 'all' ? null : scope, r.start, r.end, metric);
+      const snap = await api.snapshot(userId, scope === 'all' ? null : scope, rangeStart, rangeEnd, metric);
       const name = await exportHeatmap(
-        `OJ Insight · ${scope === 'all' ? t('common.all') : getPlatformName(scope, locale)}${userName ? ` · ${userName}` : ''} · ${r.start} — ${r.end}`,
+        `OJ Insight · ${scope === 'all' ? t('common.all') : getPlatformName(scope, locale)}${userName ? ` · ${userName}` : ''} · ${rangeStart} — ${rangeEnd}`,
         snap.daily,
-        Number(r.start.slice(0, 4)),
-        Number(r.end.slice(0, 4)),
+        Number(rangeStart.slice(0, 4)),
+        Number(rangeEnd.slice(0, 4)),
         format,
-        r.start,
-        r.end,
+        rangeStart,
+        rangeEnd,
         theme,
       );
       if (name) setImgMsg({ text: t('export.done', { file: name }), tone: 'success' });
@@ -1723,8 +1749,8 @@ function ExportPage({
     try {
       const rows = await api.records(
         csvUserScope === 'all' ? null : userId,
-        csvTimeScope === 'custom' ? (csvStart || null) : null,
-        csvTimeScope === 'custom' ? (csvEnd || null) : null,
+        rangeStart,
+        rangeEnd,
       );
       rows.sort((a, b) => a.epoch_second - b.epoch_second);
       const file = `OJ-Insight-records-${csvUserScope === 'all' ? 'all-users' : (userId || 'user')}.csv`;
@@ -1749,31 +1775,19 @@ function ExportPage({
         <p className="text-sm text-muted-foreground">{t('export.desc')}</p>
       </header>
 
+      <Card>
+        <ProgressRangeControls {...time} onInvalid={(msg) => showToast(msg, { tone: 'warning' })} />
+      </Card>
+
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitleGroup eyebrow="IMAGE" title={t('export.heatmapCard')} description={t('export.heatmapDesc')} />
-            <Badge variant="outline">{t('export.themeHint', { theme: t(theme === 'dark' ? 'common.theme.dark' : 'common.theme.light') })}</Badge>
-          </CardHeader>
-
-          <Field label={t('dash.time.until')}>
-            <Segmented
-              size="sm"
-              value={until ? 'until' : 'custom'}
-              onValueChange={(v) => setUntil(v === 'until')}
-              options={[
-                { value: 'until', label: t('dash.time.until') },
-                { value: 'custom', label: t('dash.time.custom') },
-              ]}
-            />
-          </Field>
-          {!until && (
-            <div className="flex items-center gap-2">
-              <Input type="date" value={imgStart} onChange={(e) => setImgStart(e.target.value)} className="font-mono text-xs" />
-              <span className="text-subtle">—</span>
-              <Input type="date" value={imgEnd} onChange={(e) => setImgEnd(e.target.value)} className="font-mono text-xs" />
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="outline" className="font-mono tabular-nums">{rangeStart} — {rangeEnd}</Badge>
+              <Badge variant="outline">{t('export.themeHint', { theme: t(theme === 'dark' ? 'common.theme.dark' : 'common.theme.light') })}</Badge>
             </div>
-          )}
+          </CardHeader>
           <Field label={t('sub.filterPlatform')}>
             <Select
               value={scope}
@@ -1793,7 +1807,7 @@ function ExportPage({
             />
           </Field>
           <div className="flex flex-col gap-2">
-            <Button variant="default" loading={imgBusy} disabled={!userId || (!until && imgStart > imgEnd)} onClick={() => void runImg()}>
+            <Button variant="default" loading={imgBusy} disabled={!userId || rangeStart > rangeEnd} onClick={() => void runImg()}>
               <DownloadIcon size={15} trigger="parent" />
               <span>{t(format === 'png' ? 'export.downloadPng' : 'export.downloadSvg')}</span>
             </Button>
@@ -1803,9 +1817,9 @@ function ExportPage({
 
         <Card className="items-center justify-center bg-surface">
           <div className="flex w-full max-w-md flex-col gap-3 rounded-[var(--radius-md)] border border-border bg-card p-4 shadow-[var(--shadow-sm)]">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center justify-between gap-2 text-xs">
               <strong className="text-foreground">OJ Insight · {t('export.preview')}</strong>
-              <span className="font-mono text-subtle">{until ? t('dash.time.until') : `${imgStart} — ${imgEnd}`}</span>
+              <span className="truncate font-mono text-subtle">{rangeStart} — {rangeEnd}</span>
             </div>
             <div className="grid grid-cols-[repeat(20,minmax(0,1fr))] gap-1">
               {Array.from({ length: 140 }).map((_, i) => (
@@ -1826,8 +1840,9 @@ function ExportPage({
       <Card>
         <CardHeader>
           <CardTitleGroup eyebrow="CSV" title={t('export.csvCard')} description={t('export.csvDesc')} />
+          <Badge variant="outline" className="font-mono tabular-nums">{rangeStart} — {rangeEnd}</Badge>
         </CardHeader>
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t('sub.filterUser')}>
             <Select
               value={csvUserScope}
@@ -1838,24 +1853,6 @@ function ExportPage({
               ]}
             />
           </Field>
-          <Field label={t('dash.time.until')}>
-            <Segmented
-              size="sm"
-              value={csvTimeScope}
-              onValueChange={(v) => setCsvTimeScope(v as 'all' | 'custom')}
-              options={[
-                { value: 'all', label: t('common.allHistory') },
-                { value: 'custom', label: t('dash.time.custom') },
-              ]}
-            />
-          </Field>
-          {csvTimeScope === 'custom' && (
-            <div className="flex items-end gap-2">
-              <Input type="date" value={csvStart} onChange={(e) => setCsvStart(e.target.value)} className="h-9 font-mono text-xs" />
-              <span className="pb-2 text-subtle">—</span>
-              <Input type="date" value={csvEnd} onChange={(e) => setCsvEnd(e.target.value)} className="h-9 font-mono text-xs" />
-            </div>
-          )}
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <Button variant="default" loading={csvBusy} disabled={csvUserScope === 'current' && !userId} onClick={() => void runCsv()}>

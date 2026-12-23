@@ -94,8 +94,8 @@ GET  /api/health | storage_info | users | public_settings | check_updates
 GET  /api/statuses?userId=
 GET  /api/cards?period=week|month|year|total[&anchor=YYYY-MM-DD]   // 周期卡片；anchor 回溯历史周/月/年
 GET  /api/cards?start=YYYY-MM-DD&end=YYYY-MM-DD                     // 自定义区间卡片（对照=紧邻的前一等长区间）
-GET  /api/leaderboard?period=&groupId=&mode=period|global|both   GET /api/summary?limit=
-GET  /api/user_trend?userId=&days=30|180
+GET  /api/leaderboard?period=&groupId=&mode=period|global|both   GET /api/summary?limit=&start=&end=
+GET  /api/user_trend?userId=&days=30|180[&start=&end=]   GET /api/team_feed?limit=&userId=&groupId=&start=&end=
 GET  /api/records?userId=(空=全部)&start=&end=   （CSV 数据源，按时间升序）
 GET  /api/monitor                    （监控队列：hosts/platforms/logs，无需登录）
 POST /api/snapshot                   { userId, platform|null, startDay, endDay, metric }
@@ -138,7 +138,8 @@ POST /api/admin/logout
 - 生涯解题数：优先 `platform_stats.solved_count`，否则 distinct problem_key。
 - **AC 数量双口径**（cells 同时携带两种）：`cur/prev` = **本期去重**（周期内 problem_key 去重，现状口径）；`cur_first/prev_first` = **全期去重**（仅统计「历史上首次 AC 落在区间内」的题目，由 `_firstSolveMap`（platform → problem_key → 最早 epoch）+ `_countFirstInRange` 计算，旧题重刷/补题不计，数值 ≤ 本期去重）。`period='total'` 时两口径恒等。前端三段切换 `CountMode = period|global|both`（localStorage `oj_count_mode`，**全局默认 `both`** 一并显示）：`global/both` 显示 cur_first；`both` 主值为全期去重、右下角括号附注本期去重（两值相等自动省略）。排行榜 `mode` 参数决定排名口径（`both` 按全期去重排），响应带 `mode` 与行内 `cur_first/prev_first`；趋势弹窗的 `count_first`/`by[p].n_first` 为纯本地切换无需重新请求。首次 AC 基于**本地已存提交历史**——增量同步起点之前的历史缺失时全期去重可能偏大。
 - `GET /api/cards` 传 `adminView`（访客视角过滤 adminOnly 用户，与 §9 一致）。
-- **周期回溯与自定义区间**：`store.cards(period, adminView, { anchor })` 支持按 `anchor` 回溯历史周/月/年（落在当前周期时区间截止今天，历史周期取完整周期）；`store.customCards(start, end)` 用于任意区间，`prev` = 紧邻其前的**等长**区间，供卡片对照列展示。两者共用 `_buildCards()`，前端共用 `<UserCards>` 组件。前端入口：全站汇总头部 `range-nav`（← → / 今天）与独立页面「自定义统计」（`#/customstats`，默认`本学期` = 最近的 9 月 1 日 → 今天）。
+- **周期回溯与自定义区间**：`store.cards(period, adminView, { anchor })` 支持按 `anchor` 回溯历史周/月/年（落在当前周期时区间截止今天，历史周期取完整周期）；`store.customCards(start, end)` 用于任意区间，`prev` = 紧邻其前的**等长**区间，供卡片对照列展示。两者共用 `_buildCards()`。
+- **全站统一时间筛选**：`App.tsx` 持有唯一 `TimeState`（`base/period/anchor/rangeSel/draftStart/draftEnd`）并解析为 `TimeFilter`（`src/lib/range.ts` 的 `resolveTimeFilter`，`period='total'` 映射为 `2000-01-01..today`）；`ProgressRangeControls` 将「周期进度」与「区间进度」合并为**同一面板双行显示**（第一行周期+翻页，第二行预设/自定义区间），所有时间相关子界面（进度总览、个人总览/单平台、团队动态、提交记录、跨用户比较、报告、导出、用户详情弹窗）共用同一 `time: TimeFilterControls`，因此切换页面后筛选保持、全站状态一致；监控队列/账号绑定/数据源/关于等无时间维度页面不显示。hash 查询串在所有前台页面同步（`period+anchor` 或 `start/end` 深链接；`shiftAnchor` 翻页仅作用于周期模式），统一时间状态变化用 `replaceHash` 不堆历史。个人总览的 snapshot、团队动态/最近提交、提交记录、跨用户比较、报告、导出、用户详情的 trend/records 全部按该区间请求。
 - **深链 URL 参数**（hash 查询串，`hashParts()` 解析）：全站汇总 `#/?period=week|month|year|total&anchor=YYYY-MM-DD`；自定义统计 `#/customstats?semester=YYYY`（Y-09-01 ~ Y+1-01-31，未结束截止今天）/ `?year=YYYY` / `?month=YYYY-MM` / `?day=YYYY-MM-DD` / `?start=&end=`。页面内切换周期或日期会用 `history.replaceState` 回写最简参数（`replaceHash`），不堆浏览历史。
 
 ### 4. 洛谷合成提交（重要语义）

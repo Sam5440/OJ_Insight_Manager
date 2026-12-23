@@ -23,7 +23,7 @@ import {
   UsersIcon,
 } from '@/components/ui';
 import { api } from '@/lib/api';
-import { toDay, today } from '@/lib/date';
+import { toDay } from '@/lib/date';
 import {
   applyScheme,
   applySchemeToBuckets,
@@ -41,15 +41,14 @@ import { errText } from '@/lib/errors';
 import { useI18n } from '@/lib/i18n';
 import { preferredRecordUrl } from '@/lib/submissions';
 import { getPlatformName, PLATFORM_META, PLATFORM_ORDER, ratingTone } from '@/lib/platforms';
-import { insightPresets, periodSpan, spanLabel, type InsightRange } from '@/lib/range';
+import { spanLabel } from '@/lib/range';
 import { SERIES_PALETTE } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import DrawerShell from './DrawerShell';
-import ProgressRangeControls from './ProgressRangeControls';
+import ProgressRangeControls, { type TimeFilterControls } from './ProgressRangeControls';
 import { ActivityRecord } from './SubmissionPrimitives';
 import type {
   BucketActivity,
-  CardPeriod,
   ComparePlatformSlice,
   DifficultyBucket,
   GroupInfo,
@@ -63,8 +62,6 @@ type CompareMetric = 'first_ac' | 'unique_ac' | 'accepted_submissions' | 'submis
 type CompareChart = 'grouped' | 'merged' | 'line';
 type BarScale = 'linear' | 'log';
 type BarOrder = 'name' | 'count';
-type RangeBase = 'period' | 'range';
-
 const PREFS_KEY = 'oj_compare_prefs_v1';
 const DEFAULT_DIFFICULTY_PLATFORMS: Platform[] = ['atcoder', 'codeforces', 'luogu'];
 const PANEL_WIDTH = 860;
@@ -127,51 +124,6 @@ function logTicks(max: number): number[] {
     }
   }
   return out;
-}
-
-function TimeFilter({
-  base,
-  period,
-  anchor,
-  rangeSel,
-  span,
-  onPeriod,
-  onAnchor,
-  onRange,
-}: {
-  base: RangeBase;
-  period: CardPeriod;
-  anchor: string;
-  rangeSel: InsightRange;
-  span: { start: string; end: string } | null;
-  onPeriod: (p: CardPeriod) => void;
-  onAnchor: (anchor: string) => void;
-  onRange: (r: InsightRange) => void;
-}) {
-  const [draftStart, setDraftStart] = useState(rangeSel.start);
-  const [draftEnd, setDraftEnd] = useState(rangeSel.end);
-  useEffect(() => {
-    setDraftStart(rangeSel.start);
-    setDraftEnd(rangeSel.end);
-  }, [rangeSel.start, rangeSel.end]);
-
-  return (
-    <ProgressRangeControls
-      base={base}
-      period={period}
-      anchor={anchor}
-      rangeSel={rangeSel}
-      draftStart={draftStart}
-      draftEnd={draftEnd}
-      atCurrent={!span || span.end >= today()}
-      onPeriod={onPeriod}
-      onAnchor={onAnchor}
-      onRange={onRange}
-      onDraftStart={setDraftStart}
-      onDraftEnd={setDraftEnd}
-      onInvalid={(message) => showToast(message, { tone: 'warning' })}
-    />
-  );
 }
 
 function MemberPicker({
@@ -689,19 +641,12 @@ function BucketDrawer({
   );
 }
 
-export default function PlatformCompare({ users, groups }: { users: UserLite[]; groups: GroupInfo[] }) {
+export default function PlatformCompare({ users, groups, time }: { users: UserLite[]; groups: GroupInfo[]; time: TimeFilterControls }) {
   const { t, locale, formatNumber } = useI18n();
-  const presets = useMemo(() => insightPresets(locale), [locale]);
   const savedPrefs = useMemo(readPrefs, []);
-
-  const [base, setBase] = useState<RangeBase>('range');
-  const [period, setPeriod] = useState<CardPeriod>('week');
-  const [anchor, setAnchor] = useState(() => today());
-  const [rangeSel, setRangeSel] = useState<InsightRange>(() => ({
-    key: presets[0].key,
-    start: presets[0].start,
-    end: presets[0].end,
-  }));
+  const start = time.filter.start;
+  const end = time.filter.end;
+  const span = time.filter.base === 'period' && time.filter.period === 'total' ? null : { start, end };
   const [platforms, setPlatforms] = useState<Platform[]>(savedPrefs.platforms?.length ? savedPrefs.platforms : ['codeforces']);
   const [group, setGroup] = useState('');
   const [selected, setSelected] = useState<string[]>(users.map((u) => u.id));
@@ -731,10 +676,6 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
       localStorage.setItem(PREFS_KEY, JSON.stringify({ platforms, diffPlatforms, barScale, barOrder, showZero, metric, chartType }));
     } catch { /* ignore */ }
   }, [platforms, diffPlatforms, barScale, barOrder, showZero, metric, chartType]);
-
-  const span = base === 'period' ? periodSpan(period, anchor) : { start: rangeSel.start, end: rangeSel.end };
-  const start = span?.start ?? null;
-  const end = span?.end ?? null;
 
   useEffect(() => {
     setSelected((prev) => {
@@ -861,16 +802,7 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
 
       {/* Time filter */}
       <Card id="cmp-time">
-        <TimeFilter
-          base={base}
-          period={period}
-          anchor={anchor}
-          rangeSel={rangeSel}
-          span={span}
-          onPeriod={(next) => { setBase('period'); setPeriod(next); if (next !== 'total') setAnchor(today()); }}
-          onAnchor={setAnchor}
-          onRange={(next) => { setBase('range'); setRangeSel(next); }}
-        />
+        <ProgressRangeControls {...time} onInvalid={(message) => showToast(message, { tone: 'warning' })} />
       </Card>
 
       {/* Member picker */}

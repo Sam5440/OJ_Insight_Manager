@@ -74,6 +74,38 @@ export function getPeriodLabel(period: CardPeriod, locale: Locale): string {
 
 export interface InsightRange { key: string; start: string; end: string }
 
+export type RangeBase = 'period' | 'range';
+
+/** 全站统一时间筛选状态（App 持有，所有子界面共享） */
+export interface TimeFilter {
+  base: RangeBase;
+  period: CardPeriod;
+  anchor: string;
+  rangeSel: InsightRange;
+  draftStart: string;
+  draftEnd: string;
+  start: string;
+  end: string;
+  atCurrent: boolean;
+}
+
+export function resolveTimeFilter(state: {
+  base: RangeBase;
+  period: CardPeriod;
+  anchor: string;
+  rangeSel: InsightRange;
+}): { start: string; end: string; atCurrent: boolean } {
+  let span: { start: string; end: string };
+  if (state.base === 'range') {
+    span = { start: state.rangeSel.start, end: state.rangeSel.end };
+  } else if (state.period === 'total') {
+    span = { start: '2000-01-01', end: today() };
+  } else {
+    span = periodSpan(state.period, state.anchor) || { start: '2000-01-01', end: today() };
+  }
+  return { ...span, atCurrent: span.end >= today() };
+}
+
 export function insightPresets(locale: Locale = 'zh-CN'): Array<InsightRange & { label: string; hint: string }> {
   const sem = semesterYear();
   const cur = semesterSpan(sem);

@@ -662,11 +662,14 @@ export class Store {
       .map((r) => ({ ...r, userName: names.get(r.userId) || r.userId }));
   }
 
-  summary(limit, adminView = false) {
+  summary(limit, adminView = false, startDay = null, endDay = null) {
     const users = new Map(this.listUsers().map((u) => [u.id, u]));
     const names = new Map([...users.values()].map((u) => [u.id, u.name]));
+    const startTs = startDay ? dayStartEpoch(startDay) : null;
+    const endTs = endDay ? dayEndEpoch(endDay) : null;
     return this.data.submissions
-      .filter((r) => adminView || users.get(r.userId)?.adminOnly !== true)
+      .filter((r) => (adminView || users.get(r.userId)?.adminOnly !== true) &&
+        (startTs == null || r.epoch_second >= startTs) && (endTs == null || r.epoch_second <= endTs))
       .slice()
       .sort((a, b) => b.epoch_second - a.epoch_second)
       .slice(0, limit)
@@ -878,13 +881,31 @@ export class Store {
   }
 
   /** 用户最近 N 天的每日做题曲线：总数 + 分平台唯一 AC 题数（洛谷等活动量平台标记 approx） */
-  userTrend(userId, days = 30) {
+  userTrend(userId, days = 30, startDay = null, endDay = null) {
     const user = this.getUser(userId);
-    const n = Number(days) === 180 ? 180 : 30;
-    const today = todayUtc8();
-    const start = dayUtc8(nowEpoch() - (n - 1) * 86400);
-    const startTs = dayStartEpoch(start);
-    const endTs = dayEndEpoch(today);
+    let n, start, end, startTs, endTs;
+    if (startDay || endDay) {
+      const s = String(startDay || '');
+      const e = String(endDay || '');
+      const valid = (v) => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+        const [y, m, d] = v.split('-').map(Number);
+        const probe = new Date(Date.UTC(y, m - 1, d));
+        return probe.getUTCFullYear() === y && probe.getUTCMonth() === m - 1 && probe.getUTCDate() === d;
+      };
+      if (!valid(s) || !valid(e) || s > e) throw new Error('日期格式错误');
+      start = s;
+      end = e;
+      startTs = dayStartEpoch(start);
+      endTs = dayEndEpoch(end);
+      n = Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000) + 1;
+    } else {
+      n = Number(days) === 180 ? 180 : 30;
+      end = todayUtc8();
+      start = dayUtc8(nowEpoch() - (n - 1) * 86400);
+      startTs = dayStartEpoch(start);
+      endTs = dayEndEpoch(end);
+    }
 
     // 各平台是否为「仅活动量」口径
     const approxPlatform = {};
@@ -910,7 +931,7 @@ export class Store {
     // 活动量平台：dailyCounts(activity) 按天求和
     const act = {};
     for (const c of this.data.dailyCounts) {
-      if (c.userId !== userId || c.metric !== 'activity' || c.day < start || c.day > today) continue;
+      if (c.userId !== userId || c.metric !== 'activity' || c.day < start || c.day > end) continue;
       if (!approxPlatform[c.platform]) continue;
       act[`${c.day}\0${c.platform}`] = (act[`${c.day}\0${c.platform}`] || 0) + c.count;
     }
@@ -927,8 +948,8 @@ export class Store {
     }
 
     const points = [];
-    for (let i = n - 1; i >= 0; i--) {
-      const day = dayUtc8(nowEpoch() - i * 86400);
+    for (let i = 0; i < n; i++) {
+      const day = new Date(Date.parse(`${start}T00:00:00Z`) + i * 86400000).toISOString().slice(0, 10);
       const by = {};
       let total = 0;
       let totalFirst = 0;
@@ -949,7 +970,7 @@ export class Store {
       }
       points.push({ day, count: total, count_first: totalFirst, by });
     }
-    return { userId, userName: user.name, days: n, start, end: today, points };
+    return { userId, userName: user.name, days: n, start, end, points };
   }
 
   _platformActivityOnly(key) {
@@ -2167,7 +2188,7 @@ export class Store {
    * 团队动态流：全站「新解题」事件（同一用户同一题仅保留首次 AC）。
    * 从 submissions 派生，无需持久化。可按用户/分组过滤。
    */
-  teamFeed(limit = 100, userId = null, groupId = null, adminView = false) {
+  teamFeed(limit = 100, userId = null, groupId = null, adminView = false, startDay = null, endDay = null) {
     const users = new Map(this.listUsers().map((u) => [u.id, u]));
     const first = new Map(); // `${userId}\0${problem_key}` -> row
     for (const s of this.data.submissions) {
@@ -2183,6 +2204,10 @@ export class Store {
     const names = new Map([...users.values()].map((u) => [u.id, u.name]));
     const groups = new Map(this.listGroups().map((g) => [g.id, g.name]));
     return [...first.values()]
+      .filter((r) => {
+        const day = dayUtc8(r.epoch_second);
+        return (!startDay || day >= startDay) && (!endDay || day <= endDay);
+      })
       .sort((a, b) => b.epoch_second - a.epoch_second)
       .slice(0, Math.min(Math.max(1, Number(limit) || 100), 500))
       .map((r) => ({

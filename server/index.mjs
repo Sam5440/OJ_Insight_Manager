@@ -294,7 +294,7 @@ async function handlePublic(req, res, urlPath, query, body) {
       } catch (e) { return fail(res, 404, e.message); }
     }
     case 'GET /api/summary':
-      return ok(res, store.summary(Math.min(Number(query.get('limit')) || 200, 1000), adminView));
+      return ok(res, store.summary(Math.min(Number(query.get('limit')) || 200, 1000), adminView, query.get('start') || null, query.get('end') || null));
     case 'GET /api/leaderboard':
       try {
         // mode：period=本期去重（默认）/ global=全期去重 / both=一并显示（排名按全期去重）
@@ -310,7 +310,7 @@ async function handlePublic(req, res, urlPath, query, body) {
       }
     case 'GET /api/team_feed':
       try {
-        return ok(res, store.teamFeed(Number(query.get('limit')) || 100, query.get('userId') || null, query.get('groupId') || null, adminView));
+        return ok(res, store.teamFeed(Number(query.get('limit')) || 100, query.get('userId') || null, query.get('groupId') || null, adminView, query.get('start') || null, query.get('end') || null));
       } catch (e) {
         return fail(res, 400, e.message);
       }
@@ -346,7 +346,7 @@ async function handlePublic(req, res, urlPath, query, body) {
     case 'GET /api/user_trend':
       try {
         requireVisibleUser(query.get('userId'), adminView);
-        return ok(res, store.userTrend(String(query.get('userId') || ''), Number(query.get('days')) || 30));
+        return ok(res, store.userTrend(String(query.get('userId') || ''), Number(query.get('days')) || 30, query.get('start') || null, query.get('end') || null));
       } catch (e) {
         return fail(res, 400, e.message);
       }

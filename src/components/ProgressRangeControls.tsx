@@ -2,52 +2,55 @@ import { useMemo } from 'react';
 import { Badge, Button, ChevronLeftIcon, ChevronRightIcon, Input, Segmented } from '@/components/ui';
 import { today } from '@/lib/date';
 import { useI18n } from '@/lib/i18n';
-import { getPeriodLabel, insightPresets, isDayStr, PERIODS, periodSpan, shiftAnchor, spanLabel, type InsightRange } from '@/lib/range';
+import {
+  getPeriodLabel,
+  insightPresets,
+  isDayStr,
+  PERIODS,
+  periodSpan,
+  shiftAnchor,
+  spanLabel,
+  type InsightRange,
+  type TimeFilter,
+} from '@/lib/range';
 import { cn } from '@/lib/utils';
 import type { CardPeriod } from '@/types';
 
-type RangeBase = 'period' | 'range';
+export interface TimeFilterControls {
+  filter: TimeFilter;
+  onPeriod: (period: CardPeriod) => void;
+  onAnchor: (anchor: string) => void;
+  onRange: (range: InsightRange) => void;
+  onDraftStart: (day: string) => void;
+  onDraftEnd: (day: string) => void;
+}
 
 /**
- * Shared cycle / custom-range filter.
- * Fixes prior `onBlur` premature validation bug: applies cleanly via button click,
- * Enter key, or when both dates are changed to a valid ordered range.
+ * 全站统一时间筛选：周期进度与区间进度合并为一个面板，双行显示。
+ * 第一行按周期切换（可前后翻页），第二行按预设/自定义区间切换。
+ * 日期草稿由 App 持有并传入，避免切页丢失；应用前会校验合法性。
  */
 export default function ProgressRangeControls({
-  base,
-  period,
-  anchor,
-  rangeSel,
-  draftStart,
-  draftEnd,
-  rangeLabel,
-  atCurrent,
+  filter,
   onPeriod,
   onAnchor,
   onRange,
   onDraftStart,
   onDraftEnd,
   onInvalid,
-}: {
-  base: RangeBase;
-  period: CardPeriod;
-  anchor: string;
-  rangeSel: InsightRange;
-  draftStart: string;
-  draftEnd: string;
-  rangeLabel?: string;
-  atCurrent?: boolean;
-  onPeriod: (period: CardPeriod) => void;
-  onAnchor: (anchor: string) => void;
-  onRange: (range: InsightRange) => void;
-  onDraftStart: (day: string) => void;
-  onDraftEnd: (day: string) => void;
+}: TimeFilterControls & {
   onInvalid?: (message: string) => void;
 }) {
   const { t, locale } = useI18n();
   const presets = useMemo(() => insightPresets(locale), [locale]);
-  const span = base === 'period' && period !== 'total' ? periodSpan(period, anchor) : null;
-  const canAdvance = atCurrent ?? (!span || span.end >= today());
+  const { base, period, anchor, rangeSel, draftStart, draftEnd, start, end, atCurrent } = filter;
+  const periodSpanValue = base === 'period' && period !== 'total' ? { start, end } : null;
+  const canAdvance = atCurrent ?? (!periodSpanValue || periodSpanValue.end >= today());
+  const activeRangeKey = base === 'range'
+    ? (rangeSel.key === 'custom' || rangeSel.key === 'saved' || !presets.some((p) => p.key === rangeSel.key)
+      ? 'custom'
+      : rangeSel.key)
+    : '';
 
   const applyCustom = (s = draftStart, e = draftEnd) => {
     if (!isDayStr(s) || !isDayStr(e) || s > e) {
@@ -58,22 +61,24 @@ export default function ProgressRangeControls({
   };
 
   return (
-    <div className="grid gap-3 md:grid-cols-2 min-w-0">
-      {/* Block 1: Period */}
+    <div className="flex flex-col divide-y divide-border-soft overflow-hidden rounded-[var(--radius-md)] border border-border-soft bg-surface/40">
+      {/* Row 1: Period */}
       <div
         className={cn(
-          'flex min-w-0 flex-col gap-3 rounded-[var(--radius-lg)] border p-3 transition-colors',
-          base === 'period' ? 'border-border-strong bg-card' : 'border-border bg-surface/50 opacity-85 hover:opacity-100',
+          'flex min-w-0 flex-col gap-2 p-3 md:flex-row md:items-center md:gap-3',
+          base === 'period' && 'bg-secondary/35',
         )}
       >
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-foreground">{t('range.filter.period')}</span>
+        <div className="flex shrink-0 items-center justify-between gap-2 whitespace-nowrap md:w-[168px]">
+          <span className="flex items-center gap-2 whitespace-nowrap text-xs font-semibold text-foreground">
+            <span className={cn('h-1.5 w-1.5 rounded-full', base === 'period' ? 'bg-[var(--ok)]' : 'bg-border-strong')} />
+            {t('range.filter.period')}
+          </span>
           <Badge variant={base === 'period' ? 'ok' : 'neutral'}>
             {t(base === 'period' ? 'common.active' : 'common.switchTo')}
           </Badge>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           <Segmented
             size="sm"
             value={base === 'period' ? period : ('' as CardPeriod)}
@@ -97,8 +102,11 @@ export default function ProgressRangeControls({
               >
                 <ChevronLeftIcon size={14} trigger="parent" />
               </Button>
-              <span className="max-w-[190px] truncate px-1 font-mono text-[0.6875rem] tabular-nums text-muted-foreground" title={rangeLabel || spanLabel(span, locale)}>
-                {spanLabel(span, locale)}
+              <span
+                className="max-w-[190px] truncate px-1 font-mono text-[0.6875rem] tabular-nums text-muted-foreground"
+                title={spanLabel(periodSpan(period, anchor), locale)}
+              >
+                {spanLabel(periodSpanValue, locale)}
               </span>
               <Button
                 variant="ghost"
@@ -120,29 +128,31 @@ export default function ProgressRangeControls({
         </div>
       </div>
 
-      {/* Block 2: Custom Range */}
+      {/* Row 2: Custom / preset range */}
       <div
         className={cn(
-          'flex min-w-0 flex-col gap-3 rounded-[var(--radius-lg)] border p-3 transition-colors',
-          base === 'range' ? 'border-border-strong bg-card' : 'border-border bg-surface/50 opacity-85 hover:opacity-100',
+          'flex min-w-0 flex-col gap-2 p-3 md:flex-row md:items-start md:gap-3',
+          base === 'range' && 'bg-secondary/35',
         )}
       >
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-foreground">{t('range.filter.custom')}</span>
+        <div className="flex shrink-0 items-center justify-between gap-2 whitespace-nowrap md:w-[168px] md:pt-1">
+          <span className="flex items-center gap-2 whitespace-nowrap text-xs font-semibold text-foreground">
+            <span className={cn('h-1.5 w-1.5 rounded-full', base === 'range' ? 'bg-[var(--ok)]' : 'bg-border-strong')} />
+            {t('range.filter.custom')}
+          </span>
           <Badge variant={base === 'range' ? 'ok' : 'neutral'}>
             {t(base === 'range' ? 'common.active' : 'common.switchTo')}
           </Badge>
         </div>
-
-        <div className="flex flex-col gap-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
           <Segmented
             size="sm"
-            value={base === 'range' ? rangeSel.key : ''}
+            value={activeRangeKey}
             onValueChange={(key) => {
               if (key === 'custom') applyCustom();
               else {
                 const found = presets.find((p) => p.key === key);
-                if (found) onRange(found);
+                if (found) onRange({ key: found.key, start: found.start, end: found.end });
               }
             }}
             ariaLabel={t('range.filter.custom')}
@@ -161,7 +171,7 @@ export default function ProgressRangeControls({
               },
             ]}
           />
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <Input
               type="date"
               aria-label={t('range.startDate')}
@@ -169,7 +179,7 @@ export default function ProgressRangeControls({
               max={draftEnd || undefined}
               onChange={(e) => onDraftStart(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') applyCustom(e.currentTarget.value, draftEnd); }}
-              className="h-8 flex-1 min-w-[130px] font-mono text-xs"
+              className="h-8 min-w-[130px] flex-1 font-mono text-xs"
             />
             <span className="text-xs text-subtle">—</span>
             <Input
@@ -179,7 +189,7 @@ export default function ProgressRangeControls({
               min={draftStart || undefined}
               onChange={(e) => onDraftEnd(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') applyCustom(draftStart, e.currentTarget.value); }}
-              className="h-8 flex-1 min-w-[130px] font-mono text-xs"
+              className="h-8 min-w-[130px] flex-1 font-mono text-xs"
             />
             <Button variant="secondary" size="sm" onClick={() => applyCustom()}>
               {t('range.apply')}
