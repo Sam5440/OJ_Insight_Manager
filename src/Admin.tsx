@@ -8,6 +8,7 @@ import { adminApi, api } from './lib/api';
 import { errText } from './lib/errors';
 import { Select } from './components/ui/select';
 import { PLATFORM_META, PLATFORM_ORDER } from './lib/platforms';
+import { ThemeSwitcher, useTheme } from './lib/theme';
 import type { AdminOverview, BackupInfo, NotifySettings, Platform, ProxyEntry, ProxyMode, ProxySettings, ScheduleSettings, ShareInfo, ThemeName, WeeklyReport } from './types';
 
 const PROXY_MODES: Array<{ value: ProxyMode; label: string }> = [
@@ -23,13 +24,14 @@ type Tab = 'users' | 'groups' | 'schedule' | 'monitor' | 'security';
 
 export default function AdminPage() {
   const [hasToken, setHasToken] = useState(() => !!localStorage.getItem('oj_admin_token'));
-  if (!hasToken) return <Login onOk={() => setHasToken(true)} />;
-  return <Panel onLogout={() => setHasToken(false)} />;
+  const [theme, setTheme] = useTheme();
+  if (!hasToken) return <Login onOk={() => setHasToken(true)} theme={theme} onChangeTheme={setTheme} />;
+  return <Panel onLogout={() => setHasToken(false)} theme={theme} onChangeTheme={setTheme} />;
 }
 
 // ------------------------------------------------------------------- login
 
-function Login({ onOk }: { onOk: () => void }) {
+function Login({ onOk, theme, onChangeTheme }: { onOk: () => void; theme: ThemeName; onChangeTheme: (t: ThemeName) => void }) {
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -43,7 +45,10 @@ function Login({ onOk }: { onOk: () => void }) {
   return (
     <div className="admin-shell">
       <div className="admin-login">
-        <div className="admin-login-mark" aria-hidden="true">{Array.from({ length: 9 }, (_, i) => <span key={i} />)}</div>
+        <div className="admin-login-top">
+          <div className="admin-login-mark" aria-hidden="true">{Array.from({ length: 9 }, (_, i) => <span key={i} />)}</div>
+          <ThemeSwitcher theme={theme} onChange={onChangeTheme} compact />
+        </div>
         <h1>OJ Insight 管理后台</h1>
         <p className="muted">登录后可管理用户组、用户与平台绑定、自动同步计划。</p>
         <label>用户名<input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" /></label>
@@ -59,7 +64,7 @@ function Login({ onOk }: { onOk: () => void }) {
 
 // -------------------------------------------------------------------- panel
 
-function Panel({ onLogout }: { onLogout: () => void }) {
+function Panel({ onLogout, theme, onChangeTheme }: { onLogout: () => void; theme: ThemeName; onChangeTheme: (t: ThemeName) => void }) {
   const [tab, setTab] = useState<Tab>('users');
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [error, setError] = useState('');
@@ -74,12 +79,12 @@ function Panel({ onLogout }: { onLogout: () => void }) {
     }
   }, [onLogout]);
   useEffect(() => { reload(); }, [reload]);
-  const groupName = (id: string | null) => overview?.groups.find((g) => g.id === id)?.name || '未分组';
   return (
     <div className="admin-shell">
       <header className="admin-topbar">
         <div><small>OJ INSIGHT ADMIN</small><h1>管理后台</h1></div>
         <div className="topbar-actions">
+          <ThemeSwitcher theme={theme} onChange={onChangeTheme} compact />
           <a className="btn-ghost" href="#/"><ArrowLeft size={14} />返回前台</a>
           <button className="btn-ghost" onClick={async () => { await adminApi.logout(); onLogout(); }}><LogOut size={14} />退出登录</button>
         </div>
@@ -307,30 +312,33 @@ function GroupsTab({ overview, reload }: { overview: AdminOverview; reload: () =
   const [name, setName] = useState('');
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const say = (text: string, ok = true) => { setMsg({ text, ok }); window.setTimeout(() => setMsg(null), 3600); };
   const membersOf = (id: string) => overview.users.filter((u) => u.groupId === id);
   const add = async () => {
     if (!name.trim()) return;
     setBusy(true);
-    try { await adminApi.upsertGroup(null, name.trim()); setName(''); await reload(); }
-    catch (e) { alert(errText(e)); }
+    try { await adminApi.upsertGroup(null, name.trim()); setName(''); say('分组已创建'); await reload(); }
+    catch (e) { say(errText(e), false); }
     finally { setBusy(false); }
   };
   return (
     <section className="panel admin-groups">
       <div className="panel-head"><div><small>GROUPS</small><h2>用户组管理</h2><p>用户组用于在前台侧边栏对用户分组展示。</p></div></div>
       <div className="admin-inline-form">
-        <input placeholder="新分组名称" value={name} onChange={(e) => setName(e.target.value)} />
+        <input placeholder="新分组名称" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add(); }} />
         <button className="btn-ghost" onClick={add} disabled={busy || !name.trim()}><Plus size={14} />添加分组</button>
       </div>
+      {msg && <div className={`account-json-msg${msg.ok ? '' : ' error'}`} style={{ marginBottom: 10 }}>{msg.text}</div>}
       <div className="admin-group-list">
         {overview.groups.map((g) => (
           <div className="admin-group-row" key={g.id}>
             <input value={edits[g.id] ?? g.name} onChange={(e) => setEdits({ ...edits, [g.id]: e.target.value })} />
             <small>{membersOf(g.id).length} 个成员</small>
-            <button className="btn-ghost" onClick={async () => { try { await adminApi.upsertGroup(g.id, edits[g.id] ?? g.name); await reload(); } catch (err) { alert(errText(err)); } }}>保存</button>
+            <button className="btn-ghost" onClick={async () => { try { await adminApi.upsertGroup(g.id, edits[g.id] ?? g.name); say('分组已保存'); await reload(); } catch (err) { say(errText(err), false); } }}>保存</button>
             <button className="btn-ghost danger" onClick={async () => {
               if (!confirm(`删除分组「${g.name}」？组内用户将移动到「未分组」。`)) return;
-              try { await adminApi.deleteGroup(g.id); await reload(); } catch (err) { alert(errText(err)); }
+              try { await adminApi.deleteGroup(g.id); say('分组已删除'); await reload(); } catch (err) { say(errText(err), false); }
             }}><Trash2 size={13} />删除</button>
           </div>
         ))}
@@ -448,80 +456,97 @@ function ScheduleTab({ settings, reload, onGoMonitor }: { settings: AdminOvervie
     finally { setSyncAllBusy(false); }
   };
   return (
-    <section className="panel admin-schedule">
-      <div className="panel-head"><div><small>AUTO SYNC SCHEDULE</small><h2>自动同步计划</h2><p>每天从指定小时开始，每隔固定小时数刷新一次（包含起始时刻）；同一时刻多个用户按顺序错开执行。</p></div></div>
-      <div className="admin-form-grid">
-        <label className="toggle-row">
-          <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
-          <span>启用自动同步{form.enabled ? '（已启用）' : '（已停用）'}</span>
-        </label>
-        <label>每日开始小时（0–23）<input type="number" min={0} max={23} value={form.startHour} onChange={(e) => setForm({ ...form, startHour: Number(e.target.value) })} /></label>
-        <label>刷新间隔（小时，1–24）<input type="number" min={1} max={24} value={form.intervalHours} onChange={(e) => setForm({ ...form, intervalHours: Number(e.target.value) })} /></label>
-        <label>用户间错开分钟（0–720）<input type="number" min={0} max={720} value={form.userStaggerMinutes} onChange={(e) => setForm({ ...form, userStaggerMinutes: Number(e.target.value) })} /></label>
-      </div>
-      <div className="admin-preview">
-        <small>下次执行预览（UTC+8）：</small>
-        <ul>
-          {preview.map(({ at }, i) => (
-            <li key={i}>
-              <strong>{at.toLocaleString('zh-CN', { hour12: false })}</strong>
-              {form.enabled && (
-                <span>
-                  {' '}→ 用户A {new Date(at.getTime()).toLocaleTimeString('zh-CN', { hour12: false })}
-                  {form.userStaggerMinutes > 0 && <> · 用户B +{form.userStaggerMinutes}min · 用户C +{form.userStaggerMinutes * 2}min…</>}
-                </span>
-              )}
-            </li>
-          ))}
-        </ul>
-        <small className="muted">默认配置即需求值：从 0 点开始、每 4 小时（00:00 / 04:00 / …）、每个用户间隔 10 分钟。以上示例用户名仅作演示。</small>
-      </div>
-      <div className="panel-head" style={{ marginTop: 18 }}><div><small>MANUAL SYNC ALL</small><h2>一键刷新全部用户</h2><p>立即把所有已绑定账号的用户加入同步队列：与自动计划共用同一条串行队列，按各平台限流依次执行；期间可随时在「监控队列」查看实时进度。</p></div></div>
-      <div className="csv-actions">
-        <button className="primary" onClick={() => runSyncAll(false)} disabled={syncAllBusy || syncAllRemaining > 0}>
-          <RefreshCw size={15} className={syncAllRemaining > 0 ? 'spin' : ''} />
-          {syncAllRemaining > 0 ? `正在刷新全部用户 · 剩余 ${syncAllRemaining} 人` : '一键刷新全部用户（增量）'}
-        </button>
-        <button className="btn-ghost" onClick={() => runSyncAll(true)} disabled={syncAllBusy || syncAllRemaining > 0}>全量重建全部用户</button>
-        <button className="btn-ghost" onClick={onGoMonitor}><Activity size={15} />监控队列</button>
-        {syncAllMsg && <span className={`account-json-msg${syncAllMsg.ok ? '' : ' error'}`}>{syncAllMsg.text}</span>}
-      </div>
-      <div className="panel-head" style={{ marginTop: 18 }}><div><small>WEEKLY REPORT & NOTIFY</small><h2>周报与通知</h2><p>每周一自动生成上周周报（各组新解题数、排名变化、掉队名单）；配置 Webhook 后自动推送到群聊机器人。</p></div></div>
-      <NotifyForm settings={settings.notify} reload={reload} />
-      <div className="panel-head" style={{ marginTop: 18 }}><div><small>OUTBOUND NETWORK</small><h2>抓取网络（代理）</h2><p>默认走电脑本机网络直连；需要时可为全部平台设置同一个代理，或单独为某个平台覆盖。保存后下一次同步立即使用新线路。</p></div></div>
-      <div className="proxy-chips">
-        <button type="button" className={`compare-platform-chip${ovPlatform === '' ? ' active' : ''}`} onClick={() => setOvPlatform('')}>全局出口</button>
-        {PLATFORM_ORDER.map((p) => (
-          <button key={p} type="button" className={`compare-platform-chip${ovPlatform === p ? ' active' : ''}${override ? ' has-override' : ''}`} style={ovPlatform === p ? { borderColor: PLATFORM_META[p].accent, color: PLATFORM_META[p].accent } : undefined} onClick={() => setOvPlatform(p)}>
-            <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />{PLATFORM_META[p].name}{override ? ' · 已覆盖' : ''}
+    <div className="admin-stack">
+      <section className="panel">
+        <div className="panel-head"><div><small>AUTO SYNC SCHEDULE</small><h2>自动同步计划</h2><p>每天从指定小时开始，每隔固定小时数刷新一次（包含起始时刻）；同一时刻多个用户按顺序错开执行。</p></div></div>
+        <div className="admin-form-grid">
+          <label className="toggle-row">
+            <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
+            <span>启用自动同步{form.enabled ? '（已启用）' : '（已停用）'}</span>
+          </label>
+          <label>每日开始小时（0–23）<input type="number" min={0} max={23} value={form.startHour} onChange={(e) => setForm({ ...form, startHour: Number(e.target.value) })} /></label>
+          <label>刷新间隔（小时，1–24）<input type="number" min={1} max={24} value={form.intervalHours} onChange={(e) => setForm({ ...form, intervalHours: Number(e.target.value) })} /></label>
+          <label>用户间错开分钟（0–720）<input type="number" min={0} max={720} value={form.userStaggerMinutes} onChange={(e) => setForm({ ...form, userStaggerMinutes: Number(e.target.value) })} /></label>
+        </div>
+        <div className="admin-preview">
+          <small>下次执行预览（UTC+8）：</small>
+          <ul>
+            {preview.map(({ at }, i) => (
+              <li key={i}>
+                <strong>{at.toLocaleString('zh-CN', { hour12: false })}</strong>
+                {form.enabled && (
+                  <span>
+                    {' '}→ 用户A {new Date(at.getTime()).toLocaleTimeString('zh-CN', { hour12: false })}
+                    {form.userStaggerMinutes > 0 && <> · 用户B +{form.userStaggerMinutes}min · 用户C +{form.userStaggerMinutes * 2}min…</>}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+          <small className="muted">默认配置即需求值：从 0 点开始、每 4 小时（00:00 / 04:00 / …）、每个用户间隔 10 分钟。以上示例用户名仅作演示。</small>
+        </div>
+      </section>
+
+      <section className="panel">
+        <div className="panel-head"><div><small>MANUAL SYNC ALL</small><h2>一键刷新全部用户</h2><p>立即把所有已绑定账号的用户加入同步队列：与自动计划共用同一条串行队列，按各平台限流依次执行；期间可随时在「监控队列」查看实时进度。</p></div></div>
+        <div className="csv-actions">
+          <button className="primary" onClick={() => runSyncAll(false)} disabled={syncAllBusy || syncAllRemaining > 0}>
+            <RefreshCw size={15} className={syncAllRemaining > 0 ? 'spin' : ''} />
+            {syncAllRemaining > 0 ? `正在刷新全部用户 · 剩余 ${syncAllRemaining} 人` : '一键刷新全部用户（增量）'}
           </button>
-        ))}
-        <small className="muted">{ovPlatform ? `正在编辑 ${PLATFORM_META[ovPlatform].name} 的单独出口` : '正在编辑全部平台的默认出口'}</small>
-      </div>
-      <div className="admin-form-grid proxy-grid">
-        <label>出口模式<Select ariaLabel="抓取出口模式" value={activeMode} onValueChange={(value) => setProxyMode(value as ProxyMode)} options={PROXY_MODES} /></label>
-        {activeMode !== 'direct' && <>
-          <label>代理主机<input value={activeHost} placeholder="127.0.0.1 或代理域名" onChange={(e) => setProxyField('host', e.target.value)} /></label>
-          <label>端口<input type="number" min={1} max={65535} value={activePort || ''} placeholder="7890" onChange={(e) => setProxyField('port', Number(e.target.value))} /></label>
-          <label>用户名（可选）<input value={activeUser} autoComplete="off" onChange={(e) => setProxyField('username', e.target.value)} /></label>
-          <label>密码（可选）<input type="password" value={activePass} autoComplete="new-password" onChange={(e) => setProxyField('password', e.target.value)} /></label>
-        </>}
-      </div>
-      <div className="csv-actions">
-        <span className="muted proxy-hint">{activeMode === 'direct' ? '当前为直连：所有抓取请求直接走电脑网络。' : `当前经 ${activeMode}://${activeHost || '未填写'}:${activePort || '—'} 出站。`}</span>
-        {ovPlatform && override && <button className="btn-ghost" onClick={clearOverride}>清除该平台覆盖（恢复跟随全局）</button>}
-      </div>
-      <div className="panel-head" style={{ marginTop: 18 }}><div><small>SUMMARY DEFAULT PERIOD</small><h2>全站汇总默认周期</h2><p>前台「全站汇总」页面首次进入与刷新时默认选中的统计周期。</p></div></div>
-      <div className="segmented seg-inline" style={{ width: 'max-content' }}>
-        {PERIOD_OPTIONS.map((p) => (
-          <button key={p.value} className={defaultPeriod === p.value ? 'active' : ''} onClick={() => setDefaultPeriod(p.value)}>{p.label}</button>
-        ))}
-      </div>
-      <div className="csv-actions">
-        <button className="primary" onClick={save} disabled={busy}><Save size={15} />{busy ? '保存中…' : '保存全部设置'}</button>
-        {msg && <span className={`account-json-msg${msg.includes('已保存') ? '' : ' error'}`}>{msg}</span>}
-      </div>
-    </section>
+          <button className="btn-ghost" onClick={() => runSyncAll(true)} disabled={syncAllBusy || syncAllRemaining > 0}>全量重建全部用户</button>
+          <button className="btn-ghost" onClick={onGoMonitor}><Activity size={15} />监控队列</button>
+          {syncAllMsg && <span className={`account-json-msg${syncAllMsg.ok ? '' : ' error'}`}>{syncAllMsg.text}</span>}
+        </div>
+      </section>
+
+      <section className="panel">
+        <div className="panel-head"><div><small>WEEKLY REPORT & NOTIFY</small><h2>周报与通知</h2><p>每周一自动生成上周周报（各组新解题数、排名变化、掉队名单）；配置 Webhook 后自动推送到群聊机器人。</p></div></div>
+        <NotifyForm settings={settings.notify} reload={reload} />
+      </section>
+
+      <section className="panel">
+        <div className="panel-head"><div><small>OUTBOUND NETWORK</small><h2>抓取网络（代理）</h2><p>默认走电脑本机网络直连；需要时可为全部平台设置同一个代理，或单独为某个平台覆盖。保存后下一次同步立即使用新线路。</p></div></div>
+        <div className="proxy-chips">
+          <button type="button" className={`compare-platform-chip${ovPlatform === '' ? ' active' : ''}`} onClick={() => setOvPlatform('')}>全局出口</button>
+          {PLATFORM_ORDER.map((p) => {
+            const hasOv = !!proxy.by_platform?.[p];
+            return (
+              <button key={p} type="button" className={`compare-platform-chip${ovPlatform === p ? ' active' : ''}${hasOv ? ' has-override' : ''}`} style={ovPlatform === p ? { borderColor: PLATFORM_META[p].accent, color: PLATFORM_META[p].accent } : undefined} onClick={() => setOvPlatform(p)}>
+                <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />{PLATFORM_META[p].name}{hasOv ? ' · 已覆盖' : ''}
+              </button>
+            );
+          })}
+          <small className="muted">{ovPlatform ? `正在编辑 ${PLATFORM_META[ovPlatform].name} 的单独出口` : '正在编辑全部平台的默认出口'}</small>
+        </div>
+        <div className="admin-form-grid proxy-grid">
+          <label>出口模式<Select ariaLabel="抓取出口模式" value={activeMode} onValueChange={(value) => setProxyMode(value as ProxyMode)} options={PROXY_MODES} /></label>
+          {activeMode !== 'direct' && <>
+            <label>代理主机<input value={activeHost} placeholder="127.0.0.1 或代理域名" onChange={(e) => setProxyField('host', e.target.value)} /></label>
+            <label>端口<input type="number" min={1} max={65535} value={activePort || ''} placeholder="7890" onChange={(e) => setProxyField('port', Number(e.target.value))} /></label>
+            <label>用户名（可选）<input value={activeUser} autoComplete="off" onChange={(e) => setProxyField('username', e.target.value)} /></label>
+            <label>密码（可选）<input type="password" value={activePass} autoComplete="new-password" onChange={(e) => setProxyField('password', e.target.value)} /></label>
+          </>}
+        </div>
+        <div className="csv-actions">
+          <span className="muted proxy-hint">{activeMode === 'direct' ? '当前为直连：所有抓取请求直接走电脑网络。' : `当前经 ${activeMode}://${activeHost || '未填写'}:${activePort || '—'} 出站。`}</span>
+          {ovPlatform && override && <button className="btn-ghost" onClick={clearOverride}>清除该平台覆盖（恢复跟随全局）</button>}
+        </div>
+      </section>
+
+      <section className="panel">
+        <div className="panel-head"><div><small>SUMMARY DEFAULT PERIOD</small><h2>进度总览默认周期</h2><p>前台首次进入与刷新时默认选中的统计周期。</p></div></div>
+        <div className="segmented seg-inline" style={{ width: 'max-content', marginBottom: 14 }}>
+          {PERIOD_OPTIONS.map((p) => (
+            <button key={p.value} className={defaultPeriod === p.value ? 'active' : ''} onClick={() => setDefaultPeriod(p.value)}>{p.label}</button>
+          ))}
+        </div>
+        <div className="csv-actions">
+          <button className="primary" onClick={save} disabled={busy}><Save size={15} />{busy ? '保存中…' : '保存全部设置'}</button>
+          {msg && <span className={`account-json-msg${msg.includes('已保存') ? '' : ' error'}`}>{msg}</span>}
+        </div>
+      </section>
+    </div>
   );
 }
 

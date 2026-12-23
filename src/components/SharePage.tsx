@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, ExternalLink, Link as LinkIcon, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, Link as LinkIcon, ShieldCheck } from 'lucide-react';
 import Heatmap from './Heatmap';
 import StatCards from './StatCards';
 import { api } from '../lib/api';
 import { PLATFORM_META, PLATFORM_ORDER } from '../lib/platforms';
+import { ThemeSwitcher, useTheme } from '../lib/theme';
 import type { ShareView } from '../types';
 
 export default function SharePage({ token }: { token: string }) {
   const [view, setView] = useState<ShareView | null>(null);
   const [error, setError] = useState('');
+  const [theme, setTheme] = useTheme();
   useEffect(() => {
     api.share(token).then(setView).catch((e) => setError(String((e as Error)?.message || e)));
   }, [token]);
@@ -18,14 +20,20 @@ export default function SharePage({ token }: { token: string }) {
       <small>PUBLIC SHARE · READ ONLY</small>
       <h1>{view ? (view.type === 'user' ? `${view.name} 的刷题数据` : `${view.name} · 分组周榜`) : '公开分享'}</h1>
       <p>只读分享页面 · 不包含任何账号凭据 · 由 OJ Insight Manager 生成</p>
-    </div><div className="brand-mark share-mark" aria-hidden="true">{Array.from({ length: 9 }, (_, i) => <span key={i} />)}</div></header>
+    </div>
+    <div className="topbar-actions">
+      <ThemeSwitcher theme={theme} onChange={setTheme} compact />
+      <div className="brand-mark share-mark" aria-hidden="true">{Array.from({ length: 9 }, (_, i) => <span key={i} />)}</div>
+    </div></header>
     {error && <div className="warning"><AlertTriangle size={16} />{error}</div>}
     {!view && !error && <div className="loading-block">读取中…</div>}
     {view?.type === 'user' && view.snapshot && <>
       <section className="panel" style={{ marginBottom: 12 }}>
         <div className="panel-head"><div><small>OVERVIEW</small><h2>生涯与近一年统计</h2></div>
           <small className="muted">共解 {view.total_solved?.toLocaleString()} 题 · 数据截至 {new Date(view.generated_at * 1000).toLocaleString('zh-CN', { hour12: false })}</small></div>
+        <div className="section-title"><small>CAREER</small><h2>生涯统计</h2></div>
         <StatCards stats={view.snapshot.career} />
+        <div className="section-title"><small>LAST 365 DAYS</small><h2>近一年统计</h2></div>
         <StatCards stats={view.snapshot.stats} />
       </section>
       <section className="panel" style={{ marginBottom: 12 }}>
@@ -82,7 +90,7 @@ function LeaderTable({ rows }: { rows: ShareView['board'] extends null ? never :
   if (!rows?.length) return <div className="empty">本周暂无数据</div>;
   return <div className="leader-table">
     {rows.map((r) => (
-      <div className="leader-row" key={r.userId}>
+      <div className="leader-row share-leader-row" key={r.userId}>
         <em className={`leader-rank${r.rank <= 3 ? ` r${r.rank}` : ''}`}>{r.rank}</em>
         <strong>{r.userName}</strong>
         <small>{r.groupName}</small>

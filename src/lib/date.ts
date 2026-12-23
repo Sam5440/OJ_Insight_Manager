@@ -1,5 +1,5 @@
 export function toDay(ts: number) {
-  return new Date(ts * 1000).toISOString().slice(0, 10);
+  return new Date((ts + 8 * 3600) * 1000).toISOString().slice(0, 10);
 }
 
 export function formatDateTime(ts: number | null) {
@@ -10,9 +10,9 @@ export function formatDateTime(ts: number | null) {
 }
 
 export function today() {
-  return new Date().toISOString().slice(0, 10);
+  return new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
 }
 
 export function currentYear() {
-  return new Date().getFullYear();
+  return Number(today().slice(0, 4));
 }

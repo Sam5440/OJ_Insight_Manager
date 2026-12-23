@@ -31,14 +31,14 @@ export const COUNT_MODES: Array<{ value: CountMode; label: string; note: string 
  * 未定级（0 分 / 无记录）不归入任何颜色，由调用方显示为「未定级」。
  */
 export const ATCODER_RATING_BANDS: Array<{ key: string; min: number; max: number | null; color: string; label: string }> = [
-  { key: 'gray', min: 1, max: 399, color: '#808080', label: '灰' },
-  { key: 'brown', min: 400, max: 799, color: '#804000', label: '茶' },
-  { key: 'green', min: 800, max: 1199, color: '#008000', label: '绿' },
-  { key: 'cyan', min: 1200, max: 1599, color: '#00c0c0', label: '水' },
-  { key: 'blue', min: 1600, max: 1999, color: '#0000ff', label: '蓝' },
-  { key: 'yellow', min: 2000, max: 2399, color: '#c0c000', label: '黄' },
-  { key: 'orange', min: 2400, max: 2799, color: '#ff8000', label: '橙' },
-  { key: 'red', min: 2800, max: null, color: '#ff0000', label: '红' },
+  { key: 'gray', min: 1, max: 399, color: 'var(--atc-gray)', label: '灰' },
+  { key: 'brown', min: 400, max: 799, color: 'var(--atc-brown)', label: '茶' },
+  { key: 'green', min: 800, max: 1199, color: 'var(--atc-green)', label: '绿' },
+  { key: 'cyan', min: 1200, max: 1599, color: 'var(--atc-cyan)', label: '水' },
+  { key: 'blue', min: 1600, max: 1999, color: 'var(--atc-blue)', label: '蓝' },
+  { key: 'yellow', min: 2000, max: 2399, color: 'var(--atc-yellow)', label: '黄' },
+  { key: 'orange', min: 2400, max: 2799, color: 'var(--atc-orange)', label: '橙' },
+  { key: 'red', min: 2800, max: null, color: 'var(--atc-red)', label: '红' },
 ];
 
 /** rating → 段位色；后端找不到（旧接口 / 未定级）时前端就地推导，避免主题色错位 */

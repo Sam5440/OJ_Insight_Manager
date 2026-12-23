@@ -3,7 +3,10 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import AdminPage from './Admin';
 import SharePage from './components/SharePage';
+import { initTheme } from './lib/theme';
 import './styles.css';
+
+initTheme();
 
 function Root() {
   const [hash, setHash] = React.useState(window.location.hash);

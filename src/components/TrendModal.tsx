@@ -151,8 +151,8 @@ function TrendChart({ points, mode, hoverIdx, selectedDay, onHover, onSelect }: 
   onHover: (i: number | null) => void;
   onSelect: (day: string) => void;
 }) {
-  const W = 640; const H = 210;
-  const pad = { l: 34, r: 12, t: 14, b: 24 };
+  const W = 640; const H = 265;
+  const pad = { l: 36, r: 16, t: 22, b: 28 };
   // 曲线数值：本期去重用 count；全期去重/一并显示用 count_first（旧数据兜底回 count）
   const pointMain = (p: TrendPoint) => (mode === 'period' ? p.count : (p.count_first ?? p.count));
   const pointSub = (p: TrendPoint) => (mode === 'both' ? p.count : undefined);
@@ -174,7 +174,7 @@ function TrendChart({ points, mode, hoverIdx, selectedDay, onHover, onSelect }: 
       {hp && (
         <div
           className="chart-tip"
-          style={{ left: `${Math.min(78, Math.max(0, ((hoverIdx! + 0.5) / points.length) * 100))}%` }}
+          style={{ left: `${Math.min(80, Math.max(20, ((hoverIdx! + 0.5) / points.length) * 100))}%` }}
         >
           <div className="tip-date">{hp.day} {wd(hp.day)}</div>
           <div className="tip-total">合计 {cnt(tipMain, tipSub)} 题</div>

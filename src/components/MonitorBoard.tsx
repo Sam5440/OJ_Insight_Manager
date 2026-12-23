@@ -37,7 +37,7 @@ export default function MonitorBoard() {
   return (
     <>
       <section className="panel mq-board">
-        <div className="panel-head"><div><small>SYNC QUEUE MONITOR</small><h2>监控队列</h2>
+        <div className="panel-head"><div><small>PLATFORM QUEUES</small><h2>各平台同步队列</h2>
           <p>横轴为各做题平台；每个用户展示抓取阶段、百分比进度与下次计划刷新。底层所有出站请求共用一个限流计时器。</p></div>
           <div className="mq-head-right">
             <span className="mq-proxy" title="抓取默认走电脑本机网络，可在管理后台按平台切换代理">
@@ -52,7 +52,6 @@ export default function MonitorBoard() {
           {PLATFORM_ORDER.map((p) => {
             const col = data?.platforms.find((x) => x.platform === p);
             const entries = (col?.entries || []).slice().sort((a, b) => (b.kind === 'active' ? 1 : 0) - (a.kind === 'active' ? 1 : 0));
-            const rolling = entries.length > 6;
             return (
               <div className="mq-col" key={p}>
                 <header>
@@ -60,13 +59,11 @@ export default function MonitorBoard() {
                   <strong>{PLATFORM_META[p].name}</strong>
                   <small>{entries.length} 人</small>
                 </header>
-                <div className={`mq-col-list${rolling ? ' rolling' : ''}`}>
-                  <div className="mq-roll">
-                    {(rolling ? [...entries, ...entries] : entries).map((e, i) => (
-                      <EntryCard key={`${e.userId}-${i}`} entry={e} />
-                    ))}
-                    {!entries.length && <div className="mq-empty">暂无绑定用户</div>}
-                  </div>
+                <div className="mq-col-list">
+                  {entries.map((e, i) => (
+                    <EntryCard key={`${e.userId}-${i}`} entry={e} />
+                  ))}
+                  {!entries.length && <div className="mq-empty">暂无绑定用户</div>}
                 </div>
               </div>
             );
@@ -143,7 +140,7 @@ function RecentPanel({ items }: { items: MonitorRecent[] }) {
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [rawKey, setRawKey] = useState<string | null>(null);
   return (
-    <section className="panel">
+    <section className="panel mq-recent-panel">
       <div className="panel-head"><div><small>RECENT FETCHES · {items.length}</small><h2>抓取原文与变化</h2>
         <p>每次同步结束记录抓取阶段、上游返回原文片段，并与上一次抓取对比提交量与题量的变化（含原文样本，仅管理员可见）。</p></div></div>
       {!items.length && <div className="empty">还没有已结束的抓取任务，触发一次同步后即可在这里看到原文与变化。</div>}

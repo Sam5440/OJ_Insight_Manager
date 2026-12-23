@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardCopy, Download, ExternalLink, FileSpreadsheet, FileText, Github, Menu, Printer, RefreshCw, ShieldCheck } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, ClipboardCopy, Download, ExternalLink, FileSpreadsheet, Github, Menu, Printer, RefreshCw, ShieldCheck, TrendingUp } from 'lucide-react';
 import Sidebar, { type Page } from './components/Sidebar';
 import MonitorBoard from './components/MonitorBoard';
 import TrendModal from './components/TrendModal';
@@ -14,7 +14,8 @@ import { exportHeatmap, exportSubmissionsCsv } from './lib/export';
 import { errText } from './lib/errors';
 import { currentYear, formatDateTime, today } from './lib/date';
 import { COUNT_MODES, METRICS, PLATFORM_META, PLATFORM_ORDER, ratingTone } from './lib/platforms';
-import type { CardCell, CardPeriod, CountMode, CustomRange, DayDetail, GroupInfo, LeaderboardData, Metric, Platform, RatingData, RecordItem, Snapshot, SummaryCards, SummaryItem, SyncStatus, TeamFeedItem, ThemeName, TrendData, UserLite } from './types';
+import { useTheme, userHue } from './lib/theme';
+import type { CardCell, CardPeriod, CountMode, CustomRange, DayDetail, GroupInfo, LeaderboardData, Metric, Platform, RatingData, RecordItem, Snapshot, SummaryCards, SummaryItem, SyncStatus, TeamFeedItem, TrendData, UserLite } from './types';
 
 type TimeKind = 'until' | 'year' | 'custom';
 
@@ -22,8 +23,6 @@ const HASH_PAGES: Page[] = ['overview', 'insights', 'feed', 'monitor', 'submissi
 
 /** 旧入口已合并进「进度总览」：保留旧 hash 以兼容历史链接与书签 */
 const LEGACY_HASH: Record<string, Page> = { summary: 'insights', customstats: 'insights', leaderboard: 'insights' };
-
-const THEME_ORDER: ThemeName[] = ['dark', 'light', 'gray', 'shadcn'];
 
 // AC 数量口径切换
 
@@ -51,14 +50,13 @@ function CountNum({ value, sub }: { value: number; sub?: number }) {
   return <>{value.toLocaleString()}{showSub && <em className="count-sub">({sub!.toLocaleString()})</em>}</>;
 }
 
-function applyTheme(theme: ThemeName) {
-  const t = THEME_ORDER.includes(theme) ? theme : 'dark';
-  document.documentElement.dataset.theme = t;
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', t === 'dark' ? '#0a0e13' : t === 'light' ? '#f3f5f7' : '#101317');
+const isStandaloneHash = (hash: string) => /^#\/(admin|share\/)/.test(hash);
+
+function userChipStyle(id: string): CSSProperties {
+  return { '--chip-h': userHue(id) } as CSSProperties;
 }
 
-// 默认首页是「全站汇总」：空 hash / 未知 hash 都落在 summary；overview 改用 #/overview 深链接
+// 默认首页是「进度总览」：空 hash / 未知 hash 都落在 insights；overview 改用 #/overview 深链接
 // hash 支持带查询串（#/customstats?start=…&end=…），查询串只影响页面内部的筛选参数
 function hashParts(): { page: string; query: URLSearchParams } {
   const raw = window.location.hash.replace(/^#\/?/, '');
@@ -119,32 +117,25 @@ export default function App() {
   const [navOpen, setNavOpen] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [page, setPage] = useState<Page>(pageFromHash);
-  const [theme, setTheme] = useState<ThemeName>(() => {
-    const saved = localStorage.getItem('oj_theme');
-    return (saved && THEME_ORDER.includes(saved as ThemeName) ? saved : 'dark') as ThemeName;
-  });
+  const [theme, setTheme] = useTheme();
 
-  // TOOLS 区（导出/报告/数据源/账号绑定/关于）仅管理员登录后可见
+  // TOOLS 区（导出/报告/数据源/账号绑定）仅管理员登录后可见
   useEffect(() => {
     if (isTauri) { setIsAdmin(true); return; }
     api.verifyAdmin().then((r) => setIsAdmin(r.admin)).catch(() => setIsAdmin(false));
-    // 站点默认主题：本地未手动选择时跟随服务端设置
-    api.publicSettings().then((s) => {
-      if (!localStorage.getItem('oj_theme') && s.theme) applyTheme(s.theme as ThemeName);
-    }).catch(() => { /* 忽略 */ });
   }, []);
 
+  // hash 与页面状态保持同步（支持深链接与浏览器前进后退），忽略独立路由 #/admin、#/share/*
   useEffect(() => {
-    applyTheme(theme);
-    localStorage.setItem('oj_theme', theme);
-  }, [theme]);
-
-  // hash 与页面状态保持同步（支持深链接与浏览器前进后退）
-  useEffect(() => {
-    const onHash = () => setPage(pageFromHash());
+    const onHash = () => {
+      if (isStandaloneHash(window.location.hash)) return;
+      setPage(pageFromHash());
+    };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
+
+  useEffect(() => { setDayDetail(null); }, [page, currentUserId]);
 
   const currentUser = users.find((u) => u.id === currentUserId) || null;
   const selectedPlatform: Platform | null = PLATFORM_ORDER.includes(page as Platform) ? page as Platform : null;
@@ -250,11 +241,11 @@ export default function App() {
        page === 'submissions' ? <SubmissionExplorer userId={currentUserId} users={users} /> :
        page === 'compare' ? <PlatformCompare users={users} groups={groups} /> :
        page === 'report' ? <ReportPage userId={currentUserId} userName={currentUser?.name || ''} metric={metric} /> :
-       page === 'settings' ? <SettingsPage statuses={statuses} /> :
+       page === 'settings' ? <SettingsPage statuses={statuses} notify={notify} /> :
        page === 'data' ? <DataPage statuses={statuses} syncing={syncing} onSync={syncOne} onSyncAll={syncAll} onReload={async () => { await Promise.all([loadSnapshot(), loadStatuses()]); }} notify={notify} /> :
        page === 'export' ? <ExportPage accountMap={accountMap} metric={metric} userId={currentUserId} userName={currentUser?.name || ''} /> :
        page === 'about' ? <AboutPage /> :
-       <DashboardPage platform={selectedPlatform} timeKind={timeKind} setTimeKind={setTimeKind} year={year} setYear={setYear} customStart={customStart} setCustomStart={setCustomStart} customEnd={customEnd} setCustomEnd={setCustomEnd} range={range} metric={metric} setMetric={setMetric} snapshot={snapshot} loading={loading} syncing={syncing} syncProgress={syncProgress} onSync={() => selectedPlatform ? syncOne(selectedPlatform) : syncAll()} onDay={openDay} onPlatform={(p)=>setPage(p)} userName={currentUser?.name || ''} userId={currentUserId} />}
+       <DashboardPage platform={selectedPlatform} timeKind={timeKind} setTimeKind={setTimeKind} year={year} setYear={setYear} customStart={customStart} setCustomStart={setCustomStart} customEnd={customEnd} setCustomEnd={setCustomEnd} range={range} metric={metric} setMetric={setMetric} snapshot={snapshot} loading={loading} syncing={syncing} syncProgress={syncProgress} onSync={() => selectedPlatform ? syncOne(selectedPlatform) : syncAll()} onDay={openDay} onPlatform={changePage} userName={currentUser?.name || ''} userId={currentUserId} />}
       </>}
     </main>
     <DayDrawer detail={dayDetail} loading={dayLoading} onClose={() => setDayDetail(null)} />
@@ -267,12 +258,12 @@ function DashboardPage({ platform, timeKind, setTimeKind, year, setYear, customS
   customStart: string; setCustomStart: (v: string) => void; customEnd: string; setCustomEnd: (v: string) => void;
   range:{start:string;end:string}; metric: Metric; setMetric: (m: Metric) => void; snapshot: Snapshot; loading: boolean; syncing: string | null; syncProgress:{done:number;total:number;added:number;failed:number}|null; onSync: () => void; onDay: (day: string) => void; onPlatform:(p:Platform)=>void; userName: string; userId: string;
 }) {
-  const title = platform ? PLATFORM_META[platform].name : '总览';
+  const title = platform ? PLATFORM_META[platform].name : '个人总览';
   const years = Array.from({ length: currentYear() - 2009 }, (_, i) => currentYear()-i);
   const label = timeKind==='until'?'至今（最近一年）': timeKind==='year'? String(year):`${customStart||'…'} — ${customEnd||'…'}`;
   const move=(delta:number)=>{if(timeKind==='year')setYear(Math.min(currentYear(),Math.max(2010,year+delta)));};
   return <>
-    <header className="topbar"><div><small>{platform ? 'PLATFORM ANALYTICS' : 'UNIFIED ANALYTICS'}{userName ? ` · ${userName}` : ''}</small><h1>{title}</h1><p>{platform ? '查看单平台生涯、当前范围、活动图与难度数据' : '将多个 Online Judge 的训练轨迹汇总为一套统计。'}</p></div><button className="primary" onClick={onSync} disabled={!!syncing}><RefreshCw size={16} className={syncing ? 'spin' : ''} />{syncProgress?`${syncProgress.done}/${syncProgress.total}`:syncing?'同步中':'同步'}</button></header>
+    <header className="topbar"><div><small>{platform ? 'PLATFORM ANALYTICS' : 'UNIFIED ANALYTICS'}{userName ? ` · ${userName}` : ''}</small><h1>{title}</h1><p>{platform ? '查看单平台生涯、当前范围、活动图与难度数据' : '将多个 Online Judge 的训练轨迹汇总为一套统计。'}</p></div><div className="topbar-actions"><button className="primary" onClick={onSync} disabled={!!syncing}><RefreshCw size={16} className={syncing ? 'spin' : ''} />{syncProgress?`${syncProgress.done}/${syncProgress.total}`:syncing?'同步中':'同步'}</button></div></header>
     {syncProgress&&<div className="sync-banner"><strong>正在同步 {syncProgress.done} / {syncProgress.total}</strong><span>新增 {syncProgress.added} 条 · {syncProgress.failed} 个平台失败</span><i><b style={{width:`${syncProgress.total?syncProgress.done/syncProgress.total*100:0}%`}}/></i></div>}
     <div className="toolbar">
       <label>时间范围
@@ -304,42 +295,42 @@ function DashboardPage({ platform, timeKind, setTimeKind, year, setYear, customS
 function RatingPanel({ userId }: { userId: string }) {
   const [data, setData] = useState<RatingData | null>(null);
   const [selected, setSelected] = useState<Platform | undefined>(undefined);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   useEffect(() => {
     if (!userId) return;
     api.ratings(userId).then((d) => {
       setData(d);
-      const platforms = Object.keys(d.latest) as Platform[];
-      setSelected((prev) => (prev && platforms.includes(prev) ? prev : platforms[0]));
     }).catch(() => { /* Rating 不可用时静默隐藏面板 */ });
   }, [userId]);
   const platforms = data ? (Object.keys(data.latest) as Platform[]).filter((p) => (data.rows.filter((r) => r.platform === p).length) >= 2) : [];
   if (!data || platforms.length === 0) return null;
-  const rows = data.rows.filter((r) => r.platform === selected && r.new_rating != null && r.new_rating > 0);
+  const activePlatform = selected && platforms.includes(selected) ? selected : platforms[0];
+  const rows = data.rows.filter((r) => r.platform === activePlatform && r.new_rating != null && r.new_rating > 0);
   // 未定级（0 分 / 无 Rated 记录）时曲线为空：此时用一段占位文案代替「min/max 为 Infinity」的崩溃或负刻度
-  if (rows.length === 0) return <section className="panel" style={{ marginTop: 12 }}>
-    <div className="panel-head"><div><small>RATING HISTORY · {PLATFORM_META[selected!].name}</small><h2>Rating 曲线</h2></div>
+  if (rows.length === 0) return <section className="panel rating-panel">
+    <div className="panel-head"><div><small>RATING HISTORY · {PLATFORM_META[activePlatform].name}</small><h2>Rating 曲线</h2></div>
       <div className="topbar-actions"><div className="difficulty-tabs" style={{ marginBottom: 0 }}>
-        {platforms.map((p) => <button className={p === selected ? 'active' : ''} onClick={() => setSelected(p)} key={p}>{PLATFORM_META[p].short}</button>)}
+        {platforms.map((p) => <button className={p === activePlatform ? 'active' : ''} onClick={() => { setSelected(p); setHoverIdx(null); }} key={p}>{PLATFORM_META[p].short}</button>)}
       </div><span className="rating-latest">未定级</span></div>
     </div>
-    <div className="empty">{PLATFORM_META[selected!].name} 还没有计入 Rating 的比赛，完成一场 Rated 比赛后这里会出现分数曲线。</div>
+    <div className="empty">{PLATFORM_META[activePlatform].name} 还没有计入 Rating 的比赛，完成一场 Rated 比赛后这里会出现分数曲线。</div>
   </section>;
-  const latest = selected ? data.latest[selected] : null;
-  // AtCoder 分数按段位染色（灰/茶/绿/水/蓝/黄/橙/红），其它平台用平台主色
-  const latestTone = selected === 'atcoder' ? (latest?.tone ?? ratingTone('atcoder', latest?.rating)) : null;
-  const W = 640, H = 170, PAD_X = 46, PAD_Y = 22;
+  const latest = data.latest[activePlatform];
+  const latestTone = activePlatform === 'atcoder' ? (latest?.tone ?? ratingTone('atcoder', latest?.rating)) : null;
+  const W = 640, H = 190, PAD_X = 46, PAD_Y = 24;
   const min = Math.min(...rows.map((r) => r.new_rating!)) - 60;
   const max = Math.max(...rows.map((r) => r.new_rating!)) + 60;
   const x = (i: number) => PAD_X + (i / Math.max(1, rows.length - 1)) * (W - PAD_X * 2);
   const y = (v: number) => PAD_Y + (1 - (v - min) / Math.max(1, max - min)) * (H - PAD_Y * 2);
   const points = rows.map((r, i) => `${x(i)},${y(r.new_rating!)}`).join(' ');
   const delta = rows.length >= 2 ? rows[rows.length - 1].new_rating! - rows[rows.length - 2].new_rating! : null;
-  const color = latestTone?.color ?? (selected ? PLATFORM_META[selected].accent : '#64d98a');
-  return <section className="panel" style={{ marginTop: 12 }}>
-    <div className="panel-head"><div><small>RATING HISTORY · {PLATFORM_META[selected!].name}</small><h2>Rating 曲线</h2></div>
+  const color = latestTone?.color ?? PLATFORM_META[activePlatform].accent;
+  const hp = hoverIdx != null && hoverIdx < rows.length ? rows[hoverIdx] : null;
+  return <section className="panel rating-panel">
+    <div className="panel-head"><div><small>RATING HISTORY · {PLATFORM_META[activePlatform].name}</small><h2>Rating 曲线</h2></div>
       <div className="topbar-actions">
         <div className="difficulty-tabs" style={{ marginBottom: 0 }}>
-          {platforms.map((p) => <button className={p === selected ? 'active' : ''} onClick={() => setSelected(p)} key={p}>{PLATFORM_META[p].short}</button>)}
+          {platforms.map((p) => <button className={p === activePlatform ? 'active' : ''} onClick={() => { setSelected(p); setHoverIdx(null); }} key={p}>{PLATFORM_META[p].short}</button>)}
         </div>
         {latest && <span className="rating-latest" style={{ borderColor: color, color }}>
           {latest.rating != null && latest.rating > 0 ? latest.rating.toLocaleString() : '未定级'}
@@ -348,7 +339,14 @@ function RatingPanel({ userId }: { userId: string }) {
         </span>}
       </div>
     </div>
-    <div className="rating-chart">
+    <div className="rating-chart" onMouseLeave={() => setHoverIdx(null)}>
+      {hp && hoverIdx != null && (
+        <div className="chart-tip" style={{ left: `${Math.min(82, Math.max(18, (x(hoverIdx) / W) * 100))}%` }}>
+          <div className="tip-date">{hp.contest_name}</div>
+          <div className="tip-total">{hp.old_rating ?? '—'} → {hp.new_rating ?? '—'}</div>
+          <div className="tip-row">{new Date(hp.epoch_second * 1000).toLocaleDateString('zh-CN')}{hp.rank != null ? ` · 排名 ${hp.rank}` : ''}</div>
+        </div>
+      )}
       <svg viewBox={`0 0 ${W} ${H}`} className="trend-svg">
         {[0, .25, .5, .75, 1].map((t) => (
           <g key={t}>
@@ -356,14 +354,21 @@ function RatingPanel({ userId }: { userId: string }) {
             <text x={PAD_X - 6} y={PAD_Y + t * (H - PAD_Y * 2) + 3} textAnchor="end" className="rating-tick">{Math.round(max - t * (max - min))}</text>
           </g>
         ))}
-        <polyline points={points} fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" opacity=".85" />
+        <polyline points={points} fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" opacity=".88" />
         {rows.map((r, i) => (
-          <circle key={i} cx={x(i)} cy={y(r.new_rating!)} r="3" fill={ratingTone(selected!, r.new_rating)?.color ?? color} opacity=".9">
-            <title>{`${r.contest_name}\n${new Date(r.epoch_second * 1000).toLocaleDateString('zh-CN')} · ${r.old_rating ?? '—'} → ${r.new_rating ?? '—'}${r.rank != null ? ` · 排名 ${r.rank}` : ''}`}</title>
-          </circle>
+          <circle
+            key={i}
+            cx={x(i)}
+            cy={y(r.new_rating!)}
+            r={hoverIdx === i ? 5 : 3.2}
+            fill={ratingTone(activePlatform, r.new_rating)?.color ?? color}
+            opacity={hoverIdx === i ? 1 : 0.9}
+            style={{ cursor: 'pointer' }}
+            onMouseEnter={() => setHoverIdx(i)}
+          />
         ))}
-        <text x={PAD_X} y={H - 4} className="rating-tick">{new Date(rows[0].epoch_second * 1000).toLocaleDateString('zh-CN')}</text>
-        <text x={W - PAD_X} y={H - 4} textAnchor="end" className="rating-tick">{new Date(rows[rows.length - 1].epoch_second * 1000).toLocaleDateString('zh-CN')}</text>
+        <text x={PAD_X} y={H - 5} className="rating-tick">{new Date(rows[0].epoch_second * 1000).toLocaleDateString('zh-CN')}</text>
+        <text x={W - PAD_X} y={H - 5} textAnchor="end" className="rating-tick">{new Date(rows[rows.length - 1].epoch_second * 1000).toLocaleDateString('zh-CN')}</text>
       </svg>
     </div>
     <small className="muted">共 {rows.length} 场 Rated 比赛 · 悬停数据点查看比赛名与变化 · 数据在每次同步时自动更新</small>
@@ -414,9 +419,10 @@ function LeaderTable({ data, mode, onPick }: { data: LeaderboardData; mode: Coun
         <div className="leader-cells">
           {PLATFORM_ORDER.map((p) => {
             const cell = r.cells[p];
-            if (!cell || (cell.cur === 0 && cell.prev === 0)) return null;
+            if (!cell) return null;
             const v = cellValue(cell, mode, 'cur');
             const sub = mode === 'both' ? cell.cur : undefined;
+            if (v === 0 && (sub === undefined || sub === 0)) return null;
             return <span key={p} className="leader-cell" title={`${PLATFORM_META[p].name}：${v.toLocaleString()}${sub !== undefined && sub !== v ? `（本期去重 ${sub.toLocaleString()}）` : ''}${cell.approx ? ' · 活动量口径' : ''}`}>
               <i style={{ background: PLATFORM_META[p].accent }} /><CountNum value={v} sub={sub} />
             </span>;
@@ -435,25 +441,27 @@ function TeamFeedPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
   const [userId, setUserId] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try { setItems(await api.teamFeed(200, userId || null, groupId || null)); setError(''); }
     catch (e) { setError(errText(e)); }
-    finally { setLoading(false); }
+    finally { if (!silent) setLoading(false); }
   }, [groupId, userId]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const timer = setInterval(() => load(true), 60000);
+    return () => clearInterval(timer);
+  }, [load]);
   const filteredUsers = users.filter((u) => !groupId || u.groupId === groupId);
-  const dayLabel = (ts: number) => {
-    const day = new Date((ts + 8 * 3600) * 1000).toISOString().slice(0, 10);
+  const compactTime = (ts: number) => {
+    const iso = new Date((ts + 8 * 3600) * 1000).toISOString();
+    const day = iso.slice(0, 10);
+    const hm = iso.slice(11, 16);
     const todayStr = today();
-    if (day === todayStr) return '今天';
-    if (day === new Date((Date.now() / 1000 - 86400 + 8 * 3600) * 1000).toISOString().slice(0, 10)) return '昨天';
-    return day.slice(5);
-  };
-  const userColor = (id: string) => {
-    let h = 0;
-    for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 360;
-    return `hsl(${h}, 55%, 62%)`;
+    const yestStr = new Date(Date.now() + 8 * 3600e3 - 86400e3).toISOString().slice(0, 10);
+    if (day === todayStr) return `今天 ${hm}`;
+    if (day === yestStr) return `昨天 ${hm}`;
+    return `${day.slice(5)} ${hm}`;
   };
   return <>
     <header className="topbar">
@@ -461,7 +469,7 @@ function TeamFeedPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
       <div className="topbar-actions">
         <Select ariaLabel="团队动态分组" value={groupId} onValueChange={(value) => { setGroupId(value); setUserId(''); }} options={[{ value: '', label: '全部分组' }, ...groups.map((g) => ({ value: g.id, label: g.name }))]} />
         <Select ariaLabel="团队动态成员" value={userId} onValueChange={setUserId} options={[{ value: '', label: '全部成员' }, ...filteredUsers.map((u) => ({ value: u.id, label: u.name }))]} />
-        <button className="primary" onClick={load} disabled={loading}><RefreshCw size={16} className={loading ? 'spin' : ''} />刷新</button>
+        <button className="primary" onClick={() => load()} disabled={loading}><RefreshCw size={16} className={loading ? 'spin' : ''} />刷新</button>
       </div>
     </header>
     {error && <div className="warning"><AlertTriangle size={16} />{error}</div>}
@@ -469,15 +477,19 @@ function TeamFeedPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
       <div className="panel-head"><div><small>NEWLY SOLVED · {items.length}</small><h2>新解题流</h2></div></div>
       {!items.length && !loading && <div className="empty">还没有任何新解题记录。管理员在后台绑定账号并同步后即可查看。</div>}
       <div className="summary-list">
-        {items.map((x) => (
-          <a href={x.problem_url || '#'} target={x.problem_url ? '_blank' : undefined} rel="noreferrer" key={`${x.userId}-${x.platform}-${x.problem_key}`}>
-            <small className="summary-time">{dayLabel(x.epoch_second)} · {formatDateTime(x.epoch_second)}</small>
-            <span className="user-chip" style={{ borderColor: userColor(x.userId), color: userColor(x.userId) }}>{x.userName}</span>
-            <span className="oj-badge" style={{ borderColor: PLATFORM_META[x.platform].accent, color: PLATFORM_META[x.platform].accent }}>{PLATFORM_META[x.platform].short}</span>
-            <div><strong>{x.problem_id || x.problem_name}</strong><span>{x.problem_name}</span></div>
-            <small>{x.difficulty ? `难度 ${x.difficulty}` : ''}</small>
-          </a>
-        ))}
+        {items.map((x) => {
+          const title = x.problem_id || x.problem_name;
+          const showSub = !!x.problem_id && !!x.problem_name && x.problem_id !== x.problem_name;
+          return (
+            <a href={x.problem_url || '#'} target={x.problem_url ? '_blank' : undefined} rel="noreferrer" key={`${x.userId}-${x.platform}-${x.problem_key}`}>
+              <small className="summary-time" title={formatDateTime(x.epoch_second)}>{compactTime(x.epoch_second)}</small>
+              <span className="user-chip" style={userChipStyle(x.userId)}>{x.userName}</span>
+              <span className="oj-badge" style={{ borderColor: PLATFORM_META[x.platform].accent, color: PLATFORM_META[x.platform].accent }}>{PLATFORM_META[x.platform].short}</span>
+              <div><strong>{title}</strong>{showSub && <span>{x.problem_name}</span>}</div>
+              <small>{x.difficulty ? `难度 ${x.difficulty}` : ''}</small>
+            </a>
+          );
+        })}
       </div>
     </section>
   </>;
@@ -580,30 +592,38 @@ function rangeLine(cards: SummaryCards): string {
   return `${parts.join(' · ')} · 基准 UTC+8`;
 }
 
-function badgeColor(id: string) {
-  let h = 0;
-  for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return `hsl(${h}, 55%, 62%)`;
-}
-
 /** 用户做题卡片网格：全站汇总与自定义统计共用。showPrev=false 时隐藏对照列（总计口径） */
-function UserCards({ data, mode, showPrev, onPick }: {
+function UserCards({ data, mode, showPrev, selectedUserId, onPick, onTrend }: {
   data: SummaryCards;
   mode: CountMode;
   showPrev: boolean;
+  selectedUserId?: string;
   onPick: (u: { id: string; name: string }) => void;
+  onTrend?: (u: { id: string; name: string }) => void;
 }) {
   return <div className="sum-cards">
     {data.cards.map((c) => {
       // 全期去重总计：cells 的 cur_first 求和（旧数据无该字段时兜底回 cur）
       const totalMain = PLATFORM_ORDER.reduce((a, p) => a + cellValue(c.cells[p], mode, 'cur'), 0);
       const totalSub = mode === 'both' ? c.totalCur : undefined;
+      const isSelected = selectedUserId === c.userId;
       return (
-        <article className="sum-card" key={c.userId}>
-          <header className="sum-card-head" onClick={() => onPick({ id: c.userId, name: c.userName })} title="点击查看 30 / 180 天做题曲线与当日明细">
-            <span className="user-chip" style={{ borderColor: badgeColor(c.userId), color: badgeColor(c.userId) }}>{c.userName}</span>
-            <small>{c.groupName} · 点击展开曲线</small>
+        <article className={`sum-card${isSelected ? ' selected' : ''}`} key={c.userId}>
+          <header className="sum-card-head" onClick={() => onPick({ id: c.userId, name: c.userName })} title="点击展开该用户在当前区间内的全部提交">
+            <span className="user-chip" style={userChipStyle(c.userId)}>{c.userName}</span>
+            <small>{c.groupName} · 查看提交</small>
             <strong><CountNum value={totalMain} sub={totalSub} /><small> {data.curLabel}</small></strong>
+            {onTrend && (
+              <button
+                type="button"
+                className="icon-btn card-trend-btn"
+                title="查看 30 / 180 天曲线"
+                aria-label={`查看 ${c.userName} 做题曲线`}
+                onClick={(e) => { e.stopPropagation(); onTrend({ id: c.userId, name: c.userName }); }}
+              >
+                <TrendingUp size={13} />
+              </button>
+            )}
           </header>
           <div className="sum-card-cols">
             <span />
@@ -773,6 +793,7 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [pick, setPick] = useState<{ id: string; name: string } | null>(null);
+  const [trendUser, setTrendUser] = useState<{ id: string; name: string } | null>(null);
   const [savedRanges, setSavedRanges] = useState<CustomRange[]>([]);
   const [rangeName, setRangeName] = useState('');
   const [rangeMessage, setRangeMessage] = useState('');
@@ -785,8 +806,11 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
     api.customRanges().then(setSavedRanges).catch(() => setSavedRanges([]));
   }, []);
 
-  // 筛选写回 hash：任意组合都能直接复制分享；replaceState 避免堆叠浏览历史
+  // 筛选写回 hash：任意组合都能直接复制分享；避免覆盖 #/admin / #/share/* 等独立路由
   useEffect(() => {
+    if (isStandaloneHash(window.location.hash)) return;
+    const curPage = hashParts().page;
+    if (curPage && curPage !== 'insights' && !LEGACY_HASH[curPage]) return;
     if (base === 'period') {
       const q = new URLSearchParams({ period });
       if (period !== 'total') q.set('anchor', anchor);
@@ -832,11 +856,26 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
     let list = cards.cards;
     if (groupId) list = list.filter((card) => groupOf.get(card.userId) === groupId);
     if (memberId) list = list.filter((card) => card.userId === memberId);
+    const primaryOf = (card: SummaryCards['cards'][number]) =>
+      PLATFORM_ORDER.reduce((sum, p) => sum + cellValue(card.cells[p], mode, 'cur'), 0);
     const sorted = list.slice();
     if (sortBy === 'name') sorted.sort((a, b) => a.userName.localeCompare(b.userName, 'zh-CN'));
-    else sorted.sort((a, b) => b.totalCur - a.totalCur || a.userName.localeCompare(b.userName, 'zh-CN'));
+    else sorted.sort((a, b) => primaryOf(b) - primaryOf(a) || b.totalCur - a.totalCur || a.userName.localeCompare(b.userName, 'zh-CN'));
     return { ...cards, cards: sorted };
-  }, [cards, groupId, memberId, sortBy, groupOf]);
+  }, [cards, groupId, memberId, sortBy, groupOf, mode]);
+
+  const shownBoard = useMemo(() => {
+    if (!board) return null;
+    if (!memberId) return board;
+    return { ...board, rows: board.rows.filter((r) => r.userId === memberId) };
+  }, [board, memberId]);
+
+  const shownRecent = useMemo(() => {
+    let list = recent;
+    if (groupId) list = list.filter((x) => groupOf.get(x.userId) === groupId);
+    if (memberId) list = list.filter((x) => x.userId === memberId);
+    return list;
+  }, [recent, groupId, memberId, groupOf]);
 
   const memberOptions = useMemo(
     () => users.filter((user) => !groupId || user.groupId === groupId),
@@ -897,8 +936,11 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
     {error && <div className="warning"><AlertTriangle size={16} />{error}</div>}
 
     <section className="panel insight-filters">
-      <div className="insight-filter-block">
-        <span className="insight-filter-label">1 · 周期进度</span>
+      <div className={`insight-filter-block${base !== 'period' ? ' inactive' : ''}`}>
+        <div className="insight-filter-head">
+          <span className="insight-filter-label">1 · 周期进度</span>
+          <span className={`filter-status-tag${base === 'period' ? ' active' : ''}`}>{base === 'period' ? '当前生效' : '点击切换'}</span>
+        </div>
         <div className="insight-filter-line">
           <div className="segmented seg-inline">
             {PERIODS.map((p) => <button key={p.value} className={base === 'period' && period === p.value ? 'active' : base === 'range' && period === p.value ? 'preset' : ''} onClick={() => applyPeriod(p.value)}>{p.label}进度</button>)}
@@ -911,8 +953,11 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
           </div>}
         </div>
       </div>
-      <div className="insight-filter-block">
-        <span className="insight-filter-label">2 · 区间进度</span>
+      <div className={`insight-filter-block${base !== 'range' ? ' inactive' : ''}`}>
+        <div className="insight-filter-head">
+          <span className="insight-filter-label">2 · 区间进度</span>
+          <span className={`filter-status-tag${base === 'range' ? ' active' : ''}`}>{base === 'range' ? '当前生效' : '点击切换'}</span>
+        </div>
         <div className="insight-filter-line">
           <div className="segmented seg-inline range-presets">
             {presets.map((p) => <button key={p.key} className={base === 'range' && rangeSel.key === p.key ? 'active' : base === 'period' && rangeSel.key === p.key ? 'preset' : ''} title={p.hint} onClick={() => applyRange(p)}>{p.label}</button>)}
@@ -926,8 +971,10 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
         </div>
       </div>
       <div className="insight-filter-block">
-        <span className="insight-filter-label">3 · 范围与口径</span>
-        <div className="insight-filter-line">
+        <div className="insight-filter-head">
+          <span className="insight-filter-label">3 · 范围与口径</span>
+        </div>
+        <div className="insight-filter-line scope-line">
           <label>分组<Select ariaLabel="按分组筛选" value={groupId} onValueChange={(value) => { setGroupId(value); setMemberId(''); }} options={[{ value: '', label: '全部分组' }, ...groups.map((g) => ({ value: g.id, label: g.name }))]} /></label>
           <label>成员<Select ariaLabel="按成员筛选" value={memberId} onValueChange={setMemberId} options={[{ value: '', label: '全部成员' }, ...memberOptions.map((user) => ({ value: user.id, label: user.name }))]} /></label>
           <label>排序<Select ariaLabel="卡片排序方式" value={sortBy} onValueChange={(value) => setSortBy(value === 'name' ? 'name' : 'total')} options={[{ value: 'total', label: '按题数' }, { value: 'name', label: '按姓名' }]} /></label>
@@ -946,37 +993,42 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
     </div>
 
     {pick && <UserSubmissionsPanel userId={pick.id} userName={pick.name} start={statsRange?.[0] ?? null} end={statsRange?.[1] ?? null} onClose={() => setPick(null)} />}
+    {trendUser && <TrendModal userId={trendUser.id} userName={trendUser.name} initialMode={mode} onClose={() => setTrendUser(null)} />}
 
     {tab === 'cards' && <section className="panel sum-cards-panel">
-      <div className="panel-head"><div><small>PER-USER CARDS{cards ? ` · ${cards.label}` : ''}</small><h2>用户做题卡片{shownCards ? ` · ${shownCards.cards.length} 人` : ''}</h2><p>点击卡片直接展开该用户在当前区间内的全部提交</p></div></div>
+      <div className="panel-head"><div><small>PER-USER CARDS{cards ? ` · ${cards.label}` : ''}</small><h2>用户做题卡片{shownCards ? ` · ${shownCards.cards.length} 人` : ''}</h2><p>点击卡片展开该用户在当前区间内的全部提交，点击右上角图标直接查看做题曲线</p></div></div>
       {shownCards && <div className="custom-summary">
         <span>区间合计<strong><CountNum value={mainTotal} sub={subTotal} /></strong>题</span>
         <span>参与用户<strong>{activeUsers}</strong>人</span>
         <span>统计天数<strong>{dayCount ?? '全部'}</strong>{dayCount ? ' 天' : ''}</span>
       </div>}
       {!shownCards?.cards.length && !loading && <div className="empty">当前筛选下没有数据。</div>}
-      {shownCards && <UserCards data={shownCards} mode={mode} showPrev={base === 'range' || period !== 'total'} onPick={setPick} />}
+      {shownCards && <UserCards data={shownCards} mode={mode} showPrev={base === 'range' || period !== 'total'} selectedUserId={pick?.id} onPick={setPick} onTrend={setTrendUser} />}
     </section>}
 
     {tab === 'rank' && <section className="panel">
-      <div className="panel-head"><div><small>{board?.label || ''} · {modeInfo?.label}</small><h2>排名{board ? ` · ${board.rows.length} 人` : ''}</h2><p>{board ? `统计区间 ${board.ranges.cur?.[0] ?? '全部历史'} ~ ${board.ranges.cur?.[1] ?? ''} · 基准 UTC+8` : ''}</p></div></div>
-      {board && <LeaderTable data={board} mode={mode} onPick={setPick} />}
-      {board && !board.rows.length && <div className="empty">当前筛选下没有用户。</div>}
+      <div className="panel-head"><div><small>{shownBoard?.label || ''} · {modeInfo?.label}</small><h2>排名{shownBoard ? ` · ${shownBoard.rows.length} 人` : ''}</h2><p>{shownBoard ? `统计区间 ${shownBoard.ranges.cur?.[0] ?? '全部历史'} ~ ${shownBoard.ranges.cur?.[1] ?? ''} · 基准 UTC+8` : ''}</p></div></div>
+      {shownBoard && <LeaderTable data={shownBoard} mode={mode} onPick={setPick} />}
+      {shownBoard && !shownBoard.rows.length && <div className="empty">当前筛选下没有用户。</div>}
     </section>}
 
     {tab === 'recent' && <section className="panel">
-      <div className="panel-head"><div><small>RECENT SUBMISSIONS · {recent.length}</small><h2>最近提交（全部用户）</h2></div></div>
-      {!recent.length && !loading && <div className="empty">还没有任何提交记录。</div>}
+      <div className="panel-head"><div><small>RECENT SUBMISSIONS · {shownRecent.length}</small><h2>最近提交{groupId || memberId ? '（已按范围筛选）' : '（全部用户）'}</h2></div></div>
+      {!shownRecent.length && !loading && <div className="empty">当前筛选下还没有任何提交记录。</div>}
       <div className="summary-list">
-        {recent.map((x) => (
-          <a href={x.problem_url || '#'} target={x.problem_url ? '_blank' : undefined} rel="noreferrer" key={`${x.userId}-${x.platform}-${x.submission_id}`}>
-            <small className="summary-time">{formatDateTime(x.epoch_second)}</small>
-            <span className="user-chip" style={{ borderColor: badgeColor(x.userId), color: badgeColor(x.userId) }}>{x.userName}</span>
-            <span className="oj-badge" style={{ borderColor: PLATFORM_META[x.platform].accent, color: PLATFORM_META[x.platform].accent }}>{PLATFORM_META[x.platform].short}</span>
-            <div><strong>{x.problem_id || x.problem_name}</strong><span>{x.problem_name}</span></div>
-            <small>{x.language}{x.difficulty ? ` · ${x.difficulty}` : ''}</small>
-          </a>
-        ))}
+        {shownRecent.map((x) => {
+          const title = x.problem_id || x.problem_name;
+          const showSub = !!x.problem_id && !!x.problem_name && x.problem_id !== x.problem_name;
+          return (
+            <a href={x.problem_url || '#'} target={x.problem_url ? '_blank' : undefined} rel="noreferrer" key={`${x.userId}-${x.platform}-${x.submission_id}`}>
+              <small className="summary-time">{formatDateTime(x.epoch_second)}</small>
+              <span className="user-chip" style={userChipStyle(x.userId)}>{x.userName}</span>
+              <span className="oj-badge" style={{ borderColor: PLATFORM_META[x.platform].accent, color: PLATFORM_META[x.platform].accent }}>{PLATFORM_META[x.platform].short}</span>
+              <div><strong>{title}</strong>{showSub && <span>{x.problem_name}</span>}</div>
+              <small>{x.language}{x.difficulty ? ` · ${x.difficulty}` : ''}</small>
+            </a>
+          );
+        })}
       </div>
     </section>}
   </>;
@@ -992,6 +1044,11 @@ function UserSubmissionsPanel({ userId, userName, start, end, onClose }: {
   const [activeDay, setActiveDay] = useState<string | null>(null);
   const [trendOpen, setTrendOpen] = useState(false);
   const dayRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const panelRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [userId]);
 
   useEffect(() => {
     let alive = true;
@@ -1015,6 +1072,8 @@ function UserSubmissionsPanel({ userId, userName, start, end, onClose }: {
     return [...map.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1));
   }, [records]);
   const peak = useMemo(() => Math.max(1, ...days.map(([, list]) => list.length)), [days]);
+  const chartDays = useMemo(() => [...days].reverse(), [days]);
+  const labelEvery = chartDays.length <= 14 ? 1 : Math.ceil(chartDays.length / 10);
 
   useEffect(() => {
     if (!activeDay) return;
@@ -1024,7 +1083,7 @@ function UserSubmissionsPanel({ userId, userName, start, end, onClose }: {
 
   const stamp = (epoch: number) => new Date((epoch + 8 * 3600) * 1000).toISOString().slice(0, 16).replace('T', ' ');
 
-  return <section className="panel user-sub-panel">
+  return <section ref={panelRef} className="panel user-sub-panel">
     <div className="panel-head">
       <div><small>USER SUBMISSIONS · {start || '全部历史'} — {end || '至今'}</small><h2>{userName} · 全部提交</h2><p>按日分组列出区间内的全部提交；点击上方逐日柱子可定位并高亮当天</p></div>
       <div className="topbar-actions"><button className="btn-ghost" onClick={() => setTrendOpen(true)}>30 / 180 天曲线</button><button className="btn-ghost" onClick={onClose}>关闭</button></div>
@@ -1035,12 +1094,17 @@ function UserSubmissionsPanel({ userId, userName, start, end, onClose }: {
     {!!records.length && <>
       <div className="user-sub-toolbar"><span>{records.length.toLocaleString()} 条提交 · {days.length} 个活跃日</span><span>点击柱子定位当天</span></div>
       <div className="user-sub-chart" role="group" aria-label="逐日提交柱状图">
-        {[...days].reverse().map(([day, list]) => (
-          <button key={day} type="button" className={`user-sub-bar${activeDay === day ? ' active' : ''}`} title={`${day} ${wd(day)} · ${list.length} 条`} onClick={() => setActiveDay(day)}>
-            <i style={{ height: `${Math.max(6, (list.length / peak) * 100)}%` }} />
-            <span>{day.slice(5)}</span>
-          </button>
-        ))}
+        {chartDays.map(([day, list], idx) => {
+          const showLabel = idx === 0 || idx === chartDays.length - 1 || idx % labelEvery === 0 || activeDay === day;
+          const showCount = chartDays.length <= 18 || activeDay === day;
+          return (
+            <button key={day} type="button" className={`user-sub-bar${activeDay === day ? ' active' : ''}`} title={`${day} ${wd(day)} · ${list.length} 条`} onClick={() => setActiveDay(day)}>
+              {showCount && <b>{list.length}</b>}
+              <i style={{ height: `${Math.max(8, (list.length / peak) * 78)}%` }} />
+              {showLabel && <span>{day.slice(5)}</span>}
+            </button>
+          );
+        })}
       </div>
       <div className="user-sub-days">
         {days.map(([day, list]) => (
@@ -1087,12 +1151,12 @@ function syncStatusLabel(status?: string) {
 
 // ---------------------------------------------------------------- 只读账号页
 
-function SettingsPage({ statuses }: { statuses: SyncStatus[] }) {
+function SettingsPage({ statuses, notify }: { statuses: SyncStatus[]; notify: (msg: string) => void }) {
   const copyJson = async () => {
     const payload: Array<{ platform: Platform; account: string }> = [];
     for (const s of statuses) if (s.account) payload.push({ platform: s.platform, account: s.account });
-    try { await navigator.clipboard.writeText(JSON.stringify(payload, null, 2)); alert('已复制当前用户绑定的账号 JSON。'); }
-    catch (e) { alert(`复制失败：${errText(e)}`); }
+    try { await navigator.clipboard.writeText(JSON.stringify(payload, null, 2)); notify('已复制当前用户绑定的账号 JSON。'); }
+    catch (e) { notify(`复制失败：${errText(e)}`); }
   };
   return <>
     <header className="topbar"><div><small>ACCOUNTS · READ ONLY</small><h1>账号绑定</h1><p>各用户的平台绑定由管理员在后台统一配置，这里仅展示当前用户的绑定情况。</p></div>
