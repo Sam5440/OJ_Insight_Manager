@@ -1400,6 +1400,11 @@ select:focus-visible, input:not([type='checkbox']):not([type='radio']):focus-vis
 .cmp-legend { display: flex; flex-wrap: wrap; gap: 12px; color: var(--muted); font-size: 10.5px; }
 .cmp-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .cmp-legend i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+.cmp-legend-btn { display: inline-flex; align-items: center; gap: 5px; border: 0; padding: 2px 0; background: transparent; color: var(--muted); font: inherit; cursor: pointer; transition: color 0.12s ease, opacity 0.12s ease; }
+.cmp-legend-btn:hover { color: var(--ink); }
+.cmp-legend-btn.active { color: var(--ink); font-weight: 700; }
+.cmp-legend-btn.dim { opacity: 0.36; }
+.cmp-legend-btn.dim i { filter: grayscale(1); }
 .cmp-tip {
   position: absolute; top: 4px; transform: translateX(-50%);
   pointer-events: none; z-index: 6;
@@ -1520,8 +1525,9 @@ select:focus-visible, input:not([type='checkbox']):not([type='radio']):focus-vis
 @media (max-width: 700px) {
   .hcmp { --hcmp-label: 68px; }
   .hcmp-label { font-size: 9px; }
-  .hcmp-tag, .hcmp-tag.inside { font-size: 8.5px; }
-  .hcmp-tag em { display: none; }
+  .hcmp-tag, .hcmp-tag.inside { font-size: 8px; gap: 3px; }
+  /* 移动端同样显示成员名字（此前被 display:none 隐藏，导致只看到数字） */
+  .hcmp-tag em { display: inline; }
 }
 .cmp-bar-value { fill: var(--ink); font-size: 10px; font-family: var(--mono); font-weight: 700; }
 .cmp-bar-value.is-empty { fill: var(--faint); font-weight: 500; }

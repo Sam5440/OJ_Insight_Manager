@@ -331,20 +331,22 @@ const tagNeedPx = (value: number, name: string) => 16 + String(value).length * 6
  * 数量与成员名默认贴在柱条内部右端（反色）；柱条太短放不下时才落到柱子外侧。
  * 单击柱条：高亮该成员的全部柱条、其余变灰，并弹出「查看详细」入口。
  */
-function DifficultyBarChart({ buckets, users, scale, order, showZero, onDetail }: {
+function DifficultyBarChart({ buckets, users, scale, order, showZero, picked, onPick, onDetail }: {
   buckets: BucketRow[];
   users: PlatformCompareUser[];
   scale: BarScale;
   order: BarOrder;
   /** 是否显示该档 0 题的成员（可选，默认关闭） */
   showZero: boolean;
+  /** 被高亮的成员（柱条或图例点击设置，卡片级共享） */
+  picked: string | null;
+  onPick: (userId: string | null) => void;
   onDetail: (user: PlatformCompareUser, bucket: BucketRow) => void;
 }) {
   const trackRef = useRef<HTMLDivElement | null>(null);
   /** 柱条轨道实际像素宽度：用于判断名字能否放进柱条内部 */
   const [trackW, setTrackW] = useState(0);
-  /** 被选中的成员（单击柱条设置）；以及「查看详细」浮层的锚点 */
-  const [picked, setPicked] = useState<string | null>(null);
+  /** 「查看详细」浮层的锚点（仅点击柱条时出现） */
   const [tip, setTip] = useState<{ key: string } | null>(null);
   useEffect(() => {
     const el = trackRef.current;
@@ -357,6 +359,8 @@ function DifficultyBarChart({ buckets, users, scale, order, showZero, onDetail }
     return () => observer.disconnect();
   }, []);
   const colorOf = (userId: string) => seriesColor(Math.max(0, users.findIndex((u) => u.user_id === userId)));
+  /** 被选中的成员在本卡片是否有可见柱条；没有则不灰化其他成员，避免「选了却无高亮」 */
+  const pickedVisible = !!picked && buckets.some((b) => showZero || Number(b.byUser[picked] || 0) > 0);
   const max = Math.max(1, ...buckets.flatMap((b) => users.map((u) => Number(b.byUser[u.user_id] || 0))));
   const valueAt = (v: number) => (scale === 'log' ? Math.log1p(v) : v);
   const scaledMax = Math.max(1e-9, valueAt(max));
@@ -396,7 +400,7 @@ function DifficultyBarChart({ buckets, users, scale, order, showZero, onDetail }
                 const barPx = (width / 100) * (trackW || 640);
                 const inside = barPx >= tagNeedPx(value, name);
                 const selected = picked === user.user_id;
-                const dim = !!picked && !selected;
+                const dim = pickedVisible && !selected;
                 const key = `${bucket.order}\u0000${user.user_id}`;
                 return <div
                   className={`hcmp-line${selected ? ' sel' : ''}${dim ? ' dim' : ''}`}
@@ -404,8 +408,8 @@ function DifficultyBarChart({ buckets, users, scale, order, showZero, onDetail }
                   style={{ zIndex: tip?.key === key ? 6 : undefined }}
                   title={`${bucket.label} · ${user.user_name}：${value} 题（单击查看该成员与档内明细）`}
                   onClick={() => {
-                    if (selected) { setPicked(null); setTip(null); return; }
-                    setPicked(user.user_id);
+                    if (selected) { onPick(null); setTip(null); return; }
+                    onPick(user.user_id);
                     setTip({ key });
                   }}
                 >
@@ -413,7 +417,7 @@ function DifficultyBarChart({ buckets, users, scale, order, showZero, onDetail }
                   <span className={`hcmp-tag${inside ? ' inside' : ''}`} style={{ left: `${width}%` }}>
                     <b>{value}</b><em>{name}</em>
                   </span>
-                  {tip?.key === key && <div className="hcmp-pop" style={{ left: `${Math.min(width, 58)}%` }} onClick={(event) => event.stopPropagation()}>
+                  {selected && tip?.key === key && <div className="hcmp-pop" style={{ left: `${Math.min(width, 58)}%` }} onClick={(event) => event.stopPropagation()}>
                     <strong>{user.user_name} · {bucket.label}</strong>
                     <small>{value} 题 · 再点柱子可取消高亮</small>
                     <button type="button" onClick={() => { onDetail(user, bucket); setTip(null); }}><ExternalLink size={12} />查看详细</button>
@@ -597,6 +601,8 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
   const [barOrder, setBarOrder] = useState<BarOrder>('name');
   /** 是否显示该档 0 题的成员：默认不显示 */
   const [showZero, setShowZero] = useState(false);
+  /** 每张难度卡片当前高亮的成员（点击柱条或图例名字均可切换） */
+  const [pickedByPlatform, setPickedByPlatform] = useState<Record<string, string | null>>({});
   const [data, setData] = useState<PlatformCompareData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -826,15 +832,29 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
                 <span className="compare-card-meta">{total} 题 · {rowsOf.length} 档 · {active.label}</span>
               </div>
             </div>
-            <p className="compare-card-sub">{active.note} · 数量与成员名贴在柱条右侧内部（柱条放不下时才移到柱外）· 单击柱条高亮该成员并弹出「查看详细」</p>
+            <p className="compare-card-sub">{active.note} · 数量与成员名贴在柱条右侧内部（柱条放不下时才移到柱外）· 单击柱条高亮该成员并弹出「查看详细」，点击下方图例名字也可单独凸显该成员</p>
             {rowsOf.length
               ? <DifficultyBarChart
                   buckets={rowsOf} users={rows} scale={barScale} order={barOrder} showZero={showZero}
+                  picked={pickedByPlatform[p] ?? null}
+                  onPick={(userId) => setPickedByPlatform((prev) => ({ ...prev, [p]: userId }))}
                   onDetail={(user, bucket) => setDetail({ user, platform: p, bucket })}
                 />
               : <div className="empty">当前区间没有带难度数据的题目。</div>}
             <div className="cmp-legend">
-              {rows.map((user, index) => <span key={user.user_id}><i style={{ background: seriesColor(index) }} />{user.user_name}</span>)}
+              {rows.map((user, index) => {
+                const current = pickedByPlatform[p] ?? null;
+                const active = current === user.user_id;
+                const dim = !!current && !active;
+                return <button
+                  key={user.user_id}
+                  type="button"
+                  className={`cmp-legend-btn${active ? ' active' : ''}${dim ? ' dim' : ''}`}
+                  aria-pressed={active}
+                  title={active ? '再次点击取消高亮' : `点击高亮 ${user.user_name} 的柱条`}
+                  onClick={() => setPickedByPlatform((prev) => ({ ...prev, [p]: prev[p] === user.user_id ? null : user.user_id }))}
+                ><i style={{ background: seriesColor(index) }} />{user.user_name}</button>;
+              })}
             </div>
           </article>;
         })}
