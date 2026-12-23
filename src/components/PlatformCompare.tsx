@@ -375,6 +375,7 @@ const SECTION_NAV: Array<{ id: string; label: string }> = [
   { id: 'cmp-time', label: '时间筛选' },
   { id: 'cmp-members', label: '比较成员' },
   { id: 'cmp-platforms', label: '平台筛选' },
+  { id: 'cmp-display', label: '分档设置' },
   { id: 'cmp-difficulty', label: '难度对比' },
   { id: 'cmp-metrics', label: '成员指标' },
 ];
@@ -562,37 +563,79 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
       />
     </section>
 
-    {/* ③ 平台分类的卡片筛选 */}
-    <section className="panel compare-platform-panel" id="cmp-platforms">
-      <div className="panel-head">
-        <div><small>PLATFORM FILTER</small><h2>平台分类筛选</h2><p>上方为指标图使用的平台，下方为难度对比卡片使用的平台；各自独立勾选。</p></div>
-      </div>
-      <div className="compare-platform-row">
-        <strong>指标比较平台</strong>
-        <div>{PLATFORM_ORDER.map((p) => (
-          <button key={p} type="button" className={`compare-platform-chip${platforms.includes(p) ? ' active' : ''}`}
-            style={platforms.includes(p) ? { borderColor: PLATFORM_META[p].accent, color: PLATFORM_META[p].accent } : undefined}
-            aria-pressed={platforms.includes(p)}
-            onClick={() => togglePlatform(p)}>
-            <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />{PLATFORM_META[p].name}
-          </button>
-        ))}</div>
-        <small>已选 {platforms.length} 个平台 · 单平台看成员差距，多平台看平台难度差异</small>
-      </div>
-      <div className="compare-platform-row">
-        <strong>难度对比卡片平台</strong>
-        <div>{PLATFORM_ORDER.map((p) => (
-          <button key={p} type="button" className={`compare-platform-chip${diffPlatforms.includes(p) ? ' active' : ''}`}
-            style={diffPlatforms.includes(p) ? { borderColor: PLATFORM_META[p].accent, color: PLATFORM_META[p].accent } : undefined}
-            aria-pressed={diffPlatforms.includes(p)}
-            onClick={() => toggleDiffPlatform(p)}>
-            <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />{PLATFORM_META[p].name}
-            {hasSchemeChoice(p) ? null : <em className="compare-chip-note" title={schemesOf(p)[0].note}>标签</em>}
-          </button>
-        ))}</div>
-        <small>已选 {diffPlatforms.length} 个平台 · 每个平台一张独立卡片，各自独立选择分档方案</small>
-      </div>
-    </section>
+    {/* ③ 平台分类筛选 + 分档与显示设置：宽屏并排，窄屏上下堆叠 */}
+    <div className="compare-config-grid">
+      <section className="panel compare-platform-panel" id="cmp-platforms">
+        <div className="panel-head">
+          <div><small>PLATFORM FILTER</small><h2>平台分类筛选</h2><p>上方为指标图使用的平台，下方为难度对比卡片使用的平台；各自独立勾选。</p></div>
+        </div>
+        <div className="compare-platform-row">
+          <strong>指标比较平台</strong>
+          <div>{PLATFORM_ORDER.map((p) => (
+            <button key={p} type="button" className={`compare-platform-chip${platforms.includes(p) ? ' active' : ''}`}
+              style={platforms.includes(p) ? { borderColor: PLATFORM_META[p].accent, color: PLATFORM_META[p].accent } : undefined}
+              aria-pressed={platforms.includes(p)}
+              onClick={() => togglePlatform(p)}>
+              <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />{PLATFORM_META[p].name}
+            </button>
+          ))}</div>
+          <small>已选 {platforms.length} 个平台 · 单平台看成员差距，多平台看平台难度差异</small>
+        </div>
+        <div className="compare-platform-row">
+          <strong>难度对比卡片平台</strong>
+          <div>{PLATFORM_ORDER.map((p) => (
+            <button key={p} type="button" className={`compare-platform-chip${diffPlatforms.includes(p) ? ' active' : ''}`}
+              style={diffPlatforms.includes(p) ? { borderColor: PLATFORM_META[p].accent, color: PLATFORM_META[p].accent } : undefined}
+              aria-pressed={diffPlatforms.includes(p)}
+              onClick={() => toggleDiffPlatform(p)}>
+              <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />{PLATFORM_META[p].name}
+              {hasSchemeChoice(p) ? null : <em className="compare-chip-note" title={schemesOf(p)[0].note}>标签</em>}
+            </button>
+          ))}</div>
+          <small>已选 {diffPlatforms.length} 个平台 · 每个平台一张独立卡片，各自独立选择分档方案</small>
+        </div>
+      </section>
+
+      {/* 分档与显示设置：紧跟在平台筛选下方，宽屏时与它并排 */}
+      {rows.length > 0 && !loading && difficultyReady && <section className="panel compare-cards-controls" id="cmp-display">
+        <div className="ccc-head">
+          <div><small>DISPLAY OPTIONS</small><h2>分档与显示设置</h2></div>
+          <span className="compare-cards-hint">分档方案按平台各自生效</span>
+        </div>
+        <div className="ccc-schemes">
+          {activeDiffPlatforms.map((p) => {
+            const current = schemeKeyOf(p);
+            const options = schemesOf(p);
+            return <div className="ccc-row" key={p}>
+              <strong><span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />{PLATFORM_META[p].name}</strong>
+              {options.length > 1
+                ? <div className="segmented seg-inline">
+                    {options.map((item) => <button key={item.key} className={current === item.key ? 'active' : ''} title={item.note} onClick={() => setSchemes((prev) => ({ ...prev, [p]: item.key }))}>{item.label}</button>)}
+                  </div>
+                : <span className="compare-card-fixed" title={options[0].note}>{options[0].label}</span>}
+            </div>;
+          })}
+          {!activeDiffPlatforms.length && <small className="compare-cards-hint">请先选择难度对比卡片平台。</small>}
+        </div>
+        <div className="ccc-toggles">
+          <div className="ccc-row">
+            <strong>柱长比例</strong>
+            <div className="segmented seg-inline">
+              <button className={barScale === 'linear' ? 'active' : ''} title="按数量等比缩放，直观反映绝对差距" onClick={() => setBarScale('linear')}>普通长度</button>
+              <button className={barScale === 'log' ? 'active' : ''} title="对数刻度，把少数极长的柱子压平，看清小档位之间的差异" onClick={() => setBarScale('log')}>对数长度</button>
+            </div>
+          </div>
+          <div className="ccc-row">
+            <strong>档内排序</strong>
+            <div className="segmented seg-inline">
+              <button className={barOrder === 'name' ? 'active' : ''} title="每档内按成员姓名排序，成员颜色位置固定便于对照" onClick={() => setBarOrder('name')}>按名字</button>
+              <button className={barOrder === 'count' ? 'active' : ''} title="每档内按数量从多到少排序，一眼看出该档领先者" onClick={() => setBarOrder('count')}>按数量从多到少</button>
+            </div>
+          </div>
+          <small className="compare-cards-hint">默认：官方分档 + 按名字排序 + 普通长度</small>
+        </div>
+      </section>}
+    </div>
 
     {error && <div className="warning">{error}</div>}
 
@@ -625,45 +668,6 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
           </article>;
         })}
         {!activeDiffPlatforms.length && <div className="empty">请至少选择一个难度对比平台。</div>}
-      </div>}
-
-      {/* 分档与柱状图设置：放在难度卡片下方 */}
-      {!loading && difficultyReady && <div className="panel compare-cards-controls">
-        <div className="ccc-head">
-          <div><small>DISPLAY OPTIONS</small><h2>分档与显示设置</h2></div>
-          <span className="compare-cards-hint">分档方案按平台各自生效，切换一个平台不影响其他平台</span>
-        </div>
-        <div className="ccc-schemes">
-          {activeDiffPlatforms.map((p) => {
-            const current = schemeKeyOf(p);
-            const options = schemesOf(p);
-            return <div className="ccc-row" key={p}>
-              <strong><span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />{PLATFORM_META[p].name}</strong>
-              {options.length > 1
-                ? <div className="segmented seg-inline">
-                    {options.map((item) => <button key={item.key} className={current === item.key ? 'active' : ''} title={item.note} onClick={() => setSchemes((prev) => ({ ...prev, [p]: item.key }))}>{item.label}</button>)}
-                  </div>
-                : <span className="compare-card-fixed" title={options[0].note}>{options[0].label}</span>}
-            </div>;
-          })}
-        </div>
-        <div className="ccc-toggles">
-          <div className="ccc-row">
-            <strong>柱长比例</strong>
-            <div className="segmented seg-inline">
-              <button className={barScale === 'linear' ? 'active' : ''} title="按数量等比缩放，直观反映绝对差距" onClick={() => setBarScale('linear')}>普通长度</button>
-              <button className={barScale === 'log' ? 'active' : ''} title="对数刻度，把少数极长的柱子压平，看清小档位之间的差异" onClick={() => setBarScale('log')}>对数长度</button>
-            </div>
-          </div>
-          <div className="ccc-row">
-            <strong>档内排序</strong>
-            <div className="segmented seg-inline">
-              <button className={barOrder === 'name' ? 'active' : ''} title="每档内按成员姓名排序，成员颜色位置固定便于对照" onClick={() => setBarOrder('name')}>按名字</button>
-              <button className={barOrder === 'count' ? 'active' : ''} title="每档内按数量从多到少排序，一眼看出该档领先者" onClick={() => setBarOrder('count')}>按数量从多到少</button>
-            </div>
-          </div>
-          <small className="compare-cards-hint">默认：官方分档 + 按名字排序 + 普通长度</small>
-        </div>
       </div>}
     </section>}
 

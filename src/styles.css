@@ -1506,6 +1506,10 @@ select:focus-visible, input:not([type='checkbox']):not([type='radio']):focus-vis
 .compare-chip-note { font-size: 8.5px; font-family: var(--mono); font-style: normal; padding: 0 4px; border-radius: 99px; border: 1px solid var(--line); color: var(--faint); }
 .compare-time-panel { margin-bottom: 14px; }
 .compare-platform-panel { margin-bottom: 14px; }
+/* 平台筛选 + 分档与显示设置：宽度足够时并排，窄屏自动上下堆叠 */
+.compare-config-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; margin-bottom: 14px; }
+.compare-config-grid > .panel { margin-bottom: 0; }
+@media (max-width: 1120px) { .compare-config-grid { grid-template-columns: minmax(0, 1fr); } }
 .compare-members-title { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); }
 .compare-members-title svg { color: var(--faint); }
 .compare-count { color: var(--faint); font-size: 10px; font-family: var(--mono); }
@@ -1529,13 +1533,13 @@ select:focus-visible, input:not([type='checkbox']):not([type='radio']):focus-vis
 .compare-card-sub { margin: 5px 0 10px; color: var(--muted); font-size: 10.5px; }
 .compare-cards-hint { color: var(--faint); font-size: 10px; font-family: var(--mono); }
 
-/* ---- 分档与显示设置（难度卡片下方） ---- */
+/* ---- 分档与显示设置（与平台筛选并排） ---- */
 .compare-cards-controls { display: grid; gap: 12px; padding: 14px 16px 16px; }
 .ccc-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .ccc-head h2 { margin: 2px 0 0; font-size: 14px; }
 .ccc-head small { color: var(--faint); font-size: 9.5px; letter-spacing: 0.08em; font-family: var(--mono); }
 .ccc-schemes { display: grid; gap: 8px; padding: 10px 0 2px; border-top: 1px dashed var(--line-soft); }
-.ccc-toggles { display: flex; flex-wrap: wrap; gap: 10px 22px; padding-top: 10px; border-top: 1px dashed var(--line-soft); }
+.ccc-toggles { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; border-top: 1px dashed var(--line-soft); }
 .ccc-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .ccc-row > strong { display: inline-flex; align-items: center; gap: 6px; min-width: 92px; color: var(--ink-2); font-size: 11.5px; font-weight: 600; }
 .ccc-row .segmented button { white-space: nowrap; }
