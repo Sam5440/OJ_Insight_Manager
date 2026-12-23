@@ -194,6 +194,10 @@ export interface ProblemSubmissionGroup {
 
 export interface UserPlatformSummary {
   platform: Platform;
+  /** 平台账号（用于展示/生成平台原始提交页链接） */
+  account?: string;
+  /** 该用户在该平台的原始提交记录页链接（无法抓取逐条提交时回退） */
+  submission_url?: string;
   first_ac: number | null;
   unique_ac: number | null;
   accepted_submissions: number | null;

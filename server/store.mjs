@@ -24,6 +24,8 @@ export const DEFAULT_PROXY = { mode: 'direct', host: '', port: 0, username: '', 
 export const DEFAULT_PROXY_SETTINGS = { ...DEFAULT_PROXY, by_platform: {} };
 export const THEMES = ['light', 'dark'];
 export const MAX_BACKUPS = 20;
+/** 支持保留非 AC 尝试记录的平台：可逐条还原每一次提交 */
+const ATTEMPT_PLATFORMS = new Set(['codeforces', 'atcoder', 'nowcoder']);
 
 /** 把任意输入收敛为合法代理配置；字段缺失或非法时回落到直连 */
 function normalizeProxyEntry(input) {
@@ -478,7 +480,7 @@ export class Store {
     }
     // Non-AC attempts are retained separately for the per-user explorer. They
     // never enter summary counts, first-AC calculations, or leaderboards.
-    if (Array.isArray(remote.attempts) && (remote.platform === 'codeforces' || remote.platform === 'atcoder')) {
+    if (Array.isArray(remote.attempts) && ATTEMPT_PLATFORMS.has(remote.platform)) {
       const attempts = Array.isArray(d.attempts) ? d.attempts : (d.attempts = []);
       for (const s of remote.attempts) {
         const stored = {
@@ -521,6 +523,7 @@ export class Store {
     }
     const statKey = `${userId}:${remote.platform}`;
     this._setStat(statKey, 'activity_only', remote.activityOnly ? '1' : '0');
+    if (remote.profileUid) this._setStat(statKey, 'profile_uid', String(remote.profileUid));
     this._setStat(statKey, 'notes', JSON.stringify(remote.notes || []));
     if (remote.solvedCount != null) {
       this._setStat(statKey, 'solved_count', String(remote.solvedCount));
@@ -932,6 +935,30 @@ export class Store {
 
   _platformActivityOnly(key) {
     return this._getStat(key, 'activity_only') === '1';
+  }
+
+  /** 该用户在该平台的「原始提交记录页」链接（无法抓取逐条提交时回退给用户点击） */
+  _submissionListUrl(userId, platform) {
+    const key = `${userId}:${platform}`;
+    const account = String(this.data.accounts[userId]?.[platform]?.account || this.data.syncState[key]?.account || '').trim();
+    if (!account) return '';
+    if (platform === 'codeforces') return `https://codeforces.com/submissions/${encodeURIComponent(account)}`;
+    if (platform === 'atcoder') return `https://atcoder.jp/users/${encodeURIComponent(account)}/history`;
+    if (platform === 'nowcoder') return `https://ac.nowcoder.com/acm/contest/profile/${encodeURIComponent(account)}/practice-coding`;
+    if (platform === 'qoj') return `https://qoj.ac/user/profile/${encodeURIComponent(account)}`;
+    if (platform === 'leetcode') return `https://leetcode.cn/u/${encodeURIComponent(account)}/`;
+    if (platform === 'luogu') {
+      let uid = this._getStat(key, 'profile_uid');
+      if (!uid) {
+        try {
+          const notes = JSON.parse(this._getStat(key, 'notes') || '[]').map(String).join(' ');
+          const m = notes.match(/UID\s+(\d+)/);
+          if (m) uid = m[1];
+        } catch { /* ignore */ }
+      }
+      return `https://www.luogu.com.cn/record/list?user=${encodeURIComponent(uid || account)}`;
+    }
+    return '';
   }
 
   _platformSolvedLifetime(userId, platform) {
@@ -1571,7 +1598,7 @@ export class Store {
     const allRows = [];
     const rows = selected.map((platform) => {
       const accepted = this._rangeRows(userId, platform, startDay, endDay);
-      const attemptRows = (platform === 'codeforces' || platform === 'atcoder')
+      const attemptRows = ATTEMPT_PLATFORMS.has(platform)
         ? (this.data.attempts || []).filter((s) => s.userId === userId && s.platform === platform &&
           (!startDay || dayUtc8(s.epoch_second) >= startDay) && (!endDay || dayUtc8(s.epoch_second) <= endDay))
         : [];
@@ -1586,7 +1613,9 @@ export class Store {
         (accepted.length === 0 && this.data.dailyCounts.some((c) => c.userId === userId && c.platform === platform && c.metric === 'activity'));
       const activity = this._activitySumInRange(userId, platform, startDay, endDay);
       const coverage = activityOnly ? 'activity' : (this._getStat(userId + ':' + platform, 'attempts_available') === '1' ? 'attempts' : 'accepted');
-      return { platform, first_ac: activityOnly ? null : first, unique_ac: activityOnly ? null : unique, accepted_submissions: activityOnly ? null : accepted.length,
+      return { platform, account: this.data.accounts[userId]?.[platform]?.account || '',
+        submission_url: this._submissionListUrl(userId, platform),
+        first_ac: activityOnly ? null : first, unique_ac: activityOnly ? null : unique, accepted_submissions: activityOnly ? null : accepted.length,
         activity, active_days: this._activeDaysForPlatform(userId, platform, startDay, endDay), coverage,
         submission_total: activityOnly ? 0 : accepted.length + attemptRows.length,
         rating: this._latestRating(userId, platform), difficulty: this._difficultyForPlatform(userId, platform, startDay, endDay),
@@ -1596,7 +1625,7 @@ export class Store {
     const filtered = allRows.filter((row) => this._recordMatchesQuery(row, query)).sort((a, b) => b.epoch_second - a.epoch_second);
     const recordGroups = this._recordGroups(filtered);
     // 「通过前错误次数」：同一题目在该次 AC 之前的所有非 AC 尝试（含区间之外的历史尝试；
-    // 只有 CF / AtCoder 保留 attempts，其余平台恒为 0）。
+    // CF / AtCoder / 牛客保留 attempts，其余平台恒为 0）。
     const attemptTimes = new Map();
     for (const a of (this.data.attempts || [])) {
       if (a.userId !== userId) continue;
@@ -1660,8 +1689,8 @@ export class Store {
         const act = this._activitySumInRange(u.id, p, startDay, endDay);
         // 100 分细档：前端按平台各自的分档方案（400 / 200 / 100）再聚合
         const buckets = this._difficultyForPlatform(u.id, p, startDay, endDay, 100);
-        // 非 AC 尝试记录只有 CF / AtCoder 可获取，用于「提交总数」「平均难度」等维度
-        const attemptRows = (p === 'codeforces' || p === 'atcoder')
+        // 非 AC 尝试记录：CF / AtCoder / 牛客可获取，用于「提交总数」「平均难度」等维度
+        const attemptRows = ATTEMPT_PLATFORMS.has(p)
           ? (this.data.attempts || []).filter((s) => s.userId === u.id && s.platform === p &&
             (!startDay || dayUtc8(s.epoch_second) >= startDay) && (!endDay || dayUtc8(s.epoch_second) <= endDay))
           : [];
@@ -1793,7 +1822,7 @@ export class Store {
     const accepted = this._rangeRows(userId, platform, startDay, endDay)
       .filter((s) => (enforce ? firstKeys.has(s.problem_key) : true))
       .map((s) => ({ ...s, record_kind: 'accepted' }));
-    const attemptRows = (platform === 'codeforces' || platform === 'atcoder')
+    const attemptRows = ATTEMPT_PLATFORMS.has(platform)
       ? (this.data.attempts || [])
         .filter((s) => s.userId === userId && s.platform === platform &&
           (!startDay || dayUtc8(s.epoch_second) >= startDay) && (!endDay || dayUtc8(s.epoch_second) <= endDay) &&

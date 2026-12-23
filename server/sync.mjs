@@ -724,9 +724,12 @@ async function fetchLuogu(account) {
     )
   );
 
-  return remote('luogu', display, submissions, aggregates, solvedCount, difficulty, true,
+  const result = remote('luogu', display, submissions, aggregates, solvedCount, difficulty, true,
     [`洛谷个人页热度图 · UID ${uid}`, 'record/list 匿名访问容易触发限制，因此 Activity 使用 dailyCounts', DISCLAIMER],
     nowEpoch(), true, true, discoveredProblems);
+  // 逐条提交无法抓取（record/list 需要登录且触发反爬），保存 UID 供前端回退到平台提交记录页链接
+  result.profileUid = uid;
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -779,6 +782,20 @@ function parseChinaTime(s) {
 // 牛客
 // ---------------------------------------------------------------------------
 
+function nowcoderVerdict(raw) {
+  const t = String(raw || '').trim();
+  if (/答案正确|accepted|^AC$/i.test(t)) return 'AC';
+  if (/答案错误|wrong answer|^WA$/i.test(t)) return 'WA';
+  if (/编译错误|compilation error|^CE$/i.test(t)) return 'CE';
+  if (/运行超时|time limit|^TLE$/i.test(t)) return 'TLE';
+  if (/内存超限|memory limit|^MLE$/i.test(t)) return 'MLE';
+  if (/输出超限|output limit|^OLE$/i.test(t)) return 'OLE';
+  if (/段错误|运行错误|runtime error|^RE$/i.test(t)) return 'RE';
+  if (/格式错误|presentation error|^PE$/i.test(t)) return 'PE';
+  if (/等待|评测中|pending/i.test(t)) return 'PENDING';
+  return t || 'UNKNOWN';
+}
+
 async function fetchNowcoder(account, full, cursor) {
   const uid = account.account.trim();
   if (!uid || !/^\d+$/.test(uid)) {
@@ -786,6 +803,7 @@ async function fetchNowcoder(account, full, cursor) {
   }
   const base = `https://ac.nowcoder.com/acm/contest/profile/${uid}/practice-coding`;
   const out = [];
+  const attempts = [];
   let page = 1;
   let maxSeen = cursor;
   const cutoff = full ? 0 : Math.max(0, cursor - 5);
@@ -793,7 +811,9 @@ async function fetchNowcoder(account, full, cursor) {
   const reContest = /\/acm\/contest\/(\d+)\/([^/?#]+)/;
   for (;;) {
     if (page > 5000) throw syncError('牛客分页过多，已中止');
-    const url = `${base}?languageCategoryFilter=-1&orderType=DESC&page=${page}&pageSize=200&search=&statusTypeFilter=5`;
+    // statusTypeFilter=-1 获取全部判定（答案正确 / 答案错误 / 编译错误 / 运行超时 / 段错误…），
+    // AC 进入 submissions，其余判定进入 attempts，从而逐条还原每一位用户的全部提交。
+    const url = `${base}?languageCategoryFilter=-1&orderType=DESC&page=${page}&pageSize=200&search=&statusTypeFilter=-1`;
     const html = await getText(url, withReferer(BROWSER_HEADERS, 'https://ac.nowcoder.com/'));
     const bodyText = textOf(html.replace(/<script[\s\S]*?<\/script>/gi, ''));
     if (bodyText.includes('登录') && !bodyText.includes('提交时间')) {
@@ -808,15 +828,16 @@ async function fetchNowcoder(account, full, cursor) {
         old = true;
         continue;
       }
-      out.push(s);
+      if (s.verdict === 'AC') out.push(s);
+      else attempts.push(s);
     }
     if (old || !html.includes(`page=${page + 1}`)) break;
     page += 1;
     await sleep(260);
   }
   return remote('nowcoder', uid, out, [], null, [], false,
-    ['牛客竞赛站公开练习提交页 · statusTypeFilter=5'],
-    Math.max(maxSeen, nowEpoch() - 2), full, full);
+    ['牛客竞赛站公开练习提交页 · 全部判定（statusTypeFilter=-1，含未通过提交）'],
+    Math.max(maxSeen, nowEpoch() - 2), full, full, null, attempts);
 }
 
 function parseNowcoderRows(html, uid, reProblem, reContest) {
@@ -824,10 +845,7 @@ function parseNowcoderRows(html, uid, reProblem, reContest) {
   for (const row of rowsOf(html)) {
     const cells = cellsOf(row);
     if (cells.length < 9) continue;
-    const verdict = textOf(cells[2]);
-    if (!(verdict.includes('答案正确') || verdict.toLowerCase().includes('accepted') || verdict.trim() === 'AC')) {
-      continue;
-    }
+    const verdict = nowcoderVerdict(textOf(cells[2]));
     const links = aLinks(cells[1]);
     const link = links[0]?.href;
     if (!link) continue;
@@ -845,7 +863,7 @@ function parseNowcoderRows(html, uid, reProblem, reContest) {
       })();
     const idRaw = textOf(cells[0]).replace(/\D/g, '');
     const submissionId = idRaw || `${uid}-${ts}-${pid}`;
-    out.push(submission('nowcoder', submissionId, pid, pid, problemName, absolute, ts, language, null));
+    out.push(submission('nowcoder', submissionId, pid, pid, problemName, absolute, ts, language, null, null, verdict));
   }
   return out;
 }

@@ -1,13 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, X } from 'lucide-react';
+import { AlertTriangle, ExternalLink, X } from 'lucide-react';
 import { api, isTauri } from '../lib/api';
 import { COUNT_MODES, PLATFORM_META, PLATFORM_ORDER } from '../lib/platforms';
 import { toDay, today } from '../lib/date';
-import type { CountMode, RecordItem, TrendData, TrendPoint } from '../types';
+import type { CountMode, RecordItem, TrendData, TrendPoint, UserPlatformSummary } from '../types';
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const wd = (d: string) => WEEKDAYS[new Date(`${d}T00:00:00Z`).getUTCDay()];
 const ACCEPTED = ['AC', 'OK', 'ACCEPTED', 'ACTIVITY'];
+const VERDICT_SHORT: Record<string, string> = {
+  OK: 'AC', ACCEPTED: 'AC', WRONG_ANSWER: 'WA', TIME_LIMIT_EXCEEDED: 'TLE',
+  MEMORY_LIMIT_EXCEEDED: 'MLE', RUNTIME_ERROR: 'RE', COMPILATION_ERROR: 'CE',
+  PRESENTATION_ERROR: 'PE', OUTPUT_LIMIT_EXCEEDED: 'OLE', IDLENESS_LIMIT_EXCEEDED: 'ILE',
+  SECURITY_VIOLATED: 'SV', CRASHED: 'RE', CHALLENGED: 'HACK',
+};
+const verdictText = (v?: string | null) => {
+  const raw = String(v || '未通过');
+  return VERDICT_SHORT[raw.toUpperCase()] || raw;
+};
 /** 是否通过：优先用后端标注的记录来源（attempts 一律未通过），旧数据回落到 verdict */
 const isAccepted = (row: RecordItem) => (row.record_kind ? row.record_kind === 'accepted' : ACCEPTED.includes(String(row.verdict || 'AC').toUpperCase()));
 const clock = (epoch: number) => new Date((epoch + 8 * 3600) * 1000).toISOString().slice(11, 16);
@@ -30,6 +40,7 @@ export default function UserDetailModal({ userId, userName, initialMode = 'both'
   const [mode, setMode] = useState<CountMode>(initialMode);
   const [data, setData] = useState<TrendData | null>(null);
   const [records, setRecords] = useState<RecordItem[]>([]);
+  const [platforms, setPlatforms] = useState<UserPlatformSummary[]>([]);
   const [trendError, setTrendError] = useState('');
   const [recordError, setRecordError] = useState('');
   const [loadingRecords, setLoadingRecords] = useState(true);
@@ -60,10 +71,15 @@ export default function UserDetailModal({ userId, userName, initialMode = 'both'
     const end = today();
     const start = shiftDay(end, -(days - 1));
     api.userPlatforms(userId, [], start, end, { limit: 5000, offset: 0 })
-      .then((d) => { if (alive) setRecords(d.records || []); })
+      .then((d) => {
+        if (!alive) return;
+        setRecords(d.records || []);
+        setPlatforms(d.platforms || []);
+      })
       .catch((e) => {
         if (!alive) return;
         setRecords([]);
+        setPlatforms([]);
         setRecordError(String((e as Error)?.message || e));
       })
       .finally(() => { if (alive) setLoadingRecords(false); });
@@ -78,10 +94,20 @@ export default function UserDetailModal({ userId, userName, initialMode = 'both'
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  /** 仅活动量口径的平台（如洛谷）无法抓取逐条提交，回退为平台原始提交页链接，不混入明细列表 */
+  const activityPlatforms = useMemo(
+    () => new Set(platforms.filter((p) => p.coverage === 'activity').map((p) => p.platform)),
+    [platforms],
+  );
+  const visibleRecords = useMemo(
+    () => records.filter((r) => !activityPlatforms.has(r.platform)),
+    [records, activityPlatforms],
+  );
+
   /** 按 UTC+8 日期分组，新日期在前；每组内按时间倒序 */
   const groups = useMemo(() => {
     const map = new Map<string, RecordItem[]>();
-    for (const row of records) {
+    for (const row of visibleRecords) {
       const day = toDay(row.epoch_second);
       const list = map.get(day);
       if (list) list.push(row); else map.set(day, [row]);
@@ -92,12 +118,12 @@ export default function UserDetailModal({ userId, userName, initialMode = 'both'
         const items = [...list].sort((a, b) => b.epoch_second - a.epoch_second);
         return { day, items, total: items.length, ac: items.filter(isAccepted).length };
       });
-  }, [records]);
+  }, [visibleRecords]);
 
   const stats = useMemo(() => {
-    const ac = records.filter(isAccepted).length;
-    return { total: records.length, ac, failed: records.length - ac };
-  }, [records]);
+    const ac = visibleRecords.filter(isAccepted).length;
+    return { total: visibleRecords.length, ac, failed: visibleRecords.length - ac };
+  }, [visibleRecords]);
 
   /** 点击曲线某天：选中 + 滚动到该日 + 高亮 3 秒 */
   const jumpToDay = (day: string) => {
@@ -116,7 +142,7 @@ export default function UserDetailModal({ userId, userName, initialMode = 'both'
         <header className="trend-card-head">
           <small>USER INSIGHT · {days} DAYS</small>
           <h3>{userName} · 提交明细与做题曲线</h3>
-          <p className="muted">默认最近 180 天；绿色为通过提交，并标注该题此前的错误次数 · 点击曲线某天跳转并高亮该日 3 秒（UTC+8）</p>
+          <p className="muted">默认最近 180 天；Codeforces / AtCoder / 牛客可逐条抓取全部提交（含未通过）并标注该题此前错误次数，洛谷无法逐条抓取时回退到平台原始提交页 · 点击曲线某天跳转并高亮该日 3 秒（UTC+8）</p>
           <div className="trend-toggles">
             <div className="segmented seg-inline seg-mini trend-toggle">
               <button className={days === 30 ? 'active' : ''} onClick={() => setDays(30)}>30 天</button>
@@ -145,6 +171,35 @@ export default function UserDetailModal({ userId, userName, initialMode = 'both'
             {!data && !trendError && <div className="loading-block">读取中…</div>}
           </div>
           <aside className="ud-right">
+            {platforms.some((p) => p.submission_url) && (
+              <div className="ud-platform-links">
+                {platforms.filter((p) => p.submission_url).map((p) => (
+                  <a
+                    key={p.platform}
+                    href={p.submission_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={`在 ${PLATFORM_META[p.platform].name} 查看该用户的全部提交记录`}
+                  >
+                    <span className="oj-dot" style={{ background: PLATFORM_META[p.platform].accent }} />
+                    {PLATFORM_META[p.platform].name}
+                    <ExternalLink size={10} />
+                  </a>
+                ))}
+              </div>
+            )}
+            {platforms.some((p) => p.submission_url && p.coverage !== 'attempts' && (p.coverage === 'activity' || p.coverage === 'accepted')) && (
+              <div className="ud-fallback">
+                <AlertTriangle size={13} />
+                <span>
+                  {platforms
+                    .filter((p) => p.submission_url && (p.coverage === 'activity' || p.coverage === 'accepted'))
+                    .map((p) => PLATFORM_META[p.platform].name)
+                    .join('、')}
+                  无法抓取逐条提交，已回退到平台原始提交记录页。
+                </span>
+              </div>
+            )}
             <div className="ud-summary">
               <span>提交 <strong>{stats.total.toLocaleString()}</strong> 条</span>
               <span>通过 <strong className="ok">{stats.ac.toLocaleString()}</strong> 条</span>
@@ -175,7 +230,7 @@ export default function UserDetailModal({ userId, userName, initialMode = 'both'
                           <div className="ud-line1">
                             <a href={row.problem_url || undefined} target={row.problem_url ? '_blank' : undefined} rel="noreferrer" onClick={(e) => { if (!row.problem_url) e.preventDefault(); }}>{row.problem_id || row.problem_name}</a>
                             <span className="ud-name" title={row.problem_name}>{row.problem_name}</span>
-                            <span className={`ud-verdict${ok ? ' ok' : ' no'}`}>{ok ? 'AC' : (row.verdict || '未通过')}</span>
+                            <span className={`ud-verdict${ok ? ' ok' : ' no'}`}>{ok ? 'AC' : verdictText(row.verdict)}</span>
                           </div>
                           <div className="ud-line2">
                             <span>{clock(row.epoch_second)}</span>

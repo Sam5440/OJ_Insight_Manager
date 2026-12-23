@@ -987,6 +987,11 @@ select:focus-visible, input:not([type='checkbox']):not([type='radio']):focus-vis
 .ud-summary strong { color: var(--ink); font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .ud-summary strong.ok { color: var(--ok); }
 .ud-summary strong.no { color: var(--bad); }
+.ud-platform-links { display: flex; flex-wrap: wrap; gap: 5px 10px; padding-bottom: 8px; font-size: 10px; }
+.ud-platform-links a { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); text-decoration: none; padding: 1px 6px; border: 1px solid var(--line-soft); border-radius: 5px; }
+.ud-platform-links a:hover { color: var(--ink); border-color: var(--line); }
+.ud-fallback { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 8px; padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--line-soft)); border-radius: 6px; background: color-mix(in srgb, var(--warn) 8%, transparent); color: var(--muted); font-size: 10px; line-height: 1.5; }
+.ud-fallback svg { flex: none; margin-top: 1px; color: var(--warn); }
 .ud-list { flex: 1; min-height: 0; overflow-y: auto; margin-top: 10px; padding-right: 4px; display: grid; gap: 10px; align-content: start; }
 .ud-day { border: 1px solid var(--line-soft); border-radius: 8px; padding: 7px 10px 3px; }
 .ud-day.sel { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
