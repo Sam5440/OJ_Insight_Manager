@@ -1,235 +1,430 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronRight, Network } from 'lucide-react';
-import { api } from '../lib/api';
-import { PLATFORM_META, PLATFORM_ORDER } from '../lib/platforms';
-import type { MonitorData, MonitorEntry, MonitorRecent } from '../types';
+import {
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  CardTitleGroup,
+  ChevronRightIcon,
+  EmptyState,
+  InlineNotice,
+  NetworkIcon,
+  Progress,
+} from '@/components/ui';
+import { api } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
+import { getPlatformName, PLATFORM_META, PLATFORM_ORDER } from '@/lib/platforms';
+import { cn } from '@/lib/utils';
+import { PlatformBadge } from './SubmissionPrimitives';
+import type { MonitorData, MonitorEntry, MonitorRecent } from '@/types';
 
-const fmtTime = (ts: number | null | undefined) =>
-  ts ? new Date(ts).toLocaleTimeString('zh-CN', { hour12: false }) : '—';
-
-const fmtFull = (ts: number | undefined | null) =>
-  ts
-    ? new Date(ts).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    : '—';
-
-/** 出口线路描述：默认本机直连，其余显示协议与地址 */
-function proxyLabel(proxy: MonitorData['proxy'] | undefined | null) {
-  if (!proxy || proxy.mode === 'direct') return '本机直连';
-  const auth = proxy.username ? `${proxy.username}@` : '';
-  return `${proxy.mode}://${auth}${proxy.host}:${proxy.port}`;
+function useFmt() {
+  const { locale } = useI18n();
+  return {
+    time: (ts: number | null | undefined) =>
+      ts ? new Date(ts).toLocaleTimeString(locale, { hour12: false }) : '—',
+    full: (ts: number | null | undefined) =>
+      ts
+        ? new Date(ts).toLocaleString(locale, {
+            hour12: false,
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })
+        : '—',
+  };
 }
 
+/**
+ * Monitor Board:
+ * - Pauses 2s polling when tab is hidden (`document.hidden`)
+ * - Isolates 250ms countdown ticker inside `GateStrip` to eliminate full-page 4fps re-renders
+ */
 export default function MonitorBoard() {
+  const { t } = useI18n();
+  const fmt = useFmt();
   const [data, setData] = useState<MonitorData | null>(null);
   const [error, setError] = useState('');
-  const [nowTick, setNowTick] = useState(Date.now());
+  const [hidden, setHidden] = useState(() => (typeof document !== 'undefined' ? document.hidden : false));
+
   const load = useCallback(async () => {
-    try { setData(await api.monitor()); setError(''); }
-    catch (e) { setError(String((e as Error)?.message || e)); }
+    if (typeof document !== 'undefined' && document.hidden) return;
+    try {
+      setData(await api.monitor());
+      setError('');
+    } catch (e) {
+      setError(String((e as Error)?.message || e));
+    }
   }, []);
+
   useEffect(() => {
-    load();
-    const timer = setInterval(load, 2000);
-    const tick = setInterval(() => setNowTick(Date.now()), 250);
-    return () => { clearInterval(timer); clearInterval(tick); };
+    void load();
+    const timer = setInterval(() => { void load(); }, 2000);
+    const onVis = () => {
+      setHidden(document.hidden);
+      if (!document.hidden) void load();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, [load]);
 
+  const proxyText = !data?.proxy || data.proxy.mode === 'direct'
+    ? t('monitor.direct')
+    : `${data.proxy.mode}://${data.proxy.username ? `${data.proxy.username}@` : ''}${data.proxy.host}:${data.proxy.port}`;
+
   return (
-    <>
-      <section className="panel mq-board">
-        <div className="panel-head"><div><small>PLATFORM QUEUES</small><h2>各平台同步队列</h2>
-          <p>横轴为各做题平台；每个用户展示抓取阶段、百分比进度与下次计划刷新。底层所有出站请求共用一个限流计时器。</p></div>
-          <div className="mq-head-right">
-            <span className="mq-proxy" title="抓取默认走电脑本机网络，可在管理后台按平台切换代理">
-              <Network size={12} />出口 {proxyLabel(data?.proxy)}
+    <div className="flex flex-col gap-4 min-w-0">
+      <Card>
+        <CardHeader>
+          <CardTitleGroup
+            eyebrow={t('monitor.eyebrow')}
+            title={t('monitor.title')}
+            description={t('monitor.desc')}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline" className="gap-1.5 font-mono">
+              <NetworkIcon size={12} trigger="none" />
+              <span>{t('monitor.proxy')} {proxyText}</span>
+            </Badge>
+            <span className="font-mono text-[0.6875rem] text-subtle">
+              {hidden
+                ? t('monitor.paused')
+                : data
+                  ? t('monitor.polledAt', { t: fmt.time(data.generatedAt) })
+                  : t('common.loading')}
             </span>
-            <small className="muted">{data ? `刷新于 ${new Date(data.generatedAt).toLocaleTimeString('zh-CN', { hour12: false })} · 每 2 秒轮询` : '读取中…'}</small>
           </div>
-        </div>
-        {error && <div className="admin-error"><AlertTriangle size={14} />{error}</div>}
-        <GateStrip hosts={data?.hosts || []} nowTick={nowTick} />
-        <div className="mq-grid">
+        </CardHeader>
+
+        {error && <InlineNotice tone="error">{error}</InlineNotice>}
+        <GateStrip hosts={data?.hosts || []} />
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           {PLATFORM_ORDER.map((p) => {
             const col = data?.platforms.find((x) => x.platform === p);
-            const entries = (col?.entries || []).slice().sort((a, b) => (b.kind === 'active' ? 1 : 0) - (a.kind === 'active' ? 1 : 0));
+            const entries = (col?.entries || [])
+              .slice()
+              .sort((a, b) => (b.kind === 'active' ? 1 : 0) - (a.kind === 'active' ? 1 : 0));
             return (
-              <div className="mq-col" key={p}>
-                <header>
+              <div
+                key={p}
+                className="flex min-w-0 flex-col gap-2 rounded-[var(--radius-md)] border border-border bg-surface/60 p-3"
+              >
+                <header className="flex items-center gap-2 border-b border-border-soft pb-2">
                   <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />
-                  <strong>{PLATFORM_META[p].name}</strong>
-                  <small>{entries.length} 人</small>
+                  <strong className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
+                    {PLATFORM_META[p].short}
+                  </strong>
+                  <span className="font-mono text-[0.6875rem] tabular-nums text-subtle">
+                    {entries.length} {t('common.usersUnit')}
+                  </span>
                 </header>
-                <div className="mq-col-list">
+                <div className="flex flex-col gap-2">
                   {entries.map((e, i) => (
                     <EntryCard key={`${e.userId}-${i}`} entry={e} />
                   ))}
-                  {!entries.length && <div className="mq-empty">暂无绑定用户</div>}
+                  {!entries.length && (
+                    <div className="py-4 text-center text-[0.6875rem] text-subtle">
+                      {t('monitor.noUsers')}
+                    </div>
+                  )}
                 </div>
               </div>
             );
           })}
         </div>
-      </section>
+      </Card>
 
       <RecentPanel items={data?.recent || []} />
 
-      <section className="panel">
-        <div className="panel-head"><div><small>REQUEST LOG · 最近 200 条</small><h2>请求日志</h2>
-          <p>所有经过共享限流计时器的平台请求（含状态码与耗时），最新在最上。</p></div></div>
-        <div className="mq-logs">
-          <table>
-            <thead><tr><th>时间</th><th>平台</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th><th>错误</th></tr></thead>
-            <tbody>
-              {(data?.logs || []).map((l, i) => (
-                <tr key={i} className={l.error || (l.status && l.status >= 400) ? 'bad' : ''}>
-                  <td>{new Date(l.ts).toLocaleTimeString('zh-CN', { hour12: false })}.{String(l.ts % 1000).padStart(3, '0')}</td>
-                  <td>{l.platform}</td>
-                  <td>{l.method}</td>
-                  <td className="mq-path">{l.path}</td>
-                  <td>{l.status ?? '—'}</td>
-                  <td>{l.ms != null ? `${l.ms}ms` : '—'}</td>
-                  <td>{l.error || ''}</td>
+      <Card>
+        <CardHeader>
+          <CardTitleGroup
+            eyebrow={t('monitor.logsEyebrow')}
+            title={t('monitor.logsTitle')}
+            description={t('monitor.logsDesc')}
+          />
+        </CardHeader>
+        <div className="mq-logs overflow-x-auto rounded-[var(--radius-md)] border border-border-soft">
+          <table className="w-full border-collapse text-left font-mono text-xs tabular-nums">
+            <thead>
+              <tr className="border-b border-border bg-surface text-[0.6875rem] uppercase tracking-wider text-subtle">
+                <th className="px-3 py-2 font-medium">{t('monitor.col.time')}</th>
+                <th className="px-3 py-2 font-medium">{t('monitor.col.platform')}</th>
+                <th className="px-3 py-2 font-medium">{t('monitor.col.method')}</th>
+                <th className="px-3 py-2 font-medium">{t('monitor.col.path')}</th>
+                <th className="px-3 py-2 font-medium">{t('monitor.col.status')}</th>
+                <th className="px-3 py-2 font-medium">{t('monitor.col.duration')}</th>
+                <th className="px-3 py-2 font-medium">{t('monitor.col.error')}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border-soft">
+              {(data?.logs || []).map((l, i) => {
+                const isBad = Boolean(l.error || (l.status && l.status >= 400));
+                return (
+                  <tr key={i} className={cn('hover:bg-secondary/40', isBad && 'bg-[var(--bad-bg)] text-[var(--bad)]')}>
+                    <td className="whitespace-nowrap px-3 py-2 text-subtle">
+                      {fmt.time(l.ts)}.{String(l.ts % 1000).padStart(3, '0')}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2">{l.platform}</td>
+                    <td className="whitespace-nowrap px-3 py-2">{l.method}</td>
+                    <td className="max-w-[320px] truncate px-3 py-2" title={l.path}>{l.path}</td>
+                    <td className="whitespace-nowrap px-3 py-2">{l.status ?? '—'}</td>
+                    <td className="whitespace-nowrap px-3 py-2">{l.ms != null ? `${l.ms}ms` : '—'}</td>
+                    <td className="max-w-[240px] truncate px-3 py-2" title={l.error || undefined}>{l.error || ''}</td>
+                  </tr>
+                );
+              })}
+              {!data?.logs.length && (
+                <tr>
+                  <td colSpan={7} className="px-3 py-8 text-center font-sans text-xs text-subtle">
+                    {t('monitor.logsEmpty')}
+                  </td>
                 </tr>
-              ))}
-              {!data?.logs.length && <tr><td colSpan={7} className="mq-empty">暂无请求记录，触发一次同步后即可看到。</td></tr>}
+              )}
             </tbody>
           </table>
         </div>
-      </section>
-    </>
-  );
-}
-
-/** 队列里的单个用户：运行中显示阶段与进度条，空闲显示下次计划 */
-function EntryCard({ entry }: { entry: MonitorEntry }) {
-  return (
-    <div className={`mq-item${entry.state ? ' active' : ''}`}>
-      <div className="mq-id">
-        {entry.state === 'running' ? <em className="mq-chip running">运行中</em>
-          : entry.state === 'waiting' ? <em className="mq-chip waiting">排队中</em> : null}
-        <strong>{entry.userName}</strong>
-        <code>{entry.userId.slice(0, 9)}</code>
-      </div>
-      {entry.state ? (
-        <>
-          <small>来源 {entry.source === 'auto' ? '自动计划' : '手动'} · 排队 {fmtTime(entry.enqueuedAt)}</small>
-          {entry.stage && (
-            <div className="mq-stage">
-              <span>{entry.stage}</span>
-              <span className="mq-stage-status">{Math.round(entry.progress ?? 0)}%</span>
-            </div>
-          )}
-          <div className="mq-progress" aria-label={`进度 ${Math.round(entry.progress ?? 0)}%`}>
-            <i style={{ width: `${Math.max(2, Math.min(100, entry.progress ?? 0))}%` }} />
-          </div>
-        </>
-      ) : (
-        <small>
-          {entry.nextAt
-            ? <>下次刷新 {new Date(entry.nextAt).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</>
-            : <>未排入自动计划</>}
-        </small>
-      )}
-      <small>上次成功 {fmtTime(entry.lastSuccessAt)}</small>
+      </Card>
     </div>
   );
 }
 
-/** 最近结束的抓取任务：阶段轨迹 + 与上次的变化 + 上游原文样本 */
-function RecentPanel({ items }: { items: MonitorRecent[] }) {
-  const [openKey, setOpenKey] = useState<string | null>(null);
-  const [rawKey, setRawKey] = useState<string | null>(null);
+/** Isolated 250ms ticker so parent tables never re-render 4 times a second */
+function GateStrip({ hosts }: { hosts: MonitorData['hosts'] }) {
+  const { t } = useI18n();
+  const [nowTick, setNowTick] = useState(Date.now());
+
+  useEffect(() => {
+    const tick = setInterval(() => {
+      if (!document.hidden) setNowTick(Date.now());
+    }, 250);
+    return () => clearInterval(tick);
+  }, []);
+
+  if (!hosts.length) return null;
+
   return (
-    <section className="panel mq-recent-panel">
-      <div className="panel-head"><div><small>RECENT FETCHES · {items.length}</small><h2>抓取原文与变化</h2>
-        <p>每次同步结束记录抓取阶段、上游返回原文片段，并与上一次抓取对比提交量与题量的变化（含原文样本，仅管理员可见）。</p></div></div>
-      {!items.length && <div className="empty">还没有已结束的抓取任务，触发一次同步后即可在这里看到原文与变化。</div>}
-      <div className="mq-recent">
-        {items.map((item) => {
-          const key = `${item.key}-${item.finishedAt}`;
-          const delta = item.changes?.delta_submissions;
-          const tone = delta == null ? 'var(--faint)' : delta > 0 ? 'var(--ok)' : delta < 0 ? 'var(--bad)' : 'var(--faint)';
-          const expanded = openKey === key;
-          const showRaw = rawKey === key;
-          return (
-            <article className={`mq-recent-item${item.ok ? '' : ' bad'}`} key={key}>
-              <button className="mq-recent-head" onClick={() => setOpenKey(expanded ? null : key)}>
-                {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                <span className="oj-badge" style={{ color: PLATFORM_META[item.platform]?.accent, borderColor: PLATFORM_META[item.platform]?.accent }}>
-                  {PLATFORM_META[item.platform]?.short || item.platform}
-                </span>
-                <strong>{item.userName}</strong>
-                <span className={`mq-recent-sum${item.ok ? '' : ' bad'}`}>{item.summary || (item.ok ? '成功' : '失败')}</span>
-                {delta != null && <span className="mq-delta" style={{ color: tone }}>{delta > 0 ? '+' : ''}{delta} 条</span>}
-                <small>{fmtFull(item.finishedAt)}</small>
-                <small>{item.durationMs != null ? `${(item.durationMs / 1000).toFixed(1)}s` : ''}</small>
-              </button>
-              {expanded && (
-                <div className="mq-recent-body">
-                  <div className="mq-recent-grid">
-                    <div>
-                      <small className="mq-sub">抓取阶段</small>
-                      <div className="mq-trace">
-                        {(item.steps || []).map((step, i) => (
-                          <div className="mq-trace-line" key={i}>
-                            <span>{new Date(step.ts).toLocaleTimeString('zh-CN', { hour12: false })}</span>
-                            <span>{step.label}{step.note ? ` · ${step.note}` : ''}</span>
-                          </div>
-                        ))}
-                        {!(item.steps || []).length && <small className="muted">未记录阶段</small>}
-                      </div>
-                    </div>
-                    <div>
-                      <small className="mq-sub">与上次相比</small>
-                      {item.changes ? (
-                        <div className="mq-change-list">
-                          <span>提交总数 <b>{item.changes.submissions ?? '—'}</b>{item.changes.previous_submissions != null ? `（上次 ${item.changes.previous_submissions}）` : '（首次抓取）'}</span>
-                          <span>涉及题目 <b>{item.changes.problems ?? '—'}</b>{item.changes.previous_problems != null ? `（上次 ${item.changes.previous_problems}）` : ''}</span>
-                          <span>活动量条目 <b>{item.changes.activities ?? '—'}</b>{item.changes.previous_activities != null ? `（上次 ${item.changes.previous_activities}）` : ''}</span>
-                          {item.changes.prev_at && <small className="muted">上次抓取 {fmtFull(item.changes.prev_at)}</small>}
-                        </div>
-                      ) : <small className="muted">无对比数据</small>}
-                    </div>
-                  </div>
-                  <div className="mq-raw-head">
-                    <span>上游原文样本 · {(item.samples || []).length} 条</span>
-                    <button className="mq-trace-toggle" onClick={() => setRawKey(showRaw ? null : key)}>{showRaw ? '收起原文' : '查看原文'}</button>
-                  </div>
-                  {showRaw && (item.samples || []).map((sample, i) => (
-                    <div key={i}>
-                      <div className="mq-raw-head">
-                        <span className="mq-path" title={sample.url}>{sample.url}</span>
-                        <span>HTTP {sample.status ?? '—'}{sample.bytes != null ? ` · ${sample.bytes} B` : ''}</span>
-                      </div>
-                      <pre className="mq-raw">{sample.sample}</pre>
-                    </div>
-                  ))}
-                  {!showRaw && <small className="muted">原文默认折叠，点击「查看原文」可核对平台实际返回内容。</small>}
-                </div>
-              )}
-            </article>
-          );
-        })}
-      </div>
-    </section>
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+      {hosts.map((h) => {
+        const remain = h.nextAt != null ? h.nextAt - nowTick : null;
+        const waiting = remain != null && remain > 0;
+        const countdown = h.nextAt == null
+          ? t('monitor.idle')
+          : waiting
+            ? `${(remain / 1000).toFixed(1)}s`
+            : t('monitor.soon');
+
+        return (
+          <div
+            key={h.platform}
+            className="flex flex-col gap-1 rounded-[var(--radius-sm)] border border-border-soft bg-secondary/50 p-2"
+            title={`${t('monitor.totalCalls', { n: h.total })} · ${t('monitor.inFlight', { n: h.running })} · ${t('monitor.queued', { n: h.queued })}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <strong className="truncate font-mono text-[0.6875rem] font-semibold uppercase text-foreground">
+                {h.platform}
+              </strong>
+              <span className={cn('font-mono text-[0.6875rem] font-semibold tabular-nums', waiting ? 'text-[var(--warn)]' : 'text-[var(--ok)]')}>
+                {countdown}
+              </span>
+            </div>
+            <span className="truncate font-mono text-[0.6875rem] tabular-nums text-subtle">
+              {h.running > 0 ? t('monitor.inFlight', { n: h.running }) : ''}
+              {h.queued > 0 ? `${h.running > 0 ? ' · ' : ''}${t('monitor.queued', { n: h.queued })}` : ''}
+              {h.running === 0 && h.queued === 0 ? t('monitor.totalCalls', { n: h.total }) : ''}
+            </span>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
-function GateStrip({ hosts, nowTick }: { hosts: MonitorData['hosts']; nowTick: number }) {
-  if (!hosts.length) return null;
-  const fmtCountdown = (nextAt: number | null) => {
-    if (nextAt == null) return '空闲';
-    const remain = nextAt - nowTick;
-    if (remain <= 0) return '即将放行';
-    return `${(remain / 1000).toFixed(1)}s`;
-  };
-  return <div className="gate-strip">
-    {hosts.map((h) => (
-      <div className="gate-host" key={h.platform} title={`累计 ${h.total} 次 · 运行中 ${h.running} · 排队 ${h.queued}`}>
-        <strong>{h.platform}</strong>
-        <span className={`gate-countdown${h.nextAt != null && h.nextAt - nowTick > 0 ? ' wait' : ' ready'}`}>{fmtCountdown(h.nextAt)}</span>
-        <small>{h.running > 0 ? `${h.running} 在途` : ''}{h.queued > 0 ? ` · ${h.queued} 排队` : ''}{h.running === 0 && h.queued === 0 ? `累计 ${h.total}` : ''}</small>
+function EntryCard({ entry }: { entry: MonitorEntry }) {
+  const { t, locale } = useI18n();
+  const fmt = useFmt();
+  return (
+    <div
+      className={cn(
+        'flex flex-col gap-1.5 rounded-[var(--radius-sm)] border p-2 text-xs',
+        entry.state ? 'border-[var(--ok-border)] bg-[var(--ok-bg)]' : 'border-border-soft bg-card',
+      )}
+    >
+      <div className="flex flex-wrap items-center gap-1.5">
+        {entry.state === 'running' && <Badge variant="ok">{t('monitor.running')}</Badge>}
+        {entry.state === 'waiting' && <Badge variant="warn">{t('monitor.waiting')}</Badge>}
+        <strong className="min-w-0 flex-1 truncate font-medium text-foreground">{entry.userName}</strong>
       </div>
-    ))}
-  </div>;
+      {entry.state ? (
+        <>
+          <span className="font-mono text-[0.6875rem] text-muted-foreground">
+            {t('monitor.sourcePrefix')} {entry.source === 'auto' ? t('monitor.sourceAuto') : t('monitor.sourceManual')} · {t('monitor.queuedAt')} {fmt.time(entry.enqueuedAt)}
+          </span>
+          {entry.stage && (
+            <div className="flex items-center justify-between gap-2 font-mono text-[0.6875rem] text-foreground">
+              <span className="truncate">{entry.stage}</span>
+              <span className="tabular-nums">{Math.round(entry.progress ?? 0)}%</span>
+            </div>
+          )}
+          <Progress value={entry.progress ?? 0} ariaLabel={`${Math.round(entry.progress ?? 0)}%`} />
+        </>
+      ) : (
+        <span className="font-mono text-[0.6875rem] text-subtle">
+          {entry.nextAt
+            ? `${t('monitor.nextRefresh')} ${new Date(entry.nextAt).toLocaleString(locale, { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}`
+            : t('monitor.notScheduled')}
+        </span>
+      )}
+      <span className="font-mono text-[0.6875rem] text-subtle">
+        {t('monitor.lastSuccess')} {fmt.time(entry.lastSuccessAt)}
+      </span>
+    </div>
+  );
+}
+
+function RecentPanel({ items }: { items: MonitorRecent[] }) {
+  const { t, locale } = useI18n();
+  const fmt = useFmt();
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [rawKey, setRawKey] = useState<string | null>(null);
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitleGroup
+          eyebrow={`RECENT FETCHES · ${items.length}`}
+          title={t('monitor.recentTitle')}
+          description={t('monitor.recentDesc')}
+        />
+      </CardHeader>
+      {!items.length ? (
+        <EmptyState icon="inbox" size="sm" title={t('monitor.recentEmpty')} />
+      ) : (
+        <div className="flex flex-col gap-2">
+          {items.map((item) => {
+            const key = `${item.key}-${item.finishedAt}`;
+            const delta = item.changes?.delta_submissions;
+            const expanded = openKey === key;
+            const showRaw = rawKey === key;
+            return (
+              <article
+                key={key}
+                className={cn(
+                  'overflow-hidden rounded-[var(--radius-md)] border bg-surface/50',
+                  item.ok ? 'border-border' : 'border-[var(--bad-border)]',
+                )}
+              >
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  onClick={() => setOpenKey(expanded ? null : key)}
+                  className="flex w-full flex-wrap items-center gap-2 p-3 text-left text-xs hover:bg-secondary/50 transition-colors cursor-pointer"
+                >
+                  <ChevronRightIcon
+                    size={14}
+                    trigger="none"
+                    className={cn('text-subtle transition-transform duration-150', expanded && 'rotate-90 text-foreground')}
+                  />
+                  <PlatformBadge platform={item.platform} />
+                  <strong className="font-semibold text-foreground">{item.userName}</strong>
+                  <span className={cn('min-w-0 flex-1 truncate', item.ok ? 'text-muted-foreground' : 'text-[var(--bad)]')}>
+                    {item.summary || (item.ok ? 'OK' : getPlatformName(item.platform, locale))}
+                  </span>
+                  {delta != null && (
+                    <Badge variant={delta > 0 ? 'ok' : delta < 0 ? 'bad' : 'neutral'} className="font-mono tabular-nums">
+                      {delta > 0 ? '+' : ''}{delta}
+                    </Badge>
+                  )}
+                  <time className="font-mono text-[0.6875rem] tabular-nums text-subtle">{fmt.full(item.finishedAt)}</time>
+                  {item.durationMs != null && (
+                    <span className="font-mono text-[0.6875rem] tabular-nums text-subtle">
+                      {(item.durationMs / 1000).toFixed(1)}s
+                    </span>
+                  )}
+                </button>
+
+                {expanded && (
+                  <div className="flex flex-col gap-3 border-t border-border-soft bg-card p-3 text-xs">
+                    <div className="grid gap-3 md:grid-cols-2">
+                      <div className="flex flex-col gap-1.5">
+                        <span className="font-mono text-[0.6875rem] uppercase tracking-wider text-subtle">{t('monitor.steps')}</span>
+                        {(item.steps || []).length === 0 ? (
+                          <span className="text-subtle">{t('monitor.noSteps')}</span>
+                        ) : (
+                          <div className="flex flex-col gap-1 font-mono text-[0.6875rem]">
+                            {(item.steps || []).map((step, i) => (
+                              <div key={i} className="flex gap-2">
+                                <span className="shrink-0 text-subtle">{fmt.time(step.ts)}</span>
+                                <span className="text-foreground">
+                                  {step.label}{step.note ? ` · ${step.note}` : ''}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-col gap-1.5">
+                        <span className="font-mono text-[0.6875rem] uppercase tracking-wider text-subtle">{t('monitor.comparePrev')}</span>
+                        {item.changes ? (
+                          <div className="flex flex-col gap-1 font-mono text-[0.6875rem] text-muted-foreground">
+                            <span>
+                              {t('monitor.subTotal')} <strong className="text-foreground">{item.changes.submissions ?? '—'}</strong>{' '}
+                              {item.changes.previous_submissions != null ? `(${t('monitor.prevFetch')} ${item.changes.previous_submissions})` : `(${t('monitor.firstFetch')})`}
+                            </span>
+                            <span>
+                              {t('monitor.problemsTotal')} <strong className="text-foreground">{item.changes.problems ?? '—'}</strong>{' '}
+                              {item.changes.previous_problems != null ? `(${t('monitor.prevFetch')} ${item.changes.previous_problems})` : ''}
+                            </span>
+                            <span>
+                              {t('monitor.activitiesTotal')} <strong className="text-foreground">{item.changes.activities ?? '—'}</strong>{' '}
+                              {item.changes.previous_activities != null ? `(${t('monitor.prevFetch')} ${item.changes.previous_activities})` : ''}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-subtle">{t('monitor.noCompare')}</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 border-t border-border-soft pt-2">
+                      <span className="font-mono text-[0.6875rem] text-subtle">
+                        {t('monitor.rawSamples', { n: (item.samples || []).length })}
+                      </span>
+                      <Button variant="ghost" size="xs" onClick={() => setRawKey(showRaw ? null : key)}>
+                        {t(showRaw ? 'monitor.hideRaw' : 'monitor.showRaw')}
+                      </Button>
+                    </div>
+                    {showRaw ? (
+                      <div className="flex flex-col gap-2">
+                        {(item.samples || []).map((sample, i) => (
+                          <div key={i} className="flex flex-col gap-1">
+                            <div className="flex items-center justify-between gap-2 font-mono text-[0.6875rem] text-subtle">
+                              <span className="min-w-0 truncate" title={sample.url}>{sample.url}</span>
+                              <span className="shrink-0">HTTP {sample.status ?? '—'}{sample.bytes != null ? ` · ${sample.bytes} B` : ''}</span>
+                            </div>
+                            <pre className="max-h-48 overflow-auto rounded-[var(--radius-sm)] border border-border-soft bg-secondary p-2 font-mono text-[0.6875rem] text-foreground">
+                              {sample.sample}
+                            </pre>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[0.6875rem] text-subtle">{t('monitor.rawHint')}</p>
+                    )}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </Card>
+  );
 }

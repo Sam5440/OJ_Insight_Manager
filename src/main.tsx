@@ -4,7 +4,9 @@ import App from './App';
 import AdminPage from './Admin';
 import SharePage from './components/SharePage';
 import { initTheme } from './lib/theme';
-import './styles.css';
+import { I18nProvider } from './lib/i18n';
+import { ConfirmProvider, ToastProvider, TooltipProvider } from './components/ui';
+import './styles/globals.css';
 
 initTheme();
 
@@ -15,7 +17,6 @@ function Root() {
     window.addEventListener('hashchange', onChange);
     return () => window.removeEventListener('hashchange', onChange);
   }, []);
-  // 公开分享页：#/share/<token>（无需登录）
   const shareMatch = /^#\/share\/([\w-]+)$/.exec(hash);
   if (shareMatch) return <SharePage token={shareMatch[1]} />;
   if (hash.startsWith('#/admin')) return <AdminPage />;
@@ -24,13 +25,20 @@ function Root() {
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <Root />
+    <I18nProvider>
+      <TooltipProvider>
+        <ConfirmProvider>
+          <ToastProvider>
+            <Root />
+          </ToastProvider>
+        </ConfirmProvider>
+      </TooltipProvider>
+    </I18nProvider>
   </React.StrictMode>,
 );
 
-// PWA：仅 Web 生产环境注册 Service Worker（Tauri 与 Vite dev server 下跳过）
 if (import.meta.env.PROD && !('__TAURI_INTERNALS__' in window) && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => { /* 注册失败不影响使用 */ });
+    navigator.serviceWorker.register('/sw.js').catch(() => { /* ignore */ });
   });
 }

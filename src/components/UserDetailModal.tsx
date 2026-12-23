@@ -1,30 +1,50 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ExternalLink, X } from 'lucide-react';
-import { api, isTauri } from '../lib/api';
-import { PLATFORM_META, PLATFORM_ORDER } from '../lib/platforms';
-import { toDay, today } from '../lib/date';
+import {
+  Badge,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  EmptyState,
+  ExternalLinkIcon,
+  InlineNotice,
+  Segmented,
+  showToast,
+  Skeleton,
+} from '@/components/ui';
+import { api, isTauri } from '@/lib/api';
+import { toDay, today } from '@/lib/date';
+import { useI18n } from '@/lib/i18n';
+import { getPlatformName, PLATFORM_META, PLATFORM_ORDER } from '@/lib/platforms';
+import { isAcceptedSubmission } from '@/lib/submissions';
+import { cn } from '@/lib/utils';
 import { CountModeSwitch } from './AnalyticsPrimitives';
-import { isAcceptedSubmission } from '../lib/submissions';
 import { SubmissionRecordRow } from './SubmissionPrimitives';
-import type { CountMode, RecordItem, TrendData, TrendPoint, UserPlatformData, UserPlatformSummary } from '../types';
+import type { CountMode, RecordItem, TrendData, TrendPoint, UserPlatformData, UserPlatformSummary } from '@/types';
 
-const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-const wd = (d: string) => WEEKDAYS[new Date(`${d}T00:00:00Z`).getUTCDay()];
-const shiftDay = (day: string, delta: number) => new Date(Date.parse(`${day}T00:00:00Z`) + delta * 86400000).toISOString().slice(0, 10);
-/** tooltip 内的数值文本：一并显示时输出「主值 (本期值)」，相等时省略括号 */
-const cnt = (v: number, sub?: number) => (sub !== undefined && sub !== v ? `${v.toLocaleString()} (${sub.toLocaleString()})` : v.toLocaleString());
+const shiftDay = (day: string, delta: number) =>
+  new Date(Date.parse(`${day}T00:00:00Z`) + delta * 86400000).toISOString().slice(0, 10);
 
 /**
- * 用户详情弹窗：做题曲线 + 最近 N 天全部提交明细（含未通过）。
- * 点击曲线某天会滚动到该日并高亮 3 秒。
+ * User Detail Dialog:
+ * - Desktop: fixed 75vw × 75vh centered modal (per AGENTS.md)
+ * - Mobile: full-width bottom sheet (max-sm)
+ * - Built on Base UI Dialog (focus trap, scroll lock, Escape, animations)
  */
-export default function UserDetailModal({ userId, userName, initialMode = 'both', onClose }: {
+export default function UserDetailModal({
+  userId,
+  userName,
+  initialMode = 'both',
+  onClose,
+}: {
   userId: string;
   userName: string;
   initialMode?: CountMode;
   onClose: () => void;
 }) {
-  // 默认最近 180 天
+  const { t, locale, formatNumber, formatWeekdayShort } = useI18n();
   const [days, setDays] = useState<30 | 180>(180);
   const [mode, setMode] = useState<CountMode>(initialMode);
   const [data, setData] = useState<TrendData | null>(null);
@@ -45,7 +65,9 @@ export default function UserDetailModal({ userId, userName, initialMode = 'both'
 
   useEffect(() => {
     let alive = true;
-    setData(null); setSelectedDay(null); setTrendError('');
+    setData(null);
+    setSelectedDay(null);
+    setTrendError('');
     api.userTrend(userId, days)
       .then((d) => {
         if (!alive) return;
@@ -89,13 +111,6 @@ export default function UserDetailModal({ userId, userName, initialMode = 'both'
 
   useEffect(() => () => { if (flashTimer.current) window.clearTimeout(flashTimer.current); }, []);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  /** 仅活动量口径的平台（如洛谷）无法抓取逐条提交，回退为平台原始提交页链接，不混入明细列表 */
   const activityPlatforms = useMemo(
     () => new Set(platforms.filter((p) => p.coverage === 'activity').map((p) => p.platform)),
     [platforms],
@@ -105,13 +120,13 @@ export default function UserDetailModal({ userId, userName, initialMode = 'both'
     [records, activityPlatforms],
   );
 
-  /** 按 UTC+8 日期分组，新日期在前；每组内按时间倒序 */
   const groups = useMemo(() => {
     const map = new Map<string, RecordItem[]>();
     for (const row of visibleRecords) {
       const day = toDay(row.epoch_second);
       const list = map.get(day);
-      if (list) list.push(row); else map.set(day, [row]);
+      if (list) list.push(row);
+      else map.set(day, [row]);
     }
     return [...map.entries()]
       .sort((a, b) => (a[0] < b[0] ? 1 : -1))
@@ -122,126 +137,227 @@ export default function UserDetailModal({ userId, userName, initialMode = 'both'
   }, [visibleRecords]);
 
   const stats = useMemo(() => {
-    const accepted = visibleRecords.filter((row) => row.record_kind === 'accepted' || (!row.record_kind && ['AC', 'OK', 'ACCEPTED', 'ACTIVITY'].includes(String(row.verdict || 'AC').toUpperCase()))).length;
+    const accepted = visibleRecords.filter(isAcceptedSubmission).length;
     const complete = recordSummary?.coverage === 'complete';
     const allAttempts = platforms.filter((platform) => platform.coverage !== 'activity');
     const loaded = visibleRecords.length;
-    const failed = complete ? recordSummary.attempts : recordOffset >= recordTotal && loaded > accepted && allAttempts.length > 0 && allAttempts.every((platform) => platform.coverage === 'attempts') ? loaded - accepted : null;
-    return { total: complete ? recordSummary.total : loaded, accepted: complete ? recordSummary.accepted : accepted, failed, activeDays: complete ? recordSummary.active_days : groups.length, complete };
+    const failed = complete
+      ? recordSummary.attempts
+      : recordOffset >= recordTotal && loaded > accepted && allAttempts.length > 0 && allAttempts.every((p) => p.coverage === 'attempts')
+        ? loaded - accepted
+        : null;
+    return {
+      total: complete ? recordSummary.total : loaded,
+      accepted: complete ? recordSummary.accepted : accepted,
+      failed,
+      activeDays: complete ? recordSummary.active_days : groups.length,
+      complete,
+    };
   }, [visibleRecords, recordSummary, platforms, groups.length, recordOffset, recordTotal]);
 
-  /** 点击曲线某天：选中 + 滚动到该日 + 高亮 3 秒 */
+  const wd = (d: string) => formatWeekdayShort(new Date(`${d}T00:00:00Z`).getUTCDay());
+
   const jumpToDay = (day: string) => {
     setSelectedDay(day);
     const node = dayRefs.current[day];
-    if (node) node.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    setFlashDay(day);
-    if (flashTimer.current) window.clearTimeout(flashTimer.current);
-    flashTimer.current = window.setTimeout(() => setFlashDay(null), 3000);
+    if (node) {
+      node.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setFlashDay(day);
+      if (flashTimer.current) window.clearTimeout(flashTimer.current);
+      flashTimer.current = window.setTimeout(() => setFlashDay(null), 3000);
+    } else if (!loadingRecords && recordOffset < recordTotal) {
+      showToast(t('ud.jumpMissing'), { tone: 'info' });
+    }
+  };
+
+  const loadMore = async () => {
+    setLoadingMore(true);
+    try {
+      const end = today();
+      const start = shiftDay(end, -(days - 1));
+      const next = await api.userPlatforms(userId, [], start, end, { limit: 500, offset: recordOffset });
+      setRecords((curr) => [...curr, ...(next.records || [])]);
+      setRecordOffset((next.offset || recordOffset) + (next.records?.length || 0));
+      setRecordTotal(next.total || recordTotal);
+      setRecordSummary(next.record_summary || recordSummary);
+    } catch (reason) {
+      setRecordError(String((reason as Error)?.message || reason));
+    } finally {
+      setLoadingMore(false);
+    }
   };
 
   return (
-    <div className="trend-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="trend-card">
-        <button className="icon-btn trend-close" onClick={onClose} aria-label="关闭"><X size={17} /></button>
-        <header className="trend-card-head">
-          <small>USER INSIGHT · {days} DAYS</small>
-          <h3>{userName} · 提交明细与做题曲线</h3>
-          <p className="muted">默认最近 180 天；Codeforces / AtCoder / 牛客可逐条抓取全部提交（含未通过）并标注该题此前错误次数，洛谷无法逐条抓取时回退到平台原始提交页 · 点击曲线某天跳转并高亮该日 3 秒（UTC+8）</p>
-          <div className="trend-toggles">
-            <div className="segmented seg-inline seg-mini trend-toggle"><button type="button" aria-pressed={days === 30} className={days === 30 ? 'active' : ''} onClick={() => setDays(30)}>30 天</button><button type="button" aria-pressed={days === 180} className={days === 180 ? 'active' : ''} onClick={() => setDays(180)}>180 天</button></div>
-            {!isTauri && <div className="trend-toggle"><CountModeSwitch mode={mode} onChange={setMode} compact /></div>}
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent
+        size="xl"
+        className="md:h-[75vh] md:w-[75vw] md:max-w-[75vw]"
+      >
+        <DialogHeader scrolled>
+          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
+            USER INSIGHT · {days}D
+          </span>
+          <DialogTitle>{t('ud.title', { name: userName })}</DialogTitle>
+          <DialogDescription>{t('ud.subtitle')}</DialogDescription>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Segmented
+              size="sm"
+              value={String(days)}
+              onValueChange={(v) => setDays(Number(v) as 30 | 180)}
+              ariaLabel="Trend window"
+              options={[
+                { value: '30', label: t('ud.days30') },
+                { value: '180', label: t('ud.days180') },
+              ]}
+            />
+            {!isTauri && <CountModeSwitch mode={mode} onChange={setMode} compact />}
           </div>
-        </header>
-        {trendError && <div className="admin-error"><AlertTriangle size={14} />{trendError}</div>}
-        <div className="trend-grid ud-grid">
-          <div className="trend-left">
-            {data && <TrendChart
-              points={data.points}
-              mode={mode}
-              hoverIdx={hoverIdx}
-              selectedDay={selectedDay}
-              onHover={setHoverIdx}
-              onSelect={jumpToDay}
-            />}
-            {!data && !trendError && <div className="loading-block">读取中…</div>}
+        </DialogHeader>
+
+        {trendError && (
+          <div className="px-4 pt-3">
+            <InlineNotice tone="error">{t('ud.trendError', { msg: trendError })}</InlineNotice>
           </div>
-          <aside className="ud-right">
+        )}
+
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:overflow-hidden">
+          {/* Left: Trend Chart */}
+          <div className="flex min-w-0 flex-col gap-3 rounded-[var(--radius-md)] border border-border-soft bg-surface/50 p-4 lg:overflow-y-auto">
+            {data ? (
+              <TrendChart
+                points={data.points}
+                mode={mode}
+                hoverIdx={hoverIdx}
+                selectedDay={selectedDay}
+                onHover={setHoverIdx}
+                onSelect={jumpToDay}
+              />
+            ) : !trendError ? (
+              <Skeleton className="h-[260px] w-full" />
+            ) : null}
+
             {platforms.some((p) => p.submission_url) && (
-              <div className="ud-platform-links">
+              <div className="flex flex-wrap items-center gap-2 border-t border-border-soft pt-3">
                 {platforms.filter((p) => p.submission_url).map((p) => (
                   <a
                     key={p.platform}
                     href={p.submission_url}
                     target="_blank"
                     rel="noreferrer"
-                    title={`在 ${PLATFORM_META[p.platform].name} 查看该用户的全部提交记录`}
+                    data-kubai-trigger=""
+                    className="inline-flex items-center gap-1.5 rounded-[var(--radius-xs)] border border-border bg-card px-2 py-1 text-xs font-medium text-foreground hover:bg-secondary transition-colors"
                   >
                     <span className="oj-dot" style={{ background: PLATFORM_META[p.platform].accent }} />
-                    {PLATFORM_META[p.platform].name}
-                    <ExternalLink size={10} />
+                    <span>{getPlatformName(p.platform, locale)}</span>
+                    <ExternalLinkIcon size={11} trigger="parent" className="text-subtle" />
                   </a>
                 ))}
               </div>
             )}
-            {platforms.some((p) => p.submission_url && p.coverage !== 'attempts' && (p.coverage === 'activity' || p.coverage === 'accepted')) && (
-              <div className="ud-fallback">
-                <AlertTriangle size={13} />
-                <span>
-                  {platforms
-                    .filter((p) => p.submission_url && (p.coverage === 'activity' || p.coverage === 'accepted'))
-                    .map((p) => PLATFORM_META[p.platform].name)
-                    .join('、')}
-                  无法抓取逐条提交，已回退到平台原始提交记录页。
-                </span>
-              </div>
+
+            {platforms.some((p) => p.submission_url && (p.coverage === 'activity' || p.coverage === 'accepted')) && (
+              <InlineNotice tone="warning">
+                {platforms
+                  .filter((p) => p.submission_url && (p.coverage === 'activity' || p.coverage === 'accepted'))
+                  .map((p) => getPlatformName(p.platform, locale))
+                  .join(' / ')} — {t('ud.activityOnly')}
+              </InlineNotice>
             )}
-            <div className="ud-summary">
-              <span>{stats.complete ? '提交' : '已载入记录'} <strong>{stats.total.toLocaleString()}</strong> 条{!stats.complete && recordTotal > recordOffset && <small> / {recordTotal.toLocaleString()}</small>}</span>
-              <span>AC <strong className="ok">{stats.accepted.toLocaleString()}</strong> 条</span>
-              <span>{stats.failed == null ? '非 AC 未完整采集' : <>非 AC <strong className="no">{stats.failed.toLocaleString()}</strong> 条</>}</span>
-              <span>{stats.activeDays} 个活跃日</span>
+          </div>
+
+          {/* Right: Summary & Daily Submission List */}
+          <aside className="flex min-h-0 min-w-0 flex-col gap-3 lg:overflow-hidden">
+            <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className="flex flex-col gap-0.5 rounded-[var(--radius-sm)] border border-border-soft bg-surface p-2">
+                <span className="text-[0.6875rem] text-subtle">{t('ud.stat.total')}</span>
+                <strong className="font-mono text-sm font-bold tabular-nums text-foreground">
+                  {formatNumber(stats.total)}
+                  {!stats.complete && recordTotal > recordOffset && (
+                    <span className="font-normal text-subtle">/{formatNumber(recordTotal)}</span>
+                  )}
+                </strong>
+              </div>
+              <div className="flex flex-col gap-0.5 rounded-[var(--radius-sm)] border border-border-soft bg-surface p-2">
+                <span className="text-[0.6875rem] text-subtle">{t('ud.stat.ac')}</span>
+                <strong className="font-mono text-sm font-bold tabular-nums text-[var(--ok)]">
+                  {formatNumber(stats.accepted)}
+                </strong>
+              </div>
+              <div className="flex flex-col gap-0.5 rounded-[var(--radius-sm)] border border-border-soft bg-surface p-2">
+                <span className="text-[0.6875rem] text-subtle">{t('ud.stat.failed')}</span>
+                <strong className="font-mono text-sm font-bold tabular-nums text-[var(--bad)]">
+                  {stats.failed == null ? '—' : formatNumber(stats.failed)}
+                </strong>
+              </div>
+              <div className="flex flex-col gap-0.5 rounded-[var(--radius-sm)] border border-border-soft bg-surface p-2">
+                <span className="text-[0.6875rem] text-subtle">{t('ud.stat.days')}</span>
+                <strong className="font-mono text-sm font-bold tabular-nums text-foreground">
+                  {formatNumber(stats.activeDays)}
+                </strong>
+              </div>
             </div>
-            {!isTauri && recordSummary?.coverage === 'partial' && <p className="record-coverage-note">部分平台仅提供 AC 记录；失败提交和真实总提交数无法完整统计，下面只显示当前可获取的数据。</p>}
-            {recordError && <div className="warning"><AlertTriangle size={14} />{recordError}</div>}
-            <div className="ud-list">
-              {loadingRecords && <div className="loading-block">读取提交记录…</div>}
-              {!loadingRecords && !recordError && !groups.length && <div className="empty">最近 {days} 天没有提交记录。</div>}
+
+            {!isTauri && recordSummary?.coverage === 'partial' && (
+              <p className="shrink-0 text-[0.6875rem] text-subtle">{t('ud.stat.partial')}</p>
+            )}
+
+            {recordError && <InlineNotice tone="error">{t('ud.recordError', { msg: recordError })}</InlineNotice>}
+
+            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
+              {loadingRecords && (
+                <div className="flex flex-col gap-2">
+                  <Skeleton className="h-14 w-full" />
+                  <Skeleton className="h-14 w-full" />
+                  <Skeleton className="h-14 w-full" />
+                </div>
+              )}
+              {!loadingRecords && !recordError && !groups.length && (
+                <EmptyState icon="inbox" size="md" title={t('ud.noRecords')} />
+              )}
               {groups.map((group) => (
                 <div
-                  className={`ud-day${selectedDay === group.day ? ' sel' : ''}${flashDay === group.day ? ' flash' : ''}`}
                   key={group.day}
                   ref={(node) => { dayRefs.current[group.day] = node; }}
+                  className={cn(
+                    'flex flex-col rounded-[var(--radius-md)] border border-border-soft bg-card p-3 transition-colors',
+                    selectedDay === group.day && 'border-[var(--ok-border)]',
+                    flashDay === group.day && 'ui-flash-day',
+                  )}
                 >
-                  <div className="ud-day-head">
-                    <strong>{group.day} {wd(group.day)}</strong>
-                    <span>{group.total} 条 · 通过 {group.ac}</span>
+                  <div className="mb-1 flex items-center justify-between gap-2 border-b border-border-soft pb-2">
+                    <strong className="font-mono text-xs font-semibold tabular-nums text-foreground">
+                      {group.day} {wd(group.day)}
+                    </strong>
+                    <Badge variant="neutral" className="font-mono tabular-nums">
+                      {group.total} · AC {group.ac}
+                    </Badge>
                   </div>
-                  {group.items.map((row) => <SubmissionRecordRow key={`${row.platform}-${row.submission_id}`} row={row} />)}
+                  {group.items.map((row) => (
+                    <SubmissionRecordRow key={`${row.platform}-${row.submission_id}`} row={row} />
+                  ))}
                 </div>
               ))}
-              {!loadingRecords && !recordError && recordOffset < recordTotal && <button type="button" className="btn-ghost ud-load-more" disabled={loadingMore} onClick={async () => {
-                setLoadingMore(true);
-                try {
-                  const end = today();
-                  const start = shiftDay(end, -(days - 1));
-                  const next = await api.userPlatforms(userId, [], start, end, { limit: 500, offset: recordOffset });
-                  setRecords((current) => [...current, ...(next.records || [])]);
-                  setRecordOffset((next.offset || recordOffset) + (next.records?.length || 0));
-                  setRecordTotal(next.total || recordTotal);
-                  setRecordSummary(next.record_summary || recordSummary);
-                } catch (reason) { setRecordError(String((reason as Error)?.message || reason)); }
-                finally { setLoadingMore(false); }
-              }}>{loadingMore ? '正在加载…' : `加载更多提交（${recordOffset.toLocaleString()} / ${recordTotal.toLocaleString()}）`}</button>}
+              {!loadingRecords && !recordError && recordOffset < recordTotal && (
+                <Button variant="outline" size="sm" loading={loadingMore} onClick={() => void loadMore()} className="self-center">
+                  {t('ud.loadMore', { shown: formatNumber(recordOffset), total: formatNumber(recordTotal) })}
+                </Button>
+              )}
             </div>
           </aside>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
-function TrendChart({ points, mode, hoverIdx, selectedDay, onHover, onSelect }: {
+function TrendChart({
+  points,
+  mode,
+  hoverIdx,
+  selectedDay,
+  onHover,
+  onSelect,
+}: {
   points: TrendPoint[];
   mode: CountMode;
   hoverIdx: number | null;
@@ -249,11 +365,16 @@ function TrendChart({ points, mode, hoverIdx, selectedDay, onHover, onSelect }: 
   onHover: (i: number | null) => void;
   onSelect: (day: string) => void;
 }) {
-  const W = 640; const H = 265;
-  const pad = { l: 36, r: 16, t: 22, b: 28 };
-  // 曲线数值：本期去重用 count；全期去重/一并显示用 count_first（旧数据兜底回 count）
+  const { t, locale, formatNumber, formatWeekdayShort } = useI18n();
+  const W = 640;
+  const H = 264;
+  const pad = { l: 36, r: 16, t: 24, b: 28 };
   const pointMain = (p: TrendPoint) => (mode === 'period' ? p.count : (p.count_first ?? p.count));
   const pointSub = (p: TrendPoint) => (mode === 'both' ? p.count : undefined);
+  const cnt = (v: number, sub?: number) =>
+    sub !== undefined && sub !== v ? `${formatNumber(v)} (${formatNumber(sub)})` : formatNumber(v);
+  const wd = (d: string) => formatWeekdayShort(new Date(`${d}T00:00:00Z`).getUTCDay());
+
   const max = Math.max(1, ...points.map(pointMain));
   const iw = W - pad.l - pad.r;
   const ih = H - pad.t - pad.b;
@@ -267,15 +388,16 @@ function TrendChart({ points, mode, hoverIdx, selectedDay, onHover, onSelect }: 
   const hp = hoverIdx != null ? points[hoverIdx] : null;
   const tipMain = hp ? pointMain(hp) : 0;
   const tipSub = hp ? pointSub(hp) : undefined;
+
   return (
-    <div className="chart-wrap" onMouseLeave={() => onHover(null)}>
+    <div className="relative select-none" onMouseLeave={() => onHover(null)}>
       {hp && (
         <div
-          className="chart-tip"
-          style={{ left: `${Math.min(80, Math.max(20, ((hoverIdx! + 0.5) / points.length) * 100))}%` }}
+          className="pointer-events-none absolute top-0 z-10 flex min-w-[160px] -translate-x-1/2 flex-col gap-1 rounded-[var(--radius-md)] border border-border bg-popover p-2 text-xs text-popover-foreground shadow-[var(--shadow-md)]"
+          style={{ left: `${Math.min(78, Math.max(22, ((hoverIdx! + 0.5) / points.length) * 100))}%` }}
         >
-          <div className="tip-date">{hp.day} {wd(hp.day)}</div>
-          <div className="tip-total">合计 {cnt(tipMain, tipSub)} 题</div>
+          <div className="font-mono text-[0.6875rem] font-semibold text-foreground">{hp.day} {wd(hp.day)}</div>
+          <div className="font-mono tabular-nums text-foreground">{cnt(tipMain, tipSub)} {t('common.problemsUnit')}</div>
           {PLATFORM_ORDER.filter((p) => {
             const by = hp.by[p];
             if (!by) return false;
@@ -286,53 +408,74 @@ function TrendChart({ points, mode, hoverIdx, selectedDay, onHover, onSelect }: 
             const v = mode === 'period' ? by.n : (by.n_first ?? by.n);
             const sub = mode === 'both' ? by.n : undefined;
             return (
-              <div className="tip-row" key={p}>
+              <div key={p} className="flex items-center gap-1.5 font-mono text-[0.6875rem] tabular-nums text-muted-foreground">
                 <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />
-                {PLATFORM_META[p].name}
-                <b>{cnt(v, sub)}</b>
-                {by.approx && <i title="活动量口径">＊</i>}
+                <span className="flex-1 truncate">{getPlatformName(p, locale)}</span>
+                <strong className="text-foreground">{cnt(v, sub)}</strong>
+                {by.approx && <span className="text-[var(--warn)]">*</span>}
               </div>
             );
           })}
-          {tipMain === 0 && tipSub === undefined && <div className="tip-row muted">当日无记录</div>}
-          <div className="tip-hint">点击跳转到该日明细 →</div>
         </div>
       )}
-      <svg viewBox={`0 0 ${W} ${H}`} className="trend-svg">
-        <line x1={pad.l} y1={pad.t + ih} x2={W - pad.r} y2={pad.t + ih} className="trend-axis" />
-        <line x1={pad.l} y1={pad.t} x2={pad.l} y2={pad.t + ih} className="trend-axis" />
-        {[0.5, 1].map((f) => (
-          <line key={f} x1={pad.l} y1={pad.t + f * ih} x2={W - pad.r} y2={pad.t + f * ih} className="trend-gline" />
+
+      <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full">
+        <line x1={pad.l} y1={pad.t + ih} x2={W - pad.r} y2={pad.t + ih} stroke="var(--line)" strokeWidth="1" />
+        <line x1={pad.l} y1={pad.t} x2={pad.l} y2={pad.t + ih} stroke="var(--line)" strokeWidth="1" />
+        {[0, 0.5].map((f) => (
+          <line key={f} x1={pad.l} y1={pad.t + f * ih} x2={W - pad.r} y2={pad.t + f * ih} stroke="var(--line-soft)" strokeWidth="1" strokeDasharray="3 3" />
         ))}
-        <text x={4} y={pad.t + 9} className="rating-tick">{max}</text>
-        <text x={4} y={pad.t + ih / 2} className="rating-tick">{Math.round(max / 2)}</text>
-        <text x={4} y={pad.t + ih} className="rating-tick">0</text>
-        <path d={area} className="trend-area" />
-        <path d={line} className="trend-line" />
-        {/* 每天的热区：悬停显示 tooltip、点击跳转到该日明细 */}
+        <text x={4} y={pad.t + 8} fill="var(--faint)" fontSize="11" fontFamily="var(--font-mono)">{max}</text>
+        <text x={4} y={pad.t + ih / 2 + 4} fill="var(--faint)" fontSize="11" fontFamily="var(--font-mono)">{Math.round(max / 2)}</text>
+        <text x={4} y={pad.t + ih} fill="var(--faint)" fontSize="11" fontFamily="var(--font-mono)">0</text>
+        <path d={area} fill="color-mix(in srgb, var(--ok) 14%, transparent)" />
+        <path d={line} fill="none" stroke="var(--ok)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+
         {points.map((p, i) => (
           <rect
             key={p.day}
-            x={pad.l + step * i} y={pad.t} width={step} height={ih}
-            fill={p.day === selectedDay ? 'currentColor' : 'transparent'}
-            className={p.day === selectedDay ? 'trend-selrect' : undefined}
+            x={pad.l + step * i}
+            y={pad.t}
+            width={step}
+            height={ih}
+            tabIndex={0}
+            role="button"
+            aria-label={`${p.day}: ${pointMain(p)}`}
+            fill={p.day === selectedDay ? 'color-mix(in srgb, var(--ok) 16%, transparent)' : 'transparent'}
             onMouseEnter={() => onHover(i)}
+            onFocus={() => onHover(i)}
             onClick={() => onSelect(p.day)}
-            style={{ cursor: 'pointer' }}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(p.day); } }}
+            style={{ cursor: 'pointer', outline: 'none' }}
           />
         ))}
         {points.map((p, i) =>
           i % dotEvery === 0 || p.day === selectedDay ? (
-            <circle key={p.day} cx={x(i)} cy={y(pointMain(p))} r={p.day === selectedDay ? 3.6 : 2.3}
-              className={p.day === selectedDay ? 'trend-dot sel' : 'trend-dot'} style={{ pointerEvents: 'none' }} />
-          ) : null
+            <circle
+              key={p.day}
+              cx={x(i)}
+              cy={y(pointMain(p))}
+              r={p.day === selectedDay ? 4 : 2.2}
+              fill={p.day === selectedDay ? 'var(--ok)' : 'var(--panel)'}
+              stroke="var(--ok)"
+              strokeWidth={1.5}
+              style={{ pointerEvents: 'none' }}
+            />
+          ) : null,
         )}
         {hoverIdx != null && (
-          <line x1={x(hoverIdx)} y1={pad.t} x2={x(hoverIdx)} y2={pad.t + ih} className="trend-hoverline" style={{ pointerEvents: 'none' }} />
+          <line x1={x(hoverIdx)} y1={pad.t} x2={x(hoverIdx)} y2={pad.t + ih} stroke="var(--line-strong)" strokeWidth="1" style={{ pointerEvents: 'none' }} />
         )}
         {ticks.map((i) => (
-          <text key={i} x={Math.min(W - 20, Math.max(pad.l, x(i)))} y={H - 7} className="rating-tick"
-            textAnchor={i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle'}>
+          <text
+            key={i}
+            x={Math.min(W - 20, Math.max(pad.l, x(i)))}
+            y={H - 8}
+            fill="var(--faint)"
+            fontSize="11"
+            fontFamily="var(--font-mono)"
+            textAnchor={i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle'}
+          >
             {points[i]?.day.slice(5)}
           </text>
         ))}

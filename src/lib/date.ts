@@ -1,10 +1,12 @@
+import { translate, type Locale } from './i18n';
+
 export function toDay(ts: number) {
   return new Date((ts + 8 * 3600) * 1000).toISOString().slice(0, 10);
 }
 
-export function formatDateTime(ts: number | null) {
-  if (!ts) return '从未';
-  return new Intl.DateTimeFormat('zh-CN', {
+export function formatDateTime(ts: number | null, locale: Locale = 'zh-CN') {
+  if (!ts) return translate(locale, 'common.never');
+  return new Intl.DateTimeFormat(locale, {
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
   }).format(new Date(ts * 1000));
 }

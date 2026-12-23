@@ -1,0 +1,362 @@
+/* ==========================================================================
+   OJ Insight Manager — Design Token System (Single Source of Truth)
+   --------------------------------------------------------------------------
+   - 主题：shadcn/ui Zinc 亮色（默认）/ 暗色（分层锌灰，非平面纯黑）
+   - 对比度：正文与辅助文字均 calibrated 至 WCAG AA ≥ 4.5:1
+   - 间距：严格 4px 倍数阶梯；容器采用等距 padding
+   - 圆角：严格同心内缩公式 r = R - p（最小 4px；胶囊/圆保持 full round）
+   - 曲线：按动作角色语义化（入场/退场/位移/确认/归位）
+   ========================================================================== */
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/jetbrains-mono-400.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('/fonts/jetbrains-mono-500.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/jetbrains-mono-700.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url('/fonts/jetbrains-mono-800.woff2') format('woff2');
+}
+
+:root {
+  /* Typography */
+  --font-sans: 'Geist', 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text',
+    'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei UI',
+    'Microsoft YaHei', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Code',
+    'Segoe UI Mono', Consolas, 'Liberation Mono', monospace;
+
+  /* 4px-grid Spacing Scale */
+  --space-0: 0px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* Concentric Radii (r = R - p, min 4px, pills/circles stay full round)
+     overlay (24px) - p(16px) = control (8px)
+     panel   (16px) - p(8px)  = control (8px)
+     group   (12px) - p(4px)  = control (8px)
+     control (8px)  - p(4px)  = tag     (4px) */
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-2xl: 24px;
+  --radius-full: 9999px;
+
+  /* Semantic Control Heights (aligned on 4px grid) */
+  --ctrl-xs: 28px;
+  --ctrl-sm: 32px;
+  --ctrl-md: 36px;
+  --ctrl-lg: 44px;
+  --sidebar-w: 240px;
+  --sidebar-w-collapsed: 64px;
+  --topbar-mobile-h: 56px;
+  --bottom-nav-h: 64px;
+
+  /* Z-index Hierarchy (strict non-overlapping scale) */
+  --z-base: 0;
+  --z-sticky: 20;
+  --z-topbar: 30;
+  --z-sidebar-backdrop: 40;
+  --z-sidebar: 45;
+  --z-bottom-nav: 35;
+  --z-overlay: 60;
+  --z-drawer: 65;
+  --z-modal: 70;
+  --z-popover: 80;
+  --z-tooltip: 90;
+  --z-toast: 100;
+
+  /* Motion Durations */
+  --dur-fast: 140ms;
+  --dur-base: 220ms;
+  --dur-slow: 320ms;
+  --dur-pulse: 420ms;
+
+  /* 7 Semantic Easing Curves (vibedesign No.011) */
+  --ease-linear: linear;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-strong-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-overshoot: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-spring: cubic-bezier(0.2, 1.28, 0.44, 1);
+
+  /* Layout Safe Inset */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+
+  /* Semantic Aliases for Legacy Vars (kept in sync with theme vars below) */
+  --sans: var(--font-sans);
+  --mono: var(--font-mono);
+}
+
+/* ---- Light Theme (Default · shadcn/ui Zinc) ---- */
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* Surfaces (subtle 3-tier elevation) */
+  --bg: #ffffff;
+  --bg-raise: #fafafa;
+  --panel: #ffffff;
+  --panel-2: #f4f4f5;
+  --panel-3: #e4e4e7;
+
+  /* Borders */
+  --line: #e4e4e7;
+  --line-soft: #f0f0f2;
+  --line-strong: #d4d4d8;
+
+  /* Ink (WCAG AA ≥ 4.5:1 verified) */
+  --ink: #09090b;
+  --ink-2: #27272a;
+  --muted: #52525b;       /* 7.5:1 on #fff */
+  --faint: #6b7280;       /* 4.83:1 on #fff */
+
+  /* Primary / Inverted */
+  --invert-bg: #18181b;
+  --invert-ink: #fafafa;
+  --focus-ring: #71717a;
+
+  /* Semantic Feedback (≥ 4.5:1 on #fff) */
+  --ok: #15803d;          /* 5.01:1 */
+  --ok-dim: #166534;
+  --ok-bg: rgba(21, 128, 61, 0.08);
+  --ok-border: rgba(21, 128, 61, 0.28);
+  --warn: #a16207;        /* 5.16:1 */
+  --warn-bg: rgba(161, 98, 7, 0.09);
+  --warn-border: rgba(161, 98, 7, 0.28);
+  --bad: #b91c1c;         /* 6.47:1 */
+  --bad-bg: rgba(185, 28, 28, 0.07);
+  --bad-border: rgba(185, 28, 28, 0.28);
+  --info: #1d4ed8;        /* 6.70:1 */
+  --info-bg: rgba(29, 78, 216, 0.07);
+  --info-border: rgba(29, 78, 216, 0.24);
+
+  /* Heatmap (Light) */
+  --heat-0: #f4f4f5;
+  --heat-1: #bbf7d0;
+  --heat-2: #4ade80;
+  --heat-3: #16a34a;
+  --heat-4: #166534;
+
+  /* Leaderboard Medals */
+  --rank-1: #b45309;
+  --rank-1-bg: rgba(217, 119, 6, 0.12);
+  --rank-2: #475569;
+  --rank-2-bg: rgba(71, 85, 105, 0.10);
+  --rank-3: #9a3412;
+  --rank-3-bg: rgba(194, 65, 12, 0.10);
+
+  /* Elevation & Overlays */
+  --overlay: rgba(9, 9, 11, 0.44);
+  --shadow-xs: 0 1px 2px rgba(9, 9, 11, 0.05);
+  --shadow-sm: 0 1px 3px rgba(9, 9, 11, 0.07), 0 1px 2px rgba(9, 9, 11, 0.04);
+  --shadow-md: 0 4px 12px rgba(9, 9, 11, 0.08), 0 1px 3px rgba(9, 9, 11, 0.05);
+  --shadow: 0 12px 36px rgba(9, 9, 11, 0.12), 0 2px 6px rgba(9, 9, 11, 0.06);
+  --seg-active-shadow: 0 1px 2px rgba(9, 9, 11, 0.08);
+  --chip-l: 34%;
+  --chip-bg-l: 94%;
+  --on-accent: #ffffff;
+
+  /* Platform Accent (Chart fills) + Accessible Text Colors (≥ 4.5:1 on light) */
+  --oj-codeforces: #2563eb;
+  --oj-codeforces-ink: #1d4ed8;
+  --oj-atcoder: #64748b;
+  --oj-atcoder-ink: #475569;
+  --oj-luogu: #0284c7;
+  --oj-luogu-ink: #0369a1;
+  --oj-nowcoder: #16a34a;
+  --oj-nowcoder-ink: #15803d;
+  --oj-qoj: #0d9488;
+  --oj-qoj-ink: #0f766e;
+  --oj-leetcode: #d97706;
+  --oj-leetcode-ink: #b45309;
+
+  /* AtCoder Rating Bands */
+  --atc-gray: #52525b;
+  --atc-brown: #92400e;
+  --atc-green: #15803d;
+  --atc-cyan: #0e7490;
+  --atc-blue: #1d4ed8;
+  --atc-yellow: #a16207;
+  --atc-orange: #c2410c;
+  --atc-red: #dc2626;
+
+  /* Kubai Icons surface blending */
+  --ki-bg: #ffffff;
+  --kl-bg: #ffffff;
+  --kd-b: #d4d4d8;
+
+  /* shadcn semantic tokens */
+  --background: var(--bg);
+  --foreground: var(--ink);
+  --card: var(--panel);
+  --card-foreground: var(--ink);
+  --popover: var(--panel);
+  --popover-foreground: var(--ink);
+  --primary: var(--invert-bg);
+  --primary-foreground: var(--invert-ink);
+  --secondary: var(--panel-2);
+  --secondary-foreground: var(--ink);
+  --muted-surface: var(--panel-2);
+  --muted-foreground: var(--muted);
+  --accent: var(--panel-2);
+  --accent-foreground: var(--ink);
+  --destructive: var(--bad);
+  --destructive-foreground: #fafafa;
+  --border: var(--line);
+  --input: var(--line);
+  --ring: var(--focus-ring);
+}
+
+/* ---- Dark Theme (Layered Zinc · shadcn/ui Dark) ---- */
+[data-theme='dark'],
+.dark {
+  color-scheme: dark;
+
+  /* Layered Dark Surfaces */
+  --bg: #09090b;
+  --bg-raise: #111114;
+  --panel: #141417;
+  --panel-2: #1f1f24;
+  --panel-3: #2c2c34;
+
+  /* Borders */
+  --line: #27272c;
+  --line-soft: #1d1d22;
+  --line-strong: #3f3f46;
+
+  /* Ink (WCAG AA ≥ 4.5:1 verified) */
+  --ink: #fafafa;
+  --ink-2: #e4e4e7;
+  --muted: #a1a1aa;       /* 7.6:1 on #09090b */
+  --faint: #8e8e98;       /* 5.6:1 on #09090b / 5.1:1 on #141417 */
+
+  /* Primary / Inverted */
+  --invert-bg: #fafafa;
+  --invert-ink: #18181b;
+  --focus-ring: #d4d4d8;
+
+  /* Semantic Feedback */
+  --ok: #4ade80;
+  --ok-dim: #22c55e;
+  --ok-bg: rgba(74, 222, 128, 0.11);
+  --ok-border: rgba(74, 222, 128, 0.30);
+  --warn: #fbbf24;
+  --warn-bg: rgba(251, 191, 36, 0.11);
+  --warn-border: rgba(251, 191, 36, 0.30);
+  --bad: #f87171;
+  --bad-bg: rgba(248, 113, 113, 0.11);
+  --bad-border: rgba(248, 113, 113, 0.30);
+  --info: #60a5fa;
+  --info-bg: rgba(96, 165, 250, 0.11);
+  --info-border: rgba(96, 165, 250, 0.28);
+
+  /* Heatmap (Dark) */
+  --heat-0: #1e1e24;
+  --heat-1: #14532d;
+  --heat-2: #166534;
+  --heat-3: #22c55e;
+  --heat-4: #4ade80;
+
+  /* Leaderboard Medals */
+  --rank-1: #fbbf24;
+  --rank-1-bg: rgba(251, 191, 36, 0.14);
+  --rank-2: #cbd5e1;
+  --rank-2-bg: rgba(203, 213, 225, 0.12);
+  --rank-3: #fb923c;
+  --rank-3-bg: rgba(251, 146, 60, 0.14);
+
+  /* Elevation & Overlays */
+  --overlay: rgba(0, 0, 0, 0.64);
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.46), 0 1px 3px rgba(0, 0, 0, 0.32);
+  --shadow: 0 16px 44px rgba(0, 0, 0, 0.58), 0 2px 8px rgba(0, 0, 0, 0.36);
+  --seg-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.42);
+  --chip-l: 74%;
+  --chip-bg-l: 18%;
+  --on-accent: #09090b;
+
+  /* Platform Accent + Text Colors */
+  --oj-codeforces: #60a5fa;
+  --oj-codeforces-ink: #93c5fd;
+  --oj-atcoder: #94a3b8;
+  --oj-atcoder-ink: #cbd5e1;
+  --oj-luogu: #38bdf8;
+  --oj-luogu-ink: #7dd3fc;
+  --oj-nowcoder: #4ade80;
+  --oj-nowcoder-ink: #86efac;
+  --oj-qoj: #2dd4bf;
+  --oj-qoj-ink: #5eead4;
+  --oj-leetcode: #fbbf24;
+  --oj-leetcode-ink: #fcd34d;
+
+  /* AtCoder Rating Bands */
+  --atc-gray: #a1a1aa;
+  --atc-brown: #d4945a;
+  --atc-green: #4ade80;
+  --atc-cyan: #22d3ee;
+  --atc-blue: #60a5fa;
+  --atc-yellow: #fbbf24;
+  --atc-orange: #fb923c;
+  --atc-red: #f87171;
+
+  /* Kubai Icons surface blending */
+  --ki-bg: #141417;
+  --kl-bg: #141417;
+  --kd-b: #2e3240;
+
+  /* shadcn semantic tokens */
+  --background: var(--bg);
+  --foreground: var(--ink);
+  --card: var(--panel);
+  --card-foreground: var(--ink);
+  --popover: var(--panel);
+  --popover-foreground: var(--ink);
+  --primary: var(--invert-bg);
+  --primary-foreground: var(--invert-ink);
+  --secondary: var(--panel-2);
+  --secondary-foreground: var(--ink);
+  --muted-surface: var(--panel-2);
+  --muted-foreground: var(--muted);
+  --accent: var(--panel-2);
+  --accent-foreground: var(--ink);
+  --destructive: var(--bad);
+  --destructive-foreground: #09090b;
+  --border: var(--line);
+  --input: var(--line);
+  --ring: var(--focus-ring);
+}

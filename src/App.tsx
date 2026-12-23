@@ -1,6 +1,40 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, ChevronLeft, ChevronRight, ClipboardCopy, Download, ExternalLink, FileSpreadsheet, Github, Menu, Printer, RefreshCw, ShieldCheck } from 'lucide-react';
-import Sidebar, { type Page } from './components/Sidebar';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangleIcon,
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  CardTitleGroup,
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ClipboardCopyIcon,
+  DownloadIcon,
+  EmptyState,
+  ExternalLinkIcon,
+  Field,
+  FileSpreadsheetIcon,
+  GithubBrandIcon,
+  InlineNotice,
+  Input,
+  MenuIcon,
+  PrinterIcon,
+  Progress,
+  RefreshIcon,
+  Segmented,
+  Select,
+  ShieldCheckIcon,
+  showToast,
+  Skeleton,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  TrashIcon,
+  useConfirm,
+} from '@/components/ui';
+import Sidebar, { MobileBottomNav, type Page } from './components/Sidebar';
 import MonitorBoard from './components/MonitorBoard';
 import UserDetailModal from './components/UserDetailModal';
 import Heatmap from './components/Heatmap';
@@ -9,29 +43,58 @@ import DayDrawer from './components/DayDrawer';
 import SubmissionExplorer from './components/SubmissionExplorer';
 import PlatformCompare from './components/PlatformCompare';
 import ProgressRangeControls from './components/ProgressRangeControls';
-import { CountModeSwitch, CountValue as CountNum, DifficultyDistribution, LeaderboardList, PlatformSummaryList, UserChip, countCellValue as cellValue, useCountMode } from './components/AnalyticsPrimitives';
+import {
+  CountModeSwitch,
+  CountValue,
+  DifficultyDistribution,
+  LeaderboardList,
+  PlatformSummaryList,
+  UserChip,
+  countCellValue,
+  useCountMode,
+} from './components/AnalyticsPrimitives';
 import { PlatformBadge, ProblemTitle } from './components/SubmissionPrimitives';
 import { adminApi, api, isTauri } from './lib/api';
-import { Select } from './components/ui/select';
 import { exportHeatmap, exportSubmissionsCsv } from './lib/export';
 import { errText } from './lib/errors';
-import { currentYear, formatDateTime, today } from './lib/date';
-import { PERIODS, customDays, insightPresets, isDayStr, queryFromRange, rangeFromQuery, type InsightRange } from './lib/range';
-import { COUNT_MODES, METRICS, PLATFORM_META, PLATFORM_ORDER, ratingTone } from './lib/platforms';
-import { useTheme } from './lib/theme';
-import type { CardPeriod, CountMode, CustomRange, DayDetail, GroupInfo, LeaderboardData, Metric, Platform, RatingData, Snapshot, SummaryCards, SummaryItem, SyncStatus, TeamFeedItem, UserLite } from './types';
+import { currentYear, today } from './lib/date';
+import { LanguageSwitcher, useI18n } from './lib/i18n';
+import { customDays, insightPresets, isDayStr, PERIODS, queryFromRange, rangeFromQuery, type InsightRange } from './lib/range';
+import {
+  getCountModeLabel,
+  getCountModeNote,
+  getMetricLabel,
+  getPlatformName,
+  METRICS,
+  PLATFORM_META,
+  PLATFORM_ORDER,
+  ratingTone,
+} from './lib/platforms';
+import { ThemeSwitcher, useTheme } from './lib/theme';
+import { cn } from './lib/utils';
+import type {
+  CardPeriod,
+  CustomRange,
+  DayDetail,
+  GroupInfo,
+  LeaderboardData,
+  Metric,
+  Platform,
+  RatingData,
+  Snapshot,
+  SummaryCards,
+  SummaryItem,
+  SyncStatus,
+  TeamFeedItem,
+  UserLite,
+} from './types';
 
 type TimeKind = 'until' | 'year' | 'custom';
 
 const HASH_PAGES: Page[] = ['overview', 'insights', 'feed', 'monitor', 'submissions', 'compare', 'export', 'report', 'data', 'settings', 'about', ...PLATFORM_ORDER];
-
-/** 旧入口已合并进「进度总览」：保留旧 hash 以兼容历史链接与书签 */
 const LEGACY_HASH: Record<string, Page> = { summary: 'insights', customstats: 'insights', leaderboard: 'insights' };
-
 const isStandaloneHash = (hash: string) => /^#\/(admin|share\/)/.test(hash);
 
-// 默认首页是「进度总览」：空 hash / 未知 hash 都落在 insights；overview 改用 #/overview 深链接
-// hash 支持带查询串（#/customstats?start=…&end=…），查询串只影响页面内部的筛选参数
 function hashParts(): { page: string; query: URLSearchParams } {
   const raw = window.location.hash.replace(/^#\/?/, '');
   const at = raw.indexOf('?');
@@ -52,7 +115,6 @@ function hashFromPage(p: Page): string {
   return `#/${p}`;
 }
 
-/** 只替换 hash，不写入历史记录，避免日期变化时堆出一串浏览历史 */
 function replaceHash(hash: string) {
   if (window.location.hash !== hash) window.history.replaceState(null, '', hash);
 }
@@ -60,18 +122,25 @@ function replaceHash(hash: string) {
 const emptySnapshot: Snapshot = {
   stats: { solved: 0, accepted_submissions: 0, active_days: 0, longest_streak: 0, current_streak: 0, peak_day: null, peak_count: 0 },
   career: { solved: 0, accepted_submissions: 0, active_days: 0, longest_streak: 0, current_streak: 0, peak_day: null, peak_count: 0 },
-  daily: [], platforms: [], difficulty: [], recent: [], metric_available: true, warnings: [],
+  daily: [],
+  platforms: [],
+  difficulty: [],
+  recent: [],
+  metric_available: true,
+  warnings: [],
 };
 
-function yearRange(year: number) { return { start: `${year}-01-01`, end: `${year}-12-31` }; }
 function scopeRange(kind: TimeKind, year: number, customStart: string, customEnd: string) {
-  if (kind === 'year') return yearRange(year);
+  if (kind === 'year') return { start: `${year}-01-01`, end: `${year}-12-31` };
   if (kind === 'custom') return { start: customStart || '2010-01-01', end: customEnd || today() };
-  const end = new Date(`${today()}T00:00:00Z`); const start = new Date(end); start.setUTCDate(start.getUTCDate() - 364);
+  const end = new Date(`${today()}T00:00:00Z`);
+  const start = new Date(end);
+  start.setUTCDate(start.getUTCDate() - 364);
   return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
 }
 
 export default function App() {
+  const { t, locale } = useI18n();
   const [timeKind, setTimeKind] = useState<TimeKind>('until');
   const [year, setYear] = useState(currentYear());
   const [customStart, setCustomStart] = useState('');
@@ -85,21 +154,20 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState<string | null>(null);
   const [syncProgress, setSyncProgress] = useState<{ done: number; total: number; added: number; failed: number } | null>(null);
-  const [toast, setToast] = useState<string>('');
   const [dayDetail, setDayDetail] = useState<DayDetail | null>(null);
   const [dayLoading, setDayLoading] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(isTauri);
   const [page, setPage] = useState<Page>(pageFromHash);
   const [theme, setTheme] = useTheme();
+  const snapSeq = useRef(0);
 
-  // TOOLS 区（导出/报告/数据源/账号绑定）仅管理员登录后可见
+  // Single centralized admin check
   useEffect(() => {
     if (isTauri) { setIsAdmin(true); return; }
     api.verifyAdmin().then((r) => setIsAdmin(r.admin)).catch(() => setIsAdmin(false));
   }, []);
 
-  // hash 与页面状态保持同步（支持深链接与浏览器前进后退），忽略独立路由 #/admin、#/share/*
   useEffect(() => {
     const onHash = () => {
       if (isStandaloneHash(window.location.hash)) return;
@@ -112,13 +180,15 @@ export default function App() {
   useEffect(() => { setDayDetail(null); }, [page, currentUserId]);
 
   const currentUser = users.find((u) => u.id === currentUserId) || null;
-  const selectedPlatform: Platform | null = PLATFORM_ORDER.includes(page as Platform) ? page as Platform : null;
+  const selectedPlatform: Platform | null = PLATFORM_ORDER.includes(page as Platform) ? (page as Platform) : null;
+
   const changePage = (p: Page) => {
     setPage(p);
     const want = hashFromPage(p);
     if (window.location.hash !== want) window.location.hash = want;
     setNavOpen(false);
   };
+
   const range = useMemo(() => scopeRange(timeKind, year, customStart, customEnd), [timeKind, year, customStart, customEnd]);
   const accountMap = useMemo(() => {
     const map: Record<string, string> = {};
@@ -126,9 +196,10 @@ export default function App() {
     return map;
   }, [statuses]);
 
-  const notify = (message: string) => { setToast(message); window.setTimeout(() => setToast(''), 3200); };
+  const notify = useCallback((message: string, tone: 'info' | 'success' | 'warning' | 'error' = 'info') => {
+    showToast(message, { tone });
+  }, []);
 
-  // 用户列表跟随管理员登录状态重新拉取：登录后 adminOnly 用户出现，登出后隐藏
   const loadUsers = useCallback(() => {
     api.users().then(({ groups: g, users: us }) => {
       setGroups(g);
@@ -139,454 +210,233 @@ export default function App() {
         if (saved && us.some((u) => u.id === saved)) return saved;
         return us[0]?.id || '';
       });
-    }).catch((e) => notify(errText(e)));
-  }, []);
+    }).catch((e) => notify(errText(e), 'error'));
+  }, [notify]);
 
   useEffect(() => { loadUsers(); }, [loadUsers, isAdmin]);
-
   useEffect(() => { if (currentUserId) localStorage.setItem('oj_current_user', currentUserId); }, [currentUserId]);
 
   const loadStatuses = useCallback(async () => {
     if (!currentUserId) return;
-    try { setStatuses(await api.getStatuses(currentUserId)); } catch (e) { notify(errText(e)); }
-  }, [currentUserId]);
+    try { setStatuses(await api.getStatuses(currentUserId)); }
+    catch (e) { notify(errText(e), 'error'); }
+  }, [currentUserId, notify]);
 
   const loadSnapshot = useCallback(async () => {
     if (!currentUserId) return;
+    const seq = ++snapSeq.current;
     setLoading(true);
     try {
       const data = await api.snapshot(currentUserId, selectedPlatform, range.start, range.end, metric);
-      setSnapshot(data);
-    } catch (e) { notify(errText(e)); }
-    finally { setLoading(false); }
-  }, [currentUserId, selectedPlatform, range.start, range.end, metric]);
+      if (seq === snapSeq.current) setSnapshot(data);
+    } catch (e) {
+      if (seq === snapSeq.current) notify(errText(e), 'error');
+    } finally {
+      if (seq === snapSeq.current) setLoading(false);
+    }
+  }, [currentUserId, selectedPlatform, range.start, range.end, metric, notify]);
 
-  useEffect(() => { loadStatuses(); }, [loadStatuses]);
-  useEffect(() => { loadSnapshot(); }, [loadSnapshot]);
+  useEffect(() => { void loadStatuses(); }, [loadStatuses]);
+  useEffect(() => { void loadSnapshot(); }, [loadSnapshot]);
 
   const syncOne = async (platform: Platform, full = false) => {
     if (!currentUserId) return;
     setSyncing(platform);
     try {
       const result = await api.syncPlatform(currentUserId, platform, full);
-      notify(`${PLATFORM_META[platform].name}: ${result.message}`);
+      notify(`${getPlatformName(platform, locale)}: ${result.message}`, 'success');
       await Promise.all([loadSnapshot(), loadStatuses()]);
-    } catch (e) { notify(`${PLATFORM_META[platform].name}: ${errText(e)}`); await loadStatuses(); }
-    finally { setSyncing(null); }
+    } catch (e) {
+      notify(`${getPlatformName(platform, locale)}: ${errText(e)}`, 'error');
+      await loadStatuses();
+    } finally {
+      setSyncing(null);
+    }
   };
 
+  // Only count linked platforms in sync progress total
   const syncAll = async () => {
     if (!currentUserId) return;
+    const bound = PLATFORM_ORDER.filter((p) => !!accountMap[p]?.trim());
+    if (!bound.length) {
+      notify(t('dash.syncNoBound'), 'warning');
+      return;
+    }
     setSyncing('all');
     try {
-      let done=0,added=0,failed=0;setSyncProgress({done,total:PLATFORM_ORDER.length,added,failed});
-      for (const platform of PLATFORM_ORDER) {
-        if (accountMap[platform]?.trim()) {
-          try { const result=await api.syncPlatform(currentUserId, platform); added+=result.inserted; } catch { failed+=1; }
+      let done = 0;
+      let added = 0;
+      let failed = 0;
+      setSyncProgress({ done, total: bound.length, added, failed });
+      for (const platform of bound) {
+        try {
+          const result = await api.syncPlatform(currentUserId, platform);
+          added += result.inserted;
+        } catch {
+          failed += 1;
         }
-        done+=1;setSyncProgress({done,total:PLATFORM_ORDER.length,added,failed});await loadStatuses();
+        done += 1;
+        setSyncProgress({ done, total: bound.length, added, failed });
+        await loadStatuses();
       }
-      notify(`同步检查完成：${done}/${done} · 新增 ${added} · 失败 ${failed}`);
+      notify(t('dash.syncDone', { ins: added, upd: failed ? `0 (${failed} err)` : '0' }), failed ? 'warning' : 'success');
       await Promise.all([loadSnapshot(), loadStatuses()]);
-    } catch (e) { notify(errText(e)); }
-    finally { setSyncing(null); window.setTimeout(()=>setSyncProgress(null),2500); }
+    } catch (e) {
+      notify(errText(e), 'error');
+    } finally {
+      setSyncing(null);
+      window.setTimeout(() => setSyncProgress(null), 2500);
+    }
   };
 
   const openDay = async (day: string) => {
     if (!currentUserId) return;
-    setDayLoading(true); setDayDetail({ day, items: [], aggregates: [] });
-    try { setDayDetail(await api.dayDetail(day, currentUserId, selectedPlatform)); }
-    catch (e) { notify(errText(e)); }
-    finally { setDayLoading(false); }
-  };
-
-  return <div className="app-shell">
-    <Sidebar page={page} onChange={changePage} users={users} groups={groups} currentUserId={currentUserId} onChangeUser={setCurrentUserId} open={navOpen} onClose={() => setNavOpen(false)} isAdmin={isAdmin} theme={theme} onChangeTheme={setTheme} />
-    <main className="main">
-      <div className="mobile-topbar">
-        <button className="icon-btn" onClick={() => setNavOpen(true)} aria-label="打开菜单"><Menu size={18} /></button>
-        <strong>OJ Insight</strong>
-      </div>
-      {!isAdmin && (page === 'export' || page === 'data' || page === 'settings' || page === 'report') ? <AdminRequired /> :
-      <>
-      {page === 'insights' ? <InsightsPage groups={groups} users={users} /> :
-       page === 'feed' ? <TeamFeedPage groups={groups} users={users} /> :
-       page === 'monitor' ? <MonitorPage /> :
-       page === 'submissions' ? <SubmissionExplorer userId={currentUserId} users={users} /> :
-       page === 'compare' ? <PlatformCompare users={users} groups={groups} /> :
-       page === 'report' ? <ReportPage userId={currentUserId} userName={currentUser?.name || ''} metric={metric} /> :
-       page === 'settings' ? <SettingsPage statuses={statuses} notify={notify} /> :
-       page === 'data' ? <DataPage statuses={statuses} syncing={syncing} onSync={syncOne} onSyncAll={syncAll} onReload={async () => { await Promise.all([loadSnapshot(), loadStatuses()]); }} notify={notify} /> :
-       page === 'export' ? <ExportPage accountMap={accountMap} metric={metric} userId={currentUserId} userName={currentUser?.name || ''} /> :
-       page === 'about' ? <AboutPage /> :
-       <DashboardPage platform={selectedPlatform} timeKind={timeKind} setTimeKind={setTimeKind} year={year} setYear={setYear} customStart={customStart} setCustomStart={setCustomStart} customEnd={customEnd} setCustomEnd={setCustomEnd} range={range} metric={metric} setMetric={setMetric} snapshot={snapshot} loading={loading} syncing={syncing} syncProgress={syncProgress} onSync={() => selectedPlatform ? syncOne(selectedPlatform) : syncAll()} onDay={openDay} onPlatform={changePage} userName={currentUser?.name || ''} userId={currentUserId} />}
-      </>}
-    </main>
-    <DayDrawer detail={dayDetail} loading={dayLoading} onClose={() => setDayDetail(null)} />
-    {toast && <div className="toast">{toast}</div>}
-  </div>;
-}
-
-function DashboardPage({ platform, timeKind, setTimeKind, year, setYear, customStart, setCustomStart, customEnd, setCustomEnd, range, metric, setMetric, snapshot, loading, syncing, syncProgress, onSync, onDay, onPlatform, userName, userId }: {
-  platform: Platform | null; timeKind: TimeKind; setTimeKind: (k: TimeKind) => void; year: number; setYear: (y: number) => void;
-  customStart: string; setCustomStart: (v: string) => void; customEnd: string; setCustomEnd: (v: string) => void;
-  range:{start:string;end:string}; metric: Metric; setMetric: (m: Metric) => void; snapshot: Snapshot; loading: boolean; syncing: string | null; syncProgress:{done:number;total:number;added:number;failed:number}|null; onSync: () => void; onDay: (day: string) => void; onPlatform:(p:Platform)=>void; userName: string; userId: string;
-}) {
-  const title = platform ? PLATFORM_META[platform].name : '个人总览';
-  const years = Array.from({ length: currentYear() - 2009 }, (_, i) => currentYear()-i);
-  const label = timeKind==='until'?'至今（最近一年）': timeKind==='year'? String(year):`${customStart||'…'} — ${customEnd||'…'}`;
-  const move=(delta:number)=>{if(timeKind==='year')setYear(Math.min(currentYear(),Math.max(2010,year+delta)));};
-  return <>
-    <header className="topbar"><div><small>{platform ? 'PLATFORM ANALYTICS' : 'UNIFIED ANALYTICS'}{userName ? ` · ${userName}` : ''}</small><h1>{title}</h1><p>{platform ? '查看单平台生涯、当前范围、活动图与难度数据' : '将多个 Online Judge 的训练轨迹汇总为一套统计。'}</p></div><div className="topbar-actions"><button className="primary" onClick={onSync} disabled={!!syncing}><RefreshCw size={16} className={syncing ? 'spin' : ''} />{syncProgress?`${syncProgress.done}/${syncProgress.total}`:syncing?'同步中':'同步'}</button></div></header>
-    {syncProgress&&<div className="sync-banner"><strong>正在同步 {syncProgress.done} / {syncProgress.total}</strong><span>新增 {syncProgress.added} 条 · {syncProgress.failed} 个平台失败</span><i><b style={{width:`${syncProgress.total?syncProgress.done/syncProgress.total*100:0}%`}}/></i></div>}
-    <div className="toolbar">
-      <label>时间范围
-        <div className="range-controls">
-          <div className="segmented seg-inline"><button className={timeKind==='until'?'active':''} onClick={()=>setTimeKind('until')}>至今</button><button className={timeKind==='year'?'active':''} onClick={()=>setTimeKind('year')}>按年</button><button className={timeKind==='custom'?'active':''} onClick={()=>setTimeKind('custom')}>自定义</button></div>
-          {timeKind==='year'&&<div className="year-control"><button onClick={()=>move(-1)} disabled={year<=2010}><ChevronLeft size={15}/></button><Select ariaLabel="统计年份" value={String(year)} onValueChange={(value)=>setYear(Number(value))} options={years.map(y=>({value:String(y),label:String(y)}))}/><button onClick={()=>move(1)} disabled={year>=currentYear()}><ChevronRight size={15}/></button></div>}
-          {timeKind==='custom'&&<div className="custom-range"><input type="date" value={customStart} onChange={(e)=>setCustomStart(e.target.value)} /><span>—</span><input type="date" value={customEnd} onChange={(e)=>setCustomEnd(e.target.value)} /></div>}
-        </div>
-      </label>
-      <label>Activity 口径<Select ariaLabel="Activity 统计口径" value={metric} onValueChange={(value) => setMetric(value as Metric)} options={METRICS.map((m) => ({ value: m.value, label: m.label }))} /></label>
-      <span className="toolbar-note">日期统计基准：UTC+8</span>
-    </div>
-    {!snapshot.metric_available && <div className="warning"><AlertTriangle size={16} />当前平台没有该口径的逐日数据，已显示可用数据为空。</div>}
-    {snapshot.warnings.map((w) => <div className="warning" key={w}><AlertTriangle size={16} />{w}</div>)}
-    <div className="section-title"><small>CAREER · 不随时间范围变化</small><h2>{platform?`${title} 生涯统计`:'生涯统计'}</h2></div><StatCards stats={snapshot.career} />
-    <div className="section-title"><small>CURRENT RANGE</small><h2>当前范围 · {label}</h2></div><StatCards stats={snapshot.stats} />
-    <section className="panel heat-panel"><div className="panel-head"><div><small>ACTIVITY · {range.start} — {range.end}</small><h2>活动图 · {label}</h2></div>{loading && <span className="muted">读取中…</span>}</div><Heatmap startDay={range.start} endDay={range.end} daily={snapshot.daily} onDay={onDay} /></section>
-    <div className="two-col">
-      <section className="panel"><div className="panel-head"><div><small>PLATFORM SUMMARY</small><h2>{platform ? '本平台概况' : '平台概览'}</h2></div></div><PlatformTable rows={snapshot.platforms} onSelect={onPlatform} /></section>
-      <section className="panel"><div className="panel-head"><div><small>DIFFICULTY PROFILE</small><h2>难度分布</h2></div></div><DifficultyProfile data={snapshot.difficulty} /></section>
-    </div>
-    <section className="panel"><div className="panel-head"><div><small>RECENT</small><h2>最近 AC</h2></div></div><RecentList items={snapshot.recent} /></section>
-    {platform ? <PlatformRatingPanel userId={userId} platform={platform} /> : <RatingPanel userId={userId} />}
-  </>;
-}
-
-// ---------------------------------------------------------------- Rating 曲线
-
-function RatingPanel({ userId }: { userId: string }) {
-  const [data, setData] = useState<RatingData | null>(null);
-  const [selected, setSelected] = useState<Platform | undefined>(undefined);
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  useEffect(() => {
-    if (!userId) return;
-    api.ratings(userId).then((d) => {
-      setData(d);
-    }).catch(() => { /* Rating 不可用时静默隐藏面板 */ });
-  }, [userId]);
-  const platforms = data ? (Object.keys(data.latest) as Platform[]).filter((p) => (data.rows.filter((r) => r.platform === p).length) >= 2) : [];
-  if (!data || platforms.length === 0) return null;
-  const activePlatform = selected && platforms.includes(selected) ? selected : platforms[0];
-  const rows = data.rows.filter((r) => r.platform === activePlatform && r.new_rating != null && r.new_rating > 0);
-  // 未定级（0 分 / 无 Rated 记录）时曲线为空：此时用一段占位文案代替「min/max 为 Infinity」的崩溃或负刻度
-  if (rows.length === 0) return <section className="panel rating-panel">
-    <div className="panel-head"><div><small>RATING HISTORY · {PLATFORM_META[activePlatform].name}</small><h2>Rating 曲线</h2></div>
-      <div className="topbar-actions"><div className="difficulty-tabs" style={{ marginBottom: 0 }}>
-        {platforms.map((p) => <button className={p === activePlatform ? 'active' : ''} onClick={() => { setSelected(p); setHoverIdx(null); }} key={p}>{PLATFORM_META[p].short}</button>)}
-      </div><span className="rating-latest">未定级</span></div>
-    </div>
-    <div className="empty">{PLATFORM_META[activePlatform].name} 还没有计入 Rating 的比赛，完成一场 Rated 比赛后这里会出现分数曲线。</div>
-  </section>;
-  const latest = data.latest[activePlatform];
-  const latestTone = activePlatform === 'atcoder' ? (latest?.tone ?? ratingTone('atcoder', latest?.rating)) : null;
-  const W = 640, H = 190, PAD_X = 46, PAD_Y = 24;
-  const min = Math.min(...rows.map((r) => r.new_rating!)) - 60;
-  const max = Math.max(...rows.map((r) => r.new_rating!)) + 60;
-  const x = (i: number) => PAD_X + (i / Math.max(1, rows.length - 1)) * (W - PAD_X * 2);
-  const y = (v: number) => PAD_Y + (1 - (v - min) / Math.max(1, max - min)) * (H - PAD_Y * 2);
-  const points = rows.map((r, i) => `${x(i)},${y(r.new_rating!)}`).join(' ');
-  const delta = rows.length >= 2 ? rows[rows.length - 1].new_rating! - rows[rows.length - 2].new_rating! : null;
-  const color = latestTone?.color ?? PLATFORM_META[activePlatform].accent;
-  const hp = hoverIdx != null && hoverIdx < rows.length ? rows[hoverIdx] : null;
-  return <section className="panel rating-panel">
-    <div className="panel-head"><div><small>RATING HISTORY · {PLATFORM_META[activePlatform].name}</small><h2>Rating 曲线</h2></div>
-      <div className="topbar-actions">
-        <div className="difficulty-tabs" style={{ marginBottom: 0 }}>
-          {platforms.map((p) => <button className={p === activePlatform ? 'active' : ''} onClick={() => { setSelected(p); setHoverIdx(null); }} key={p}>{PLATFORM_META[p].short}</button>)}
-        </div>
-        {latest && <span className="rating-latest" style={{ borderColor: color, color }}>
-          {latest.rating != null && latest.rating > 0 ? latest.rating.toLocaleString() : '未定级'}
-          {latestTone && <b className="rating-stage">{latestTone.label}</b>}
-          {delta != null && <em className={delta >= 0 ? 'up' : 'down'}>{delta >= 0 ? `+${delta}` : delta}</em>}
-        </span>}
-      </div>
-    </div>
-    <div className="rating-chart" onMouseLeave={() => setHoverIdx(null)}>
-      {hp && hoverIdx != null && (
-        <div className="chart-tip" style={{ left: `${Math.min(82, Math.max(18, (x(hoverIdx) / W) * 100))}%` }}>
-          <div className="tip-date">{hp.contest_name}</div>
-          <div className="tip-total">{hp.old_rating ?? '—'} → {hp.new_rating ?? '—'}</div>
-          <div className="tip-row">{new Date(hp.epoch_second * 1000).toLocaleDateString('zh-CN')}{hp.rank != null ? ` · 排名 ${hp.rank}` : ''}</div>
-        </div>
-      )}
-      <svg viewBox={`0 0 ${W} ${H}`} className="trend-svg">
-        {[0, .25, .5, .75, 1].map((t) => (
-          <g key={t}>
-            <line x1={PAD_X} x2={W - PAD_X} y1={PAD_Y + t * (H - PAD_Y * 2)} y2={PAD_Y + t * (H - PAD_Y * 2)} className="rating-grid" />
-            <text x={PAD_X - 6} y={PAD_Y + t * (H - PAD_Y * 2) + 3} textAnchor="end" className="rating-tick">{Math.round(max - t * (max - min))}</text>
-          </g>
-        ))}
-        <polyline points={points} fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" opacity=".88" />
-        {rows.map((r, i) => (
-          <circle
-            key={i}
-            cx={x(i)}
-            cy={y(r.new_rating!)}
-            r={hoverIdx === i ? 5 : 3.2}
-            fill={ratingTone(activePlatform, r.new_rating)?.color ?? color}
-            opacity={hoverIdx === i ? 1 : 0.9}
-            style={{ cursor: 'pointer' }}
-            onMouseEnter={() => setHoverIdx(i)}
-          />
-        ))}
-        <text x={PAD_X} y={H - 5} className="rating-tick">{new Date(rows[0].epoch_second * 1000).toLocaleDateString('zh-CN')}</text>
-        <text x={W - PAD_X} y={H - 5} textAnchor="end" className="rating-tick">{new Date(rows[rows.length - 1].epoch_second * 1000).toLocaleDateString('zh-CN')}</text>
-      </svg>
-    </div>
-    <small className="muted">共 {rows.length} 场 Rated 比赛 · 悬停数据点查看比赛名与变化 · 数据在每次同步时自动更新</small>
-  </section>;
-}
-
-function PlatformRatingPanel({ userId, platform }: { userId: string; platform: Platform }) {
-  const [data, setData] = useState<RatingData | null>(null);
-  useEffect(() => {
-    let alive = true;
-    if (!userId) return () => { alive = false; };
-    api.ratings(userId).then((value) => { if (alive) setData(value); }).catch(() => { if (alive) setData(null); });
-    return () => { alive = false; };
-  }, [userId, platform]);
-  const latest = data?.latest[platform];
-  const rows = data?.rows.filter((row) => row.platform === platform && row.new_rating != null) || [];
-  if (!data || (!latest && rows.length === 0)) return null;
-  const scored = rows.filter((row) => (row.new_rating ?? 0) > 0);
-  const min = scored.length ? Math.min(...scored.map((row) => row.new_rating!)) : null;
-  const max = scored.length ? Math.max(...scored.map((row) => row.new_rating!)) : null;
-  const delta = rows.length > 1 ? rows[rows.length - 1].new_rating! - rows[rows.length - 2].new_rating! : null;
-  const tone = platform === 'atcoder' ? (latest?.tone ?? ratingTone('atcoder', latest?.rating)) : null;
-  return <section className="panel platform-rating-panel"><div className="panel-head"><div><small>{PLATFORM_META[platform].name} · RATING HISTORY</small><h2>竞赛分数</h2></div>{latest && <strong className="rating-latest" style={tone ? { color: tone.color, borderColor: tone.color } : undefined}>{latest.rating != null && latest.rating > 0 ? latest.rating.toLocaleString() : '未定级'}{tone && <b className="rating-stage">{tone.label}</b>}{delta !== null && <em className={delta >= 0 ? 'up' : 'down'}>{delta >= 0 ? '+' : ''}{delta}</em>}</strong>}</div>
-    {rows.length > 1 && <div className="rating-history-list">{rows.slice(-8).reverse().map((row) => <div key={row.epoch_second}><span>{row.contest_name}</span><strong style={platform === 'atcoder' ? { color: ratingTone('atcoder', row.new_rating)?.color } : undefined}>{row.new_rating}</strong><small>{new Date(row.epoch_second * 1000).toLocaleDateString('zh-CN')}{row.performance == null ? '' : ' · Performance ' + row.performance}</small></div>)}</div>}
-    <small className="muted">{rows.length} 场 Rating 记录{min != null && max != null ? ' · 区间 ' + min + '–' + max : ' · 尚未定级'}</small>
-  </section>;
-}
-
-function LeaderTable({ data, mode, onPick }: { data: LeaderboardData; mode: CountMode; onPick?: (u: { id: string; name: string }) => void }) {
-  return <LeaderboardList rows={data.rows} mode={mode} previousLabel={data.period === 'total' ? null : data.prevLabel} onPick={onPick} getCell={cellValue} />;
-}
-
-// ---------------------------------------------------------------- 团队动态页面
-
-function TeamFeedPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[] }) {
-  const [items, setItems] = useState<TeamFeedItem[]>([]);
-  const [groupId, setGroupId] = useState('');
-  const [userId, setUserId] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const load = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    try { setItems(await api.teamFeed(200, userId || null, groupId || null)); setError(''); }
-    catch (e) { setError(errText(e)); }
-    finally { if (!silent) setLoading(false); }
-  }, [groupId, userId]);
-  useEffect(() => { load(); }, [load]);
-  useEffect(() => {
-    const timer = setInterval(() => load(true), 60000);
-    return () => clearInterval(timer);
-  }, [load]);
-  const filteredUsers = users.filter((u) => !groupId || u.groupId === groupId);
-  const compactTime = (ts: number) => {
-    const iso = new Date((ts + 8 * 3600) * 1000).toISOString();
-    const day = iso.slice(0, 10);
-    const hm = iso.slice(11, 16);
-    const todayStr = today();
-    const yestStr = new Date(Date.now() + 8 * 3600e3 - 86400e3).toISOString().slice(0, 10);
-    if (day === todayStr) return `今天 ${hm}`;
-    if (day === yestStr) return `昨天 ${hm}`;
-    return `${day.slice(5)} ${hm}`;
-  };
-  return <>
-    <header className="topbar">
-      <div><small>TEAM ACTIVITY</small><h1>团队动态</h1><p>全部成员的「新解题」时间流：同一题多次 AC 仅展示首次。每 60 秒自动刷新。</p></div>
-      <div className="topbar-actions">
-        <Select ariaLabel="团队动态分组" value={groupId} onValueChange={(value) => { setGroupId(value); setUserId(''); }} options={[{ value: '', label: '全部分组' }, ...groups.map((g) => ({ value: g.id, label: g.name }))]} />
-        <Select ariaLabel="团队动态成员" value={userId} onValueChange={setUserId} options={[{ value: '', label: '全部成员' }, ...filteredUsers.map((u) => ({ value: u.id, label: u.name }))]} />
-        <button className="primary" onClick={() => load()} disabled={loading}><RefreshCw size={16} className={loading ? 'spin' : ''} />刷新</button>
-      </div>
-    </header>
-    {error && <div className="warning"><AlertTriangle size={16} />{error}</div>}
-    <section className="panel">
-      <div className="panel-head"><div><small>NEWLY SOLVED · {items.length}</small><h2>新解题流</h2></div></div>
-      {!items.length && !loading && <div className="empty">还没有任何新解题记录。管理员在后台绑定账号并同步后即可查看。</div>}
-      <div className="summary-list">
-        {items.map((x) => {
-          const title = x.problem_id || x.problem_name;
-          const showSub = !!x.problem_id && !!x.problem_name && x.problem_id !== x.problem_name;
-          return (
-            <a href={x.problem_url || '#'} target={x.problem_url ? '_blank' : undefined} rel="noreferrer" key={`${x.userId}-${x.platform}-${x.problem_key}`}>
-              <small className="summary-time" title={formatDateTime(x.epoch_second)}>{compactTime(x.epoch_second)}</small>
-              <UserChip id={x.userId}>{x.userName}</UserChip>
-              <PlatformBadge platform={x.platform} />
-              <div><strong>{title}</strong>{showSub && <span>{x.problem_name}</span>}</div>
-              <small>{x.difficulty ? `难度 ${x.difficulty}` : ''}</small>
-            </a>
-          );
-        })}
-      </div>
-    </section>
-  </>;
-}
-
-// ---------------------------------------------------------------- 单用户报告页（打印视图）
-
-function ReportPage({ userId, userName, metric }: { userId: string; userName: string; metric: Metric }) {
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const load = useCallback(async () => {
-    if (!userId) return;
-    setLoading(true);
-    const start = `${currentYear()}-01-01`;
-    const end = today();
+    setDayLoading(true);
+    setDayDetail({ day, items: [], aggregates: [] });
     try {
-      const data = await api.snapshot(userId, null, start, end, metric);
-      setSnapshot(data);
-      setError('');
-    } catch (e) { setError(errText(e)); }
-    finally { setLoading(false); }
-  }, [userId, metric]);
-  useEffect(() => { load(); }, [load]);
-  return <>
-    <header className="topbar print-hide">
-      <div><small>USER REPORT</small><h1>个人报告 · {userName}</h1><p>本年度训练报告，使用浏览器「打印 → 另存为 PDF」即可导出为文件。</p></div>
-      <div className="topbar-actions">
-        <button className="primary" onClick={() => window.print()}><Printer size={16} />打印 / 存为 PDF</button>
-        <button className="btn-ghost" onClick={load} disabled={loading}><RefreshCw size={15} className={loading ? 'spin' : ''} />刷新数据</button>
+      setDayDetail(await api.dayDetail(day, currentUserId, selectedPlatform));
+    } catch (e) {
+      notify(errText(e), 'error');
+    } finally {
+      setDayLoading(false);
+    }
+  };
+
+  const pageTitle = PLATFORM_ORDER.includes(page as Platform)
+    ? getPlatformName(page as Platform, locale)
+    : t(`nav.${page}` as Parameters<typeof t>[0]);
+
+  return (
+    <div className="flex min-h-dvh w-full bg-background text-foreground">
+      <Sidebar
+        page={page}
+        onChange={changePage}
+        users={users}
+        groups={groups}
+        currentUserId={currentUserId}
+        onChangeUser={setCurrentUserId}
+        open={navOpen}
+        onClose={() => setNavOpen(false)}
+        isAdmin={isAdmin}
+        theme={theme}
+        onChangeTheme={setTheme}
+      />
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Enhanced mobile sticky header: menu + current page title + lang & theme */}
+        <header className="mobile-topbar sticky top-0 z-[var(--z-topbar)] flex h-14 items-center justify-between gap-2 border-b border-border bg-background/90 px-4 pt-[var(--safe-top)] backdrop-blur-md lg:hidden">
+          <div className="flex min-w-0 items-center gap-2">
+            <Button variant="ghost" size="icon-sm" onClick={() => setNavOpen(true)} aria-label={t('common.openNav')}>
+              <MenuIcon size={18} trigger="parent" />
+            </Button>
+            <strong className="truncate text-sm font-semibold text-foreground">{pageTitle}</strong>
+          </div>
+          <div className="flex items-center gap-2">
+            <LanguageSwitcher compact />
+            <ThemeSwitcher theme={theme} onChange={setTheme} compact />
+          </div>
+        </header>
+
+        <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-6 p-4 pb-[calc(var(--bottom-nav-h)+var(--safe-bottom)+32px)] lg:p-6 lg:pb-12 min-w-0">
+          {!isAdmin && (page === 'export' || page === 'data' || page === 'settings' || page === 'report') ? (
+            <AdminRequired />
+          ) : page === 'insights' ? (
+            <InsightsPage groups={groups} users={users} isAdmin={isAdmin} />
+          ) : page === 'feed' ? (
+            <TeamFeedPage groups={groups} users={users} />
+          ) : page === 'monitor' ? (
+            <MonitorPage />
+          ) : page === 'submissions' ? (
+            <SubmissionExplorer userId={currentUserId} users={users} isAdmin={isAdmin} />
+          ) : page === 'compare' ? (
+            <PlatformCompare users={users} groups={groups} />
+          ) : page === 'report' ? (
+            <ReportPage userId={currentUserId} userName={currentUser?.name || ''} metric={metric} />
+          ) : page === 'settings' ? (
+            <SettingsPage statuses={statuses} notify={notify} />
+          ) : page === 'data' ? (
+            <DataPage
+              statuses={statuses}
+              syncing={syncing}
+              onSync={syncOne}
+              onSyncAll={syncAll}
+              onReload={async () => { await Promise.all([loadSnapshot(), loadStatuses()]); }}
+              notify={notify}
+            />
+          ) : page === 'export' ? (
+            <ExportPage accountMap={accountMap} metric={metric} userId={currentUserId} userName={currentUser?.name || ''} theme={theme} />
+          ) : page === 'about' ? (
+            <AboutPage />
+          ) : (
+            <DashboardPage
+              platform={selectedPlatform}
+              timeKind={timeKind}
+              setTimeKind={setTimeKind}
+              year={year}
+              setYear={setYear}
+              customStart={customStart}
+              setCustomStart={setCustomStart}
+              customEnd={customEnd}
+              setCustomEnd={setCustomEnd}
+              range={range}
+              metric={metric}
+              setMetric={setMetric}
+              snapshot={snapshot}
+              loading={loading}
+              syncing={syncing}
+              syncProgress={syncProgress}
+              onSync={() => (selectedPlatform ? syncOne(selectedPlatform) : syncAll())}
+              onDay={openDay}
+              onPlatform={changePage}
+              userName={currentUser?.name || ''}
+              userId={currentUserId}
+            />
+          )}
+        </main>
       </div>
-    </header>
-    {error && <div className="warning print-hide"><AlertTriangle size={16} />{error}</div>}
-    {snapshot && <div className="report-doc">
-      <h2 className="report-title">OJ Insight 训练报告 · {userName}</h2>
-      <p className="report-sub">统计区间 {currentYear()}-01-01 ~ {today()} · 生成于 {new Date().toLocaleString('zh-CN', { hour12: false })} · 基准 UTC+8</p>
-      <div className="section-title"><small>ANNUAL</small><h2>年度统计</h2></div>
-      <StatCards stats={snapshot.stats} />
-      <div className="section-title"><small>CAREER</small><h2>生涯统计</h2></div>
-      <StatCards stats={snapshot.career} />
-      <div className="section-title"><small>ACTIVITY</small><h2>活动图</h2></div>
-      <section className="panel heat-panel"><Heatmap startDay={`${currentYear()}-01-01`} endDay={today()} daily={snapshot.daily} /></section>
-      <div className="section-title"><small>PLATFORMS</small><h2>平台概况</h2></div>
-      <section className="panel"><PlatformTable rows={snapshot.platforms} onSelect={() => { /* 打印视图不跳转 */ }} /></section>
-      <div className="section-title"><small>DIFFICULTY</small><h2>难度分布</h2></div>
-      <section className="panel"><DifficultyProfile data={snapshot.difficulty} /></section>
-      <div className="section-title"><small>RECENT</small><h2>最近 AC</h2></div>
-      <section className="panel"><RecentList items={snapshot.recent} /></section>
-    </div>}
-    {loading && !snapshot && <div className="loading-block print-hide">读取中…</div>}
-  </>;
-}
 
-function PlatformTable({ rows, onSelect }: { rows: Snapshot['platforms']; onSelect: (p: Platform) => void }) {
-  return <PlatformSummaryList rows={rows} onSelect={onSelect} />;
-}
-
-function DifficultyProfile({ data }: { data: Snapshot['difficulty'] }) {
-  return <DifficultyDistribution data={data} showSummary />;
-}
-
-function RecentList({ items }: { items: Snapshot['recent'] }) {
-  if (!items.length) return <div className="empty">没有逐题记录。</div>;
-  return <div className="recent-list">{items.map((item) => <a className="recent-submission-row" href={item.problem_url || undefined} target={item.problem_url ? '_blank' : undefined} rel="noreferrer" key={`${item.platform}-${item.submission_id}`}><PlatformBadge platform={item.platform} /><ProblemTitle problemId={item.problem_id} problemName={item.problem_name} /><small>{new Date(item.epoch_second * 1000).toLocaleDateString('zh-CN')}{item.difficulty ? ` · ${item.difficulty}` : ''}</small></a>)}</div>;
-}
-
-// ---------------------------------------------------------------- 汇总界面
-
-const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-const wd = (d: string) => WEEKDAYS[new Date(`${d}T00:00:00Z`).getUTCDay()];
-// 短日期：同年省略年份
-const fmtDay = (d: string, baseYear?: string) =>
-  baseYear && d.slice(0, 4) === baseYear ? `${d.slice(5)} ${wd(d)}` : `${d} ${wd(d)}`;
-
-function rangeLine(cards: SummaryCards): string {
-  const y = cards.ranges.cur?.[0].slice(0, 4);
-  if (!cards.ranges.cur) return '统计区间：全部历史 · 基准 UTC+8';
-  const parts = [`${cards.curLabel} ${fmtDay(cards.ranges.cur[0], y)} ~ ${fmtDay(cards.ranges.cur[1], y)}`];
-  if (cards.ranges.prev && cards.prevLabel) {
-    parts.push(`${cards.prevLabel} ${fmtDay(cards.ranges.prev[0], y)} ~ ${fmtDay(cards.ranges.prev[1], y)}`);
-  }
-  return `${parts.join(' · ')} · 基准 UTC+8`;
-}
-
-/** 用户做题卡片网格：全站汇总与自定义统计共用。showPrev=false 时隐藏对照列（总计口径） */
-function UserCards({ data, mode, showPrev, selectedUserId, onPick }: {
-  data: SummaryCards;
-  mode: CountMode;
-  showPrev: boolean;
-  selectedUserId?: string;
-  onPick: (u: { id: string; name: string }) => void;
-}) {
-  return <div className="sum-cards">
-    {data.cards.map((c) => {
-      // 全期去重总计：cells 的 cur_first 求和（旧数据无该字段时兜底回 cur）
-      const totalMain = PLATFORM_ORDER.reduce((a, p) => a + cellValue(c.cells[p], mode, 'cur'), 0);
-      const totalSub = mode === 'both' ? c.totalCur : undefined;
-      const isSelected = selectedUserId === c.userId;
-      return (
-        <article className={`sum-card${isSelected ? ' selected' : ''}`} key={c.userId}>
-          <button type="button" className="sum-card-head" onClick={() => onPick({ id: c.userId, name: c.userName })} title="点击打开详情弹窗：做题曲线 + 最近 180 天全部提交">
-            <UserChip id={c.userId}>{c.userName}</UserChip>
-            <small>{c.groupName} · 查看详情</small>
-            <strong><CountNum value={totalMain} sub={totalSub} /><small> {data.curLabel}</small></strong>
-          </button>
-          <div className="sum-card-cols">
-            <span />
-            <span className="sum-pname" />
-            <span className="sum-cur sum-colhead">{data.curLabel}</span>
-            <span className="sum-prev sum-colhead">{showPrev ? data.prevLabel ?? '' : ''}</span>
-          </div>
-          <div className="sum-card-rows">
-            {PLATFORM_ORDER.map((p) => {
-              const cell = c.cells[p];
-              if (!cell) return null;
-              return (
-                <div className={`sum-card-row${cell.cur > 0 || cell.prev > 0 ? '' : ' zero'}`} key={p}>
-                  <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />
-                  <span className="sum-pname">{PLATFORM_META[p].name}{cell.approx && <em className="sum-ast" title="该平台仅有活动量数据，此数值为平台活动量而非去重题数">＊</em>}</span>
-                  <span className="sum-cur"><CountNum value={cellValue(cell, mode, 'cur')} sub={mode === 'both' ? cell.cur : undefined} /></span>
-                  <span className="sum-prev">{showPrev ? <CountNum value={cellValue(cell, mode, 'prev')} sub={mode === 'both' ? cell.prev : undefined} /> : ''}</span>
-                </div>
-              );
-            })}
-          </div>
-        </article>
-      );
-    })}
-  </div>;
+      <MobileBottomNav page={page} onChange={changePage} />
+      <DayDrawer detail={dayDetail} loading={dayLoading} onClose={() => setDayDetail(null)} />
+    </div>
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 进度总览：原「全站汇总 / 排行榜 / 自定义统计」三个入口合并后的统一页面
+// Insights Page (Default Home)
 // ─────────────────────────────────────────────────────────────────────────────
 
 type InsightTab = 'cards' | 'rank' | 'recent';
 type InsightBase = 'period' | 'range';
 type InsightSort = 'total' | 'name';
 
-const INSIGHT_TABS: Array<{ value: InsightTab; label: string }> = [
-  { value: 'cards', label: '用户卡片' },
-  { value: 'rank', label: '排行榜' },
-  { value: 'recent', label: '最近提交' },
-];
+function localizeServerLabel(label: string | null | undefined, locale: string): string {
+  if (!label) return '';
+  if (locale === 'zh-CN') return label;
+  const map: Record<string, string> = {
+    '统计区间': 'Current',
+    '对照区间': 'Previous',
+    '本周': 'This week',
+    '上周': 'Last week',
+    '本月': 'This month',
+    '上月': 'Last month',
+    '本年': 'This year',
+    '去年': 'Last year',
+    '总计': 'Total',
+    '全部历史': 'All time',
+    '未分组': 'Ungrouped',
+    '默认分组': 'Default',
+  };
+  return map[label] || label;
+}
 
-/**
- * 进度总览
- * 筛选器顺序固定：① 周期进度 ② 区间进度（默认本学期，全局默认区间） ③ 范围与口径。
- * 三个视图共用同一份筛选：用户卡片 / 排行榜 / 最近提交。
- */
-function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[] }) {
+function InsightsPage({ groups, users, isAdmin }: { groups: GroupInfo[]; users: UserLite[]; isAdmin: boolean }) {
+  const { t, locale, formatNumber, formatDateTime } = useI18n();
+  const confirm = useConfirm();
   const boot = useMemo(() => hashParts().query, []);
-  const presets = useMemo(insightPresets, []);
+  const presets = useMemo(() => insightPresets(locale), [locale]);
   const bootPeriod = PERIODS.find((p) => p.value === boot.get('period'))?.value ?? null;
   const bootRange = rangeFromQuery(boot);
+
   const [tab, setTab] = useState<InsightTab>('cards');
   const [base, setBase] = useState<InsightBase>(bootPeriod ? 'period' : 'range');
   const [period, setPeriod] = useState<CardPeriod>(bootPeriod ?? 'week');
@@ -596,8 +446,7 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
       const hit = presets.find((p) => p.start === bootRange.start && p.end === bootRange.end);
       return { key: hit ? hit.key : 'custom', start: bootRange.start, end: bootRange.end };
     }
-    const first = presets[0];
-    return { key: first.key, start: first.start, end: first.end };
+    return { key: presets[0].key, start: presets[0].start, end: presets[0].end };
   });
   const [draftStart, setDraftStart] = useState(rangeSel.start);
   const [draftEnd, setDraftEnd] = useState(rangeSel.end);
@@ -605,6 +454,7 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
   const [memberId, setMemberId] = useState('');
   const [sortBy, setSortBy] = useState<InsightSort>('total');
   const [mode, setMode] = useCountMode();
+
   const [cards, setCards] = useState<SummaryCards | null>(null);
   const [board, setBoard] = useState<LeaderboardData | null>(null);
   const [recent, setRecent] = useState<SummaryItem[]>([]);
@@ -613,17 +463,24 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
   const [pick, setPick] = useState<{ id: string; name: string } | null>(null);
   const [savedRanges, setSavedRanges] = useState<CustomRange[]>([]);
   const [rangeName, setRangeName] = useState('');
-  const [rangeMessage, setRangeMessage] = useState('');
-  const [isAdmin, setIsAdmin] = useState(isTauri);
+  const [rangeFeedback, setRangeFeedback] = useState<{ text: string; tone: 'success' | 'error' | 'warning' } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const loadSeq = useRef(0);
 
+  // Respect Admin default period setting when no deep-link query is provided
   useEffect(() => {
     if (isTauri) return;
-    api.verifyAdmin().then((result) => setIsAdmin(result.admin)).catch(() => setIsAdmin(false));
     api.customRanges().then(setSavedRanges).catch(() => setSavedRanges([]));
+    if (!bootPeriod && !bootRange) {
+      api.publicSettings().then((s) => {
+        if (s.summaryDefaultPeriod && PERIODS.some((p) => p.value === s.summaryDefaultPeriod)) {
+          setPeriod(s.summaryDefaultPeriod as CardPeriod);
+        }
+      }).catch(() => { /* ignore */ });
+    }
   }, []);
 
-  // 筛选写回 hash：任意组合都能直接复制分享；避免覆盖 #/admin / #/share/* 等独立路由
+  // Sync filter state back to hash cleanly
   useEffect(() => {
     if (isStandaloneHash(window.location.hash)) return;
     const curPage = hashParts().page;
@@ -637,54 +494,65 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
     }
   }, [base, period, anchor, rangeSel]);
 
+  // Fetch only the active tab's data with race-condition sequence protection
   const load = useCallback(async (silent = false) => {
+    const seq = ++loadSeq.current;
     if (!silent) setLoading(true);
     try {
       const custom = base === 'range';
-      const [cardData, boardData, rows] = await Promise.all([
-        custom ? api.cardsRange(rangeSel.start, rangeSel.end) : api.cards(period, period === 'total' ? undefined : anchor),
-        api.leaderboard(period, groupId || null, mode, custom
-          ? { startDay: rangeSel.start, endDay: rangeSel.end }
-          : period === 'total' ? {} : { anchor }),
-        api.summary(300),
-      ]);
-      setCards(cardData);
-      setBoard(boardData);
-      setRecent(rows);
-      setError('');
-    } catch (e) { setError(errText(e)); }
-    finally { if (!silent) setLoading(false); }
-  }, [base, period, anchor, rangeSel, groupId, mode, refreshKey]);
+      if (tab === 'cards') {
+        const cardData = custom
+          ? await api.cardsRange(rangeSel.start, rangeSel.end)
+          : await api.cards(period, period === 'total' ? undefined : anchor);
+        if (seq === loadSeq.current) setCards(cardData);
+      } else if (tab === 'rank') {
+        const boardData = await api.leaderboard(
+          period,
+          groupId || null,
+          mode,
+          custom ? { startDay: rangeSel.start, endDay: rangeSel.end } : period === 'total' ? {} : { anchor },
+        );
+        if (seq === loadSeq.current) setBoard(boardData);
+      } else {
+        const rows = await api.summary(300);
+        if (seq === loadSeq.current) setRecent(rows);
+      }
+      if (seq === loadSeq.current) setError('');
+    } catch (e) {
+      if (seq === loadSeq.current) setError(errText(e));
+    } finally {
+      if (seq === loadSeq.current && !silent) setLoading(false);
+    }
+  }, [tab, base, period, anchor, rangeSel, groupId, mode, refreshKey]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    const timer = setInterval(() => load(true), 60000);
+    const timer = setInterval(() => { if (!document.hidden) void load(true); }, 60000);
     return () => clearInterval(timer);
   }, [load]);
 
   const groupOf = useMemo(() => {
     const map = new Map<string, string | null>();
-    for (const user of users) map.set(user.id, user.groupId ?? null);
+    for (const u of users) map.set(u.id, u.groupId ?? null);
     return map;
   }, [users]);
 
   const shownCards = useMemo(() => {
     if (!cards) return null;
     let list = cards.cards;
-    if (groupId) list = list.filter((card) => groupOf.get(card.userId) === groupId);
-    if (memberId) list = list.filter((card) => card.userId === memberId);
-    const primaryOf = (card: SummaryCards['cards'][number]) =>
-      PLATFORM_ORDER.reduce((sum, p) => sum + cellValue(card.cells[p], mode, 'cur'), 0);
+    if (groupId) list = list.filter((c) => groupOf.get(c.userId) === groupId);
+    if (memberId) list = list.filter((c) => c.userId === memberId);
+    const primaryOf = (c: SummaryCards['cards'][number]) =>
+      PLATFORM_ORDER.reduce((sum, p) => sum + countCellValue(c.cells[p], mode, 'cur'), 0);
     const sorted = list.slice();
-    if (sortBy === 'name') sorted.sort((a, b) => a.userName.localeCompare(b.userName, 'zh-CN'));
-    else sorted.sort((a, b) => primaryOf(b) - primaryOf(a) || b.totalCur - a.totalCur || a.userName.localeCompare(b.userName, 'zh-CN'));
+    if (sortBy === 'name') sorted.sort((a, b) => a.userName.localeCompare(b.userName, locale));
+    else sorted.sort((a, b) => primaryOf(b) - primaryOf(a) || b.totalCur - a.totalCur || a.userName.localeCompare(b.userName, locale));
     return { ...cards, cards: sorted };
-  }, [cards, groupId, memberId, sortBy, groupOf, mode]);
+  }, [cards, groupId, memberId, sortBy, groupOf, mode, locale]);
 
   const shownBoard = useMemo(() => {
     if (!board) return null;
-    if (!memberId) return board;
-    return { ...board, rows: board.rows.filter((r) => r.userId === memberId) };
+    return memberId ? { ...board, rows: board.rows.filter((r) => r.userId === memberId) } : board;
   }, [board, memberId]);
 
   const shownRecent = useMemo(() => {
@@ -694,301 +562,1390 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
     return list;
   }, [recent, groupId, memberId, groupOf]);
 
-  const memberOptions = useMemo(
-    () => users.filter((user) => !groupId || user.groupId === groupId),
-    [users, groupId],
-  );
+  const memberOptions = useMemo(() => users.filter((u) => !groupId || u.groupId === groupId), [users, groupId]);
 
-  const applyPeriod = (next: CardPeriod) => {
-    setBase('period');
-    setPeriod(next);
-    if (next !== 'total') setAnchor(today());
-  };
   const applyRange = (next: InsightRange) => {
     setBase('range');
     setRangeSel(next);
     setDraftStart(next.start);
     setDraftEnd(next.end);
-    setRangeMessage('');
-  };
-  const saveRange = async (isDefault: boolean) => {
-    if (!isDayStr(draftStart) || !isDayStr(draftEnd) || draftStart > draftEnd) return;
-    try {
-      const row = await adminApi.saveCustomRange({ id: null, name: rangeName.trim() || `${draftStart} — ${draftEnd}`, start_day: draftStart, end_day: draftEnd, is_default: isDefault });
-      setSavedRanges((current) => [...current.filter((item) => item.id !== row.id), row]);
-      setRangeName('');
-      setRangeMessage(isDefault ? '区间已保存并设为全站默认' : '区间已保存');
-    } catch (e) { setRangeMessage(errText(e)); }
-  };
-  const removeRange = async (id: string) => {
-    try { setSavedRanges(await adminApi.deleteCustomRange(id)); setRangeMessage('已删除保存区间'); }
-    catch (e) { setRangeMessage(errText(e)); }
+    setRangeFeedback(null);
   };
 
-  const modeInfo = COUNT_MODES.find((m) => m.value === mode);
+  const saveRange = async (isDefault: boolean) => {
+    if (!isDayStr(draftStart) || !isDayStr(draftEnd) || draftStart > draftEnd) {
+      setRangeFeedback({ text: t('common.invalidDateRange'), tone: 'warning' });
+      return;
+    }
+    try {
+      const row = await adminApi.saveCustomRange({
+        id: null,
+        name: rangeName.trim() || `${draftStart} — ${draftEnd}`,
+        start_day: draftStart,
+        end_day: draftEnd,
+        is_default: isDefault,
+      });
+      setSavedRanges((curr) => [...curr.filter((item) => item.id !== row.id), row]);
+      setRangeName('');
+      showToast(t(isDefault ? 'range.savedDefault' : 'range.saved'), { tone: 'success' });
+      setRangeFeedback(null);
+    } catch (e) {
+      setRangeFeedback({ text: errText(e), tone: 'error' });
+    }
+  };
+
+  const removeRange = async (row: CustomRange) => {
+    const ok = await confirm({
+      title: t('range.deleteConfirmTitle'),
+      description: t('range.deleteConfirmDesc', { name: row.name }),
+      confirmLabel: t('common.delete'),
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      setSavedRanges(await adminApi.deleteCustomRange(row.id));
+      showToast(t('range.deleted'), { tone: 'success' });
+    } catch (e) {
+      setRangeFeedback({ text: errText(e), tone: 'error' });
+    }
+  };
+
   const statsRange = cards?.ranges.cur ?? null;
   const atCurrent = !cards || cards.ranges.cur?.[1] === today();
-  const mainTotal = shownCards ? shownCards.cards.reduce((sum, card) => sum + PLATFORM_ORDER.reduce((acc, p) => acc + cellValue(card.cells[p], mode, 'cur'), 0), 0) : 0;
-  const subTotal = shownCards && mode === 'both' ? shownCards.cards.reduce((sum, card) => sum + card.totalCur, 0) : undefined;
-  const activeUsers = shownCards ? shownCards.cards.filter((card) => PLATFORM_ORDER.some((p) => (card.cells[p]?.cur ?? 0) > 0)).length : 0;
+  const mainTotal = shownCards
+    ? shownCards.cards.reduce((sum, c) => sum + PLATFORM_ORDER.reduce((acc, p) => acc + countCellValue(c.cells[p], mode, 'cur'), 0), 0)
+    : 0;
+  const subTotal = shownCards && mode === 'both' ? shownCards.cards.reduce((sum, c) => sum + c.totalCur, 0) : undefined;
+  const activeUsers = shownCards ? shownCards.cards.filter((c) => PLATFORM_ORDER.some((p) => (c.cells[p]?.cur ?? 0) > 0)).length : 0;
   const dayCount = statsRange ? customDays(statsRange[0], statsRange[1]) : null;
-  const savedHit = savedRanges.find((row) => row.start_day === rangeSel.start && row.end_day === rangeSel.end)?.id || '';
+  const savedHit = savedRanges.find((r) => r.start_day === rangeSel.start && r.end_day === rangeSel.end)?.id || '';
 
-  return <>
-    <header className="topbar">
-      <div><small>INSIGHTS · ALL USERS · UTC+8</small><h1>进度总览</h1>
-        <p>周期进度、区间进度、排行榜与最近提交合并在一页；点击任意用户直接展开其全部提交。</p></div>
-      <div className="topbar-actions">
-        {!isTauri && <CountModeSwitch mode={mode} onChange={setMode} />}
-        <button className="primary" onClick={() => setRefreshKey((value) => value + 1)} disabled={loading}><RefreshCw size={16} className={loading ? 'spin' : ''} />刷新</button>
-      </div>
-    </header>
-    {error && <div className="warning"><AlertTriangle size={16} />{error}</div>}
-
-    <section className="panel insight-filters">
-      <ProgressRangeControls base={base} period={period} anchor={anchor} rangeSel={rangeSel} draftStart={draftStart} draftEnd={draftEnd} rangeLabel={cards ? rangeLine(cards) : undefined} atCurrent={atCurrent} onPeriod={applyPeriod} onAnchor={setAnchor} onRange={applyRange} onDraftStart={setDraftStart} onDraftEnd={setDraftEnd} onInvalid={setRangeMessage} />
-      <div className="insight-filter-block">
-        <div className="insight-filter-head">
-          <span className="insight-filter-label">3 · 范围与口径</span>
+  return (
+    <div className="flex flex-col gap-4 min-w-0">
+      <header className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
+        <div className="flex min-w-0 flex-col gap-1 sm:flex-1 sm:basis-[220px]">
+          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
+            {t('insights.eyebrow')}
+          </span>
+          <h1 className="text-2xl font-bold leading-tight text-foreground">{t('insights.title')}</h1>
+          <p className="text-sm text-muted-foreground">{t('insights.desc')}</p>
         </div>
-        <div className="insight-filter-line scope-line">
-          <label>分组<Select ariaLabel="按分组筛选" value={groupId} onValueChange={(value) => { setGroupId(value); setMemberId(''); }} options={[{ value: '', label: '全部分组' }, ...groups.map((g) => ({ value: g.id, label: g.name }))]} /></label>
-          <label>成员<Select ariaLabel="按成员筛选" value={memberId} onValueChange={setMemberId} options={[{ value: '', label: '全部成员' }, ...memberOptions.map((user) => ({ value: user.id, label: user.name }))]} /></label>
-          <label>排序<Select ariaLabel="卡片排序方式" value={sortBy} onValueChange={(value) => setSortBy(value === 'name' ? 'name' : 'total')} options={[{ value: 'total', label: '按题数' }, { value: 'name', label: '按姓名' }]} /></label>
-          {savedRanges.length > 0 && <label>已保存区间<Select ariaLabel="已保存的自定义区间" value={savedHit} onValueChange={(id) => { const row = savedRanges.find((item) => item.id === id); if (row) applyRange({ key: 'saved', start: row.start_day, end: row.end_day }); }} options={[{ value: '', label: '选择保存区间…' }, ...savedRanges.map((row) => ({ value: row.id, label: row.name + (row.is_default ? ' · 默认' : '') }))]} /></label>}
-          {!isTauri && isAdmin && <div className="saved-range-editor"><input aria-label="保存区间名称" placeholder="保存名称" value={rangeName} onChange={(event) => setRangeName(event.target.value)} /><button className="btn-ghost" onClick={() => saveRange(false)}>保存区间</button><button className="btn-ghost" onClick={() => saveRange(true)}>收藏为默认</button></div>}
-          <span className="toolbar-note">日期统计基准：UTC+8</span>
+        <div className="flex flex-wrap items-center gap-2">
+          {!isTauri && <CountModeSwitch mode={mode} onChange={setMode} compact />}
+          <Button variant="default" size="sm" loading={loading} onClick={() => setRefreshKey((v) => v + 1)}>
+            <RefreshIcon size={14} trigger="parent" />
+            <span>{t('insights.refreshAll')}</span>
+          </Button>
         </div>
-        {rangeMessage && <div className="account-json-msg">{rangeMessage}</div>}
-        {isAdmin && savedRanges.length > 0 && <div className="saved-range-manage">{savedRanges.map((row) => <span key={row.id}>{row.name} {row.is_default ? '· 默认收藏' : ''}<button className="inline-action" title={`删除 ${row.name}`} onClick={() => removeRange(row.id)}>删除</button></span>)}</div>}
-      </div>
-    </section>
+      </header>
 
-    <div className="insight-tabs">
-      <div className="segmented seg-inline">{INSIGHT_TABS.map((item) => <button key={item.value} className={tab === item.value ? 'active' : ''} onClick={() => setTab(item.value)}>{item.label}</button>)}</div>
-      <span className="insight-range-note">{cards ? rangeLine(cards) : '读取中…'} · {modeInfo?.note}</span>
+      {error && <InlineNotice tone="error">{error}</InlineNotice>}
+
+      {/* Filters */}
+      <Card>
+        <ProgressRangeControls
+          base={base}
+          period={period}
+          anchor={anchor}
+          rangeSel={rangeSel}
+          draftStart={draftStart}
+          draftEnd={draftEnd}
+          atCurrent={atCurrent}
+          onPeriod={(next) => { setBase('period'); setPeriod(next); if (next !== 'total') setAnchor(today()); }}
+          onAnchor={setAnchor}
+          onRange={applyRange}
+          onDraftStart={setDraftStart}
+          onDraftEnd={setDraftEnd}
+          onInvalid={(msg) => setRangeFeedback({ text: msg, tone: 'warning' })}
+        />
+
+        <div className="grid gap-3 border-t border-border-soft pt-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Field label={t('insights.groupFilter')}>
+            <Select
+              size="sm"
+              ariaLabel={t('insights.groupFilter')}
+              value={groupId}
+              onValueChange={(v) => { setGroupId(v); setMemberId(''); }}
+              options={[{ value: '', label: t('insights.allGroups') }, ...groups.map((g) => ({ value: g.id, label: g.name }))]}
+            />
+          </Field>
+          <Field label={t('feed.filterUser')}>
+            <Select
+              size="sm"
+              ariaLabel={t('feed.filterUser')}
+              value={memberId}
+              onValueChange={setMemberId}
+              options={[{ value: '', label: t('feed.allUsers') }, ...memberOptions.map((u) => ({ value: u.id, label: u.name }))]}
+            />
+          </Field>
+          <Field label={t('insights.sort.label')}>
+            <Select
+              size="sm"
+              ariaLabel={t('insights.sort.label')}
+              value={sortBy}
+              onValueChange={(v) => setSortBy(v === 'name' ? 'name' : 'total')}
+              options={[
+                { value: 'total', label: t('insights.sort.total') },
+                { value: 'name', label: t('insights.sort.name') },
+              ]}
+            />
+          </Field>
+          {savedRanges.length > 0 && (
+            <Field label={t('insights.savedRanges')}>
+              <Select
+                size="sm"
+                ariaLabel={t('insights.savedRanges')}
+                value={savedHit}
+                onValueChange={(id) => {
+                  const row = savedRanges.find((r) => r.id === id);
+                  if (row) applyRange({ key: 'saved', start: row.start_day, end: row.end_day });
+                }}
+                options={[
+                  { value: '', label: '—' },
+                  ...savedRanges.map((r) => ({ value: r.id, label: r.name })),
+                ]}
+              />
+            </Field>
+          )}
+        </div>
+
+        {!isTauri && isAdmin && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-border-soft pt-3">
+            <Input
+              placeholder={t('range.savedNamePlaceholder')}
+              value={rangeName}
+              onChange={(e) => setRangeName(e.target.value)}
+              className="h-8 max-w-[220px] text-xs"
+            />
+            <Button variant="secondary" size="xs" onClick={() => void saveRange(false)}>
+              {t('range.save')}
+            </Button>
+            <Button variant="ghost" size="xs" onClick={() => void saveRange(true)}>
+              {t('range.saveDefault')}
+            </Button>
+            {savedRanges.map((row) => (
+              <Badge key={row.id} variant="outline" className="gap-1.5 pr-1">
+                <span>{row.name}</span>
+                <button
+                  type="button"
+                  onClick={() => void removeRange(row)}
+                  aria-label={`${t('common.delete')} ${row.name}`}
+                  className="inline-flex h-4 w-4 items-center justify-center rounded-full text-subtle hover:bg-[var(--bad-bg)] hover:text-[var(--bad)] cursor-pointer"
+                >
+                  <TrashIcon size={10} trigger="none" />
+                </button>
+              </Badge>
+            ))}
+          </div>
+        )}
+
+        {rangeFeedback && <InlineNotice tone={rangeFeedback.tone}>{rangeFeedback.text}</InlineNotice>}
+      </Card>
+
+      {/* Main Views with continuous sliding TabsIndicator */}
+      <Tabs value={tab} onValueChange={(v) => setTab(v as InsightTab)}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <TabsList>
+            <TabsTrigger value="cards">{t('insights.tab.cards')}</TabsTrigger>
+            <TabsTrigger value="rank">{t('insights.tab.rank')}</TabsTrigger>
+            <TabsTrigger value="recent">{t('insights.tab.recent')}</TabsTrigger>
+          </TabsList>
+          <span className="text-xs text-subtle">{getCountModeNote(mode, locale)}</span>
+        </div>
+
+        <TabsContent value="cards">
+          <Card>
+            <CardHeader>
+              <CardTitleGroup
+                eyebrow={cards
+                  ? (cards.ranges.cur && !cards.label.includes(cards.ranges.cur[0])
+                      ? `${localizeServerLabel(cards.label, locale)} · ${cards.ranges.cur[0]} ~ ${cards.ranges.cur[1]}`
+                      : localizeServerLabel(cards.label, locale))
+                  : undefined}
+                title={shownCards ? t('insights.totalMembers', { n: shownCards.cards.length }) : t('insights.tab.cards')}
+                description={t('insights.cardHint')}
+              />
+              {shownCards && (
+                <div className="flex flex-wrap items-center gap-3 rounded-[var(--radius-md)] bg-secondary/60 px-3 py-2 font-mono text-xs tabular-nums">
+                  <span>
+                    <strong className="text-foreground"><CountValue value={mainTotal} sub={subTotal} /></strong> {t('common.problemsUnit')}
+                  </span>
+                  <span className="text-subtle">·</span>
+                  <span>
+                    <strong className="text-foreground">{activeUsers}</strong> {t('common.usersUnit')}
+                  </span>
+                  {dayCount != null && (
+                    <>
+                      <span className="text-subtle">·</span>
+                      <span>
+                        <strong className="text-foreground">{dayCount}</strong> {t('common.daysUnit')}
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
+            </CardHeader>
+
+            {loading && !shownCards ? (
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                {[0, 1, 2].map((i) => <Skeleton key={i} className="h-52 w-full rounded-[var(--radius-lg)]" />)}
+              </div>
+            ) : !shownCards?.cards.length ? (
+              <EmptyState icon="inbox" size="md" title={t('insights.emptyCards')} />
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                {shownCards.cards.map((c) => {
+                  const totalMain = PLATFORM_ORDER.reduce((a, p) => a + countCellValue(c.cells[p], mode, 'cur'), 0);
+                  const totalSub = mode === 'both' ? c.totalCur : undefined;
+                  const showPrev = base === 'range' || period !== 'total';
+                  return (
+                    <article
+                      key={c.userId}
+                      className={cn(
+                        'flex flex-col overflow-hidden rounded-[var(--radius-lg)] border bg-card transition-colors',
+                        pick?.id === c.userId ? 'border-[var(--ok)]' : 'border-border hover:border-[var(--line-strong)]',
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setPick({ id: c.userId, name: c.userName })}
+                        className="flex w-full items-center gap-2 border-b border-border-soft p-3 text-left transition-colors hover:bg-secondary/40 cursor-pointer"
+                      >
+                        <UserChip id={c.userId} className="max-w-[44%]">{c.userName}</UserChip>
+                        <span className="min-w-0 flex-1 truncate text-xs text-subtle">{localizeServerLabel(c.groupName, locale)}</span>
+                        <strong className="shrink-0 font-mono text-lg font-bold tabular-nums text-foreground">
+                          <CountValue value={totalMain} sub={totalSub} />
+                        </strong>
+                      </button>
+
+                      <div className="flex flex-col px-3 pb-3 pt-2">
+                        <div className="grid grid-cols-[12px_minmax(0,1fr)_auto_auto] items-center gap-2 pb-1 text-[0.6875rem] font-medium text-subtle">
+                          <span />
+                          <span />
+                          <span className="min-w-[52px] text-right">{localizeServerLabel(shownCards.curLabel, locale)}</span>
+                          {showPrev ? <span className="min-w-[52px] text-right">{localizeServerLabel(shownCards.prevLabel, locale)}</span> : <span />}
+                        </div>
+                        <div className="flex flex-col divide-y divide-dashed divide-border-soft">
+                          {PLATFORM_ORDER.map((p) => {
+                            const cell = c.cells[p];
+                            if (!cell) return null;
+                            const isZero = cell.cur === 0 && cell.prev === 0;
+                            return (
+                              <div
+                                key={p}
+                                className={cn(
+                                  'grid grid-cols-[12px_minmax(0,1fr)_auto_auto] items-center gap-2 py-1.5 text-xs',
+                                  isZero && 'opacity-45',
+                                )}
+                              >
+                                <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />
+                                <span className="truncate font-medium text-foreground">
+                                  {getPlatformName(p, locale)}
+                                  {cell.approx && (
+                                    <span title={t('insights.approxNote')} className="ml-0.5 text-[var(--warn)]">*</span>
+                                  )}
+                                </span>
+                                <span className="min-w-[52px] text-right font-semibold text-foreground">
+                                  <CountValue value={countCellValue(cell, mode, 'cur')} sub={mode === 'both' ? cell.cur : undefined} />
+                                </span>
+                                {showPrev ? (
+                                  <span className="min-w-[52px] text-right text-subtle">
+                                    <CountValue value={countCellValue(cell, mode, 'prev')} sub={mode === 'both' ? cell.prev : undefined} />
+                                  </span>
+                                ) : <span />}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="rank">
+          <Card>
+            <CardHeader>
+              <CardTitleGroup
+                eyebrow={shownBoard ? `${shownBoard.label} · ${getCountModeLabel(mode, locale)}` : undefined}
+                title={shownBoard ? `${t('insights.tab.rank')} · ${formatNumber(shownBoard.rows.length)}` : t('insights.tab.rank')}
+              />
+            </CardHeader>
+            {loading && !shownBoard ? (
+              <Skeleton className="h-64 w-full" />
+            ) : shownBoard ? (
+              <LeaderboardList
+                rows={shownBoard.rows}
+                mode={mode}
+                previousLabel={shownBoard.period === 'total' ? null : shownBoard.prevLabel}
+                onPick={setPick}
+                getCell={countCellValue}
+              />
+            ) : null}
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="recent">
+          <Card>
+            <CardHeader>
+              <CardTitleGroup
+                eyebrow={`RECENT · ${shownRecent.length}`}
+                title={t('insights.tab.recent')}
+                description={t('insights.recentLimitNote', { n: 300 })}
+              />
+            </CardHeader>
+            {loading && !shownRecent.length ? (
+              <Skeleton className="h-64 w-full" />
+            ) : !shownRecent.length ? (
+              <EmptyState icon="inbox" size="md" title={t('insights.emptyRecent')} />
+            ) : (
+              <div className="flex flex-col divide-y divide-border-soft">
+                {shownRecent.map((x) => {
+                  const row = (
+                    <>
+                      <time className="hidden sm:inline w-[124px] shrink-0 font-mono text-[0.6875rem] tabular-nums text-subtle">
+                        {formatDateTime(x.epoch_second)}
+                      </time>
+                      <UserChip id={x.userId} className="max-w-[120px] shrink-0">{x.userName}</UserChip>
+                      <PlatformBadge platform={x.platform} />
+                      <div className="min-w-0 flex-1">
+                        <ProblemTitle problemId={x.problem_id} problemName={x.problem_name} />
+                      </div>
+                      <span className="hidden md:inline shrink-0 font-mono text-[0.6875rem] text-subtle">
+                        {x.language}{x.difficulty ? ` · ${x.difficulty}` : ''}
+                      </span>
+                    </>
+                  );
+                  return x.problem_url ? (
+                    <a
+                      key={`${x.userId}-${x.platform}-${x.submission_id}`}
+                      href={x.problem_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex min-h-11 items-center gap-3 rounded-[var(--radius-sm)] px-2 py-2 hover:bg-secondary/50 transition-colors"
+                    >
+                      {row}
+                    </a>
+                  ) : (
+                    <div
+                      key={`${x.userId}-${x.platform}-${x.submission_id}`}
+                      className="flex min-h-11 items-center gap-3 px-2 py-2"
+                    >
+                      {row}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      {pick && <UserDetailModal userId={pick.id} userName={pick.name} initialMode={mode} onClose={() => setPick(null)} />}
     </div>
-
-    {pick && <UserDetailModal userId={pick.id} userName={pick.name} initialMode={mode} onClose={() => setPick(null)} />}
-
-    {tab === 'cards' && <section className="panel sum-cards-panel">
-      <div className="panel-head"><div><small>PER-USER CARDS{cards ? ` · ${cards.label}` : ''}</small><h2>用户做题卡片{shownCards ? ` · ${shownCards.cards.length} 人` : ''}</h2><p>点击卡片打开详情弹窗：做题曲线与最近 180 天的全部提交明细（含未通过），点击曲线某天可跳转并高亮该日</p></div></div>
-      {shownCards && <div className="custom-summary">
-        <span>区间合计<strong><CountNum value={mainTotal} sub={subTotal} /></strong>题</span>
-        <span>参与用户<strong>{activeUsers}</strong>人</span>
-        <span>统计天数<strong>{dayCount ?? '全部'}</strong>{dayCount ? ' 天' : ''}</span>
-      </div>}
-      {!shownCards?.cards.length && !loading && <div className="empty">当前筛选下没有数据。</div>}
-      {shownCards && <UserCards data={shownCards} mode={mode} showPrev={base === 'range' || period !== 'total'} selectedUserId={pick?.id} onPick={setPick} />}
-    </section>}
-
-    {tab === 'rank' && <section className="panel">
-      <div className="panel-head"><div><small>{shownBoard?.label || ''} · {modeInfo?.label}</small><h2>排名{shownBoard ? ` · ${shownBoard.rows.length} 人` : ''}</h2><p>{shownBoard ? `统计区间 ${shownBoard.ranges.cur?.[0] ?? '全部历史'} ~ ${shownBoard.ranges.cur?.[1] ?? ''} · 基准 UTC+8` : ''}</p></div></div>
-      {shownBoard && <LeaderTable data={shownBoard} mode={mode} onPick={setPick} />}
-      {shownBoard && !shownBoard.rows.length && <div className="empty">当前筛选下没有用户。</div>}
-    </section>}
-
-    {tab === 'recent' && <section className="panel">
-      <div className="panel-head"><div><small>RECENT SUBMISSIONS · {shownRecent.length}</small><h2>最近提交{groupId || memberId ? '（已按范围筛选）' : '（全部用户）'}</h2></div></div>
-      {!shownRecent.length && !loading && <div className="empty">当前筛选下还没有任何提交记录。</div>}
-      <div className="summary-list">
-        {shownRecent.map((x) => {
-          const title = x.problem_id || x.problem_name;
-          const showSub = !!x.problem_id && !!x.problem_name && x.problem_id !== x.problem_name;
-          return (
-            <a href={x.problem_url || '#'} target={x.problem_url ? '_blank' : undefined} rel="noreferrer" key={`${x.userId}-${x.platform}-${x.submission_id}`}>
-              <small className="summary-time">{formatDateTime(x.epoch_second)}</small>
-              <UserChip id={x.userId}>{x.userName}</UserChip>
-              <PlatformBadge platform={x.platform} />
-              <div><strong>{title}</strong>{showSub && <span>{x.problem_name}</span>}</div>
-              <small>{x.language}{x.difficulty ? ` · ${x.difficulty}` : ''}</small>
-            </a>
-          );
-        })}
-      </div>
-    </section>}
-  </>;
+  );
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Personal Dashboard / Single Platform Page
+// ─────────────────────────────────────────────────────────────────────────────
+
+function DashboardPage({
+  platform,
+  timeKind,
+  setTimeKind,
+  year,
+  setYear,
+  customStart,
+  setCustomStart,
+  customEnd,
+  setCustomEnd,
+  range,
+  metric,
+  setMetric,
+  snapshot,
+  loading,
+  syncing,
+  syncProgress,
+  onSync,
+  onDay,
+  onPlatform,
+  userName,
+  userId,
+}: {
+  platform: Platform | null;
+  timeKind: TimeKind;
+  setTimeKind: (k: TimeKind) => void;
+  year: number;
+  setYear: (y: number) => void;
+  customStart: string;
+  setCustomStart: (v: string) => void;
+  customEnd: string;
+  setCustomEnd: (v: string) => void;
+  range: { start: string; end: string };
+  metric: Metric;
+  setMetric: (m: Metric) => void;
+  snapshot: Snapshot;
+  loading: boolean;
+  syncing: string | null;
+  syncProgress: { done: number; total: number; added: number; failed: number } | null;
+  onSync: () => void;
+  onDay: (day: string) => void;
+  onPlatform: (p: Platform) => void;
+  userName: string;
+  userId: string;
+}) {
+  const { t, locale, formatNumber } = useI18n();
+  const title = platform ? getPlatformName(platform, locale) : t('dash.overviewTitle', { name: userName || '—' });
+  const years = Array.from({ length: currentYear() - 2009 }, (_, i) => currentYear() - i);
+
+  return (
+    <div className="flex flex-col gap-4 min-w-0">
+      <header className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
+        <div className="flex min-w-0 flex-col gap-1 sm:flex-1 sm:basis-[220px]">
+          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
+            {t(platform ? 'dash.platformEyebrow' : 'dash.overviewEyebrow')}
+          </span>
+          <h1 className="text-2xl font-bold leading-tight text-foreground">{title}</h1>
+        </div>
+        <Button variant="default" size="sm" loading={!!syncing} onClick={onSync}>
+          <RefreshIcon size={14} trigger="parent" />
+          <span>{syncProgress ? `${syncProgress.done}/${syncProgress.total}` : t(platform ? 'dash.syncInc' : 'dash.syncAll')}</span>
+        </Button>
+      </header>
+
+      {syncProgress && (
+        <Card className="gap-2 bg-surface">
+          <div className="flex items-center justify-between text-xs font-mono tabular-nums">
+            <strong>{t('dash.syncProgress', { done: syncProgress.done, total: syncProgress.total })}</strong>
+            <span className="text-muted-foreground">+{syncProgress.added} · {syncProgress.failed} err</span>
+          </div>
+          <Progress value={syncProgress.done} max={syncProgress.total} />
+        </Card>
+      )}
+
+      <Card>
+        <div className="flex flex-wrap items-end gap-4">
+          <div className="flex flex-col gap-2">
+            <span className="text-xs font-medium text-muted-foreground">{t('dash.timeRange')}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <Segmented
+                size="sm"
+                value={timeKind}
+                onValueChange={(v) => setTimeKind(v as TimeKind)}
+                options={[
+                  { value: 'until', label: t('dash.time.until') },
+                  { value: 'year', label: t('dash.time.year') },
+                  { value: 'custom', label: t('dash.time.custom') },
+                ]}
+              />
+              {timeKind === 'year' && (
+                <div className="flex items-center gap-1">
+                  <Button variant="outline" size="icon-sm" disabled={year <= 2010} onClick={() => setYear(year - 1)} aria-label={t('period.prev')}>
+                    <ChevronLeftIcon size={14} trigger="parent" />
+                  </Button>
+                  <div className="w-24">
+                    <Select size="sm" value={String(year)} onValueChange={(v) => setYear(Number(v))} options={years.map((y) => ({ value: String(y), label: String(y) }))} />
+                  </div>
+                  <Button variant="outline" size="icon-sm" disabled={year >= currentYear()} onClick={() => setYear(year + 1)} aria-label={t('period.next')}>
+                    <ChevronRightIcon size={14} trigger="parent" />
+                  </Button>
+                </div>
+              )}
+              {timeKind === 'custom' && (
+                <div className="flex items-center gap-2">
+                  <Input type="date" value={customStart} onChange={(e) => setCustomStart(e.target.value)} className="h-8 w-36 font-mono text-xs" />
+                  <span className="text-subtle">—</span>
+                  <Input type="date" value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} className="h-8 w-36 font-mono text-xs" />
+                </div>
+              )}
+            </div>
+          </div>
+
+          <Field label={t('cmp.metric')} className="w-44">
+            <Select
+              size="sm"
+              ariaLabel="Activity metric"
+              value={metric}
+              onValueChange={(v) => setMetric(v as Metric)}
+              options={METRICS.map((m) => ({ value: m.value, label: getMetricLabel(m.value, locale) }))}
+            />
+          </Field>
+        </div>
+      </Card>
+
+      {!snapshot.metric_available && <InlineNotice tone="warning">{t('dash.metricUnavailable')}</InlineNotice>}
+      {snapshot.warnings.map((w) => <InlineNotice key={w} tone="warning">{w}</InlineNotice>)}
+
+      <div className="flex flex-col gap-2">
+        <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">{t('dash.career')}</span>
+        <StatCards stats={snapshot.career} />
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
+          {range.start} — {range.end}
+        </span>
+        <StatCards stats={snapshot.stats} />
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitleGroup eyebrow={`${range.start} — ${range.end}`} title={t('dash.heatmapTitle')} description={t('dash.heatmapRange')} />
+          {loading && <span className="text-xs text-subtle">{t('common.loading')}</span>}
+        </CardHeader>
+        <Heatmap startDay={range.start} endDay={range.end} daily={snapshot.daily} onDay={onDay} />
+      </Card>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader><CardTitleGroup eyebrow="PLATFORMS" title={t('dash.platforms')} /></CardHeader>
+          <PlatformSummaryList rows={snapshot.platforms} onSelect={onPlatform} />
+        </Card>
+        <Card>
+          <CardHeader><CardTitleGroup eyebrow="DIFFICULTY" title={t('dash.difficulty')} /></CardHeader>
+          <DifficultyDistribution data={snapshot.difficulty} showSummary />
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader><CardTitleGroup eyebrow="RECENT" title={t('dash.recent')} /></CardHeader>
+        {!snapshot.recent.length ? (
+          <EmptyState icon="inbox" size="sm" title={t('dash.recentEmpty')} />
+        ) : (
+          <div className="flex flex-col divide-y divide-border-soft">
+            {snapshot.recent.map((item) => {
+              const inner = (
+                <>
+                  <PlatformBadge platform={item.platform} />
+                  <div className="min-w-0 flex-1">
+                    <ProblemTitle problemId={item.problem_id} problemName={item.problem_name} />
+                  </div>
+                  <span className="shrink-0 font-mono text-[0.6875rem] tabular-nums text-subtle">
+                    {new Date(item.epoch_second * 1000).toLocaleDateString(locale)}
+                    {item.difficulty ? ` · ${item.difficulty}` : ''}
+                  </span>
+                </>
+              );
+              return item.problem_url ? (
+                <a
+                  key={`${item.platform}-${item.submission_id}`}
+                  href={item.problem_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex min-h-10 items-center gap-3 rounded-[var(--radius-sm)] px-2 py-2 hover:bg-secondary/50 transition-colors"
+                >
+                  {inner}
+                </a>
+              ) : (
+                <div key={`${item.platform}-${item.submission_id}`} className="flex min-h-10 items-center gap-3 px-2 py-2">
+                  {inner}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+
+      <RatingPanel userId={userId} lockPlatform={platform} formatNumber={formatNumber} />
+    </div>
+  );
+}
+
+/** Shared Rating Curve panel (now renders chart on both Overview and single-platform pages!) */
+function RatingPanel({
+  userId,
+  lockPlatform,
+  formatNumber,
+}: {
+  userId: string;
+  lockPlatform?: Platform | null;
+  formatNumber: (n: number) => string;
+}) {
+  const { t, locale } = useI18n();
+  const [data, setData] = useState<RatingData | null>(null);
+  const [selected, setSelected] = useState<Platform | undefined>(undefined);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    if (!userId) return;
+    api.ratings(userId)
+      .then((d) => { if (alive) setData(d); })
+      .catch(() => { if (alive) setData(null); });
+    return () => { alive = false; };
+  }, [userId]);
+
+  const platforms = useMemo(() => {
+    if (!data) return [];
+    if (lockPlatform) {
+      return data.latest[lockPlatform] || data.rows.some((r) => r.platform === lockPlatform) ? [lockPlatform] : [];
+    }
+    return (Object.keys(data.latest) as Platform[]).filter((p) => data.rows.filter((r) => r.platform === p).length >= 2);
+  }, [data, lockPlatform]);
+
+  if (!data || !platforms.length) return null;
+  const activePlatform = lockPlatform || (selected && platforms.includes(selected) ? selected : platforms[0]);
+  const rows = data.rows.filter((r) => r.platform === activePlatform && r.new_rating != null && r.new_rating > 0);
+  const latest = data.latest[activePlatform];
+  const latestTone = activePlatform === 'atcoder' ? (latest?.tone ?? ratingTone('atcoder', latest?.rating, locale)) : null;
+  const color = latestTone?.color ?? PLATFORM_META[activePlatform].accent;
+  const delta = rows.length >= 2 ? rows[rows.length - 1].new_rating! - rows[rows.length - 2].new_rating! : null;
+
+  const W = 640;
+  const H = 192;
+  const PAD_X = 48;
+  const PAD_Y = 24;
+  const min = rows.length ? Math.min(...rows.map((r) => r.new_rating!)) - 60 : 0;
+  const max = rows.length ? Math.max(...rows.map((r) => r.new_rating!)) + 60 : 100;
+  const x = (i: number) => PAD_X + (i / Math.max(1, rows.length - 1)) * (W - PAD_X * 2);
+  const y = (v: number) => PAD_Y + (1 - (v - min) / Math.max(1, max - min)) * (H - PAD_Y * 2);
+  const pts = rows.map((r, i) => `${x(i)},${y(r.new_rating!)}`).join(' ');
+  const hp = hoverIdx != null && hoverIdx < rows.length ? rows[hoverIdx] : null;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitleGroup eyebrow={`RATING · ${getPlatformName(activePlatform, locale)}`} title={t('dash.rating')} />
+        <div className="flex flex-wrap items-center gap-2">
+          {!lockPlatform && platforms.length > 1 && (
+            <Segmented
+              size="sm"
+              value={activePlatform}
+              onValueChange={(v) => { setSelected(v as Platform); setHoverIdx(null); }}
+              options={platforms.map((p) => ({ value: p, label: PLATFORM_META[p].short }))}
+            />
+          )}
+          {latest && (
+            <Badge
+              variant="outline"
+              className="gap-1.5 font-mono text-xs font-bold tabular-nums"
+              style={{ borderColor: color, color: latestTone ? latestTone.color : PLATFORM_META[activePlatform].inkVar }}
+            >
+              <span>{latest.rating && latest.rating > 0 ? formatNumber(latest.rating) : t('dash.ratingUnrated')}</span>
+              {latestTone && <span className="text-[0.6875rem]">{latestTone.label}</span>}
+              {delta != null && (
+                <span className={delta >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}>
+                  {delta >= 0 ? `+${delta}` : delta}
+                </span>
+              )}
+            </Badge>
+          )}
+        </div>
+      </CardHeader>
+
+      {!rows.length ? (
+        <EmptyState icon="chart" size="sm" title={t('dash.ratingEmpty')} />
+      ) : (
+        <div className="relative" onMouseLeave={() => setHoverIdx(null)}>
+          {hp && hoverIdx != null && (
+            <div
+              className="pointer-events-none absolute top-0 z-10 flex -translate-x-1/2 flex-col gap-0.5 rounded-[var(--radius-sm)] border border-border bg-popover p-2 text-xs shadow-[var(--shadow-md)]"
+              style={{ left: `${Math.min(82, Math.max(18, (x(hoverIdx) / W) * 100))}%` }}
+            >
+              <strong className="max-w-[220px] truncate text-foreground">{hp.contest_name}</strong>
+              <span className="font-mono tabular-nums text-muted-foreground">
+                {hp.old_rating ?? '—'} → <strong className="text-foreground">{hp.new_rating ?? '—'}</strong>
+              </span>
+              <span className="font-mono text-[0.6875rem] text-subtle">
+                {new Date(hp.epoch_second * 1000).toLocaleDateString(locale)}
+                {hp.rank != null ? ` · ${t('dash.ratingRank', { n: hp.rank })}` : ''}
+              </span>
+            </div>
+          )}
+          <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full">
+            {[0, 0.25, 0.5, 0.75, 1].map((f) => (
+              <g key={f}>
+                <line x1={PAD_X} x2={W - PAD_X} y1={PAD_Y + f * (H - PAD_Y * 2)} y2={PAD_Y + f * (H - PAD_Y * 2)} stroke="var(--line-soft)" strokeWidth="1" />
+                <text x={PAD_X - 8} y={PAD_Y + f * (H - PAD_Y * 2) + 4} textAnchor="end" fill="var(--faint)" fontSize="11" fontFamily="var(--font-mono)">
+                  {Math.round(max - f * (max - min))}
+                </text>
+              </g>
+            ))}
+            <polyline points={pts} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+            {rows.map((r, i) => (
+              <circle
+                key={`${r.platform}-${r.epoch_second}-${i}`}
+                cx={x(i)}
+                cy={y(r.new_rating!)}
+                r={hoverIdx === i ? 5 : 3.2}
+                tabIndex={0}
+                fill={ratingTone(activePlatform, r.new_rating, locale)?.color ?? color}
+                style={{ cursor: 'pointer', outline: 'none' }}
+                onMouseEnter={() => setHoverIdx(i)}
+                onFocus={() => setHoverIdx(i)}
+              />
+            ))}
+          </svg>
+        </div>
+      )}
+
+      {lockPlatform && rows.length > 0 && (
+        <div className="flex flex-col divide-y divide-border-soft border-t border-border-soft pt-2">
+          {rows.slice(-8).reverse().map((row, i) => (
+            <div key={`${row.platform}-${row.epoch_second}-${i}`} className="flex items-center gap-3 py-2 text-xs">
+              <span className="min-w-0 flex-1 truncate text-foreground">{row.contest_name}</span>
+              <strong
+                className="font-mono font-semibold tabular-nums"
+                style={{ color: activePlatform === 'atcoder' ? ratingTone('atcoder', row.new_rating, locale)?.color : undefined }}
+              >
+                {row.new_rating}
+              </strong>
+              <span className="shrink-0 font-mono text-[0.6875rem] text-subtle">
+                {new Date(row.epoch_second * 1000).toLocaleDateString(locale)}
+                {row.performance != null ? ` · ${t('dash.ratingPerf', { n: row.performance })}` : ''}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Team Feed
+// ─────────────────────────────────────────────────────────────────────────────
+
+function TeamFeedPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[] }) {
+  const { t, formatDateTime } = useI18n();
+  const [items, setItems] = useState<TeamFeedItem[]>([]);
+  const [groupId, setGroupId] = useState('');
+  const [userId, setUserId] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const seqRef = useRef(0);
+
+  const load = useCallback(async (silent = false) => {
+    const seq = ++seqRef.current;
+    if (!silent) setLoading(true);
+    try {
+      const list = await api.teamFeed(200, userId || null, groupId || null);
+      if (seq === seqRef.current) { setItems(list); setError(''); }
+    } catch (e) {
+      if (seq === seqRef.current) setError(errText(e));
+    } finally {
+      if (seq === seqRef.current && !silent) setLoading(false);
+    }
+  }, [groupId, userId]);
+
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const timer = setInterval(() => { if (!document.hidden) void load(true); }, 60000);
+    return () => clearInterval(timer);
+  }, [load]);
+
+  const filteredUsers = users.filter((u) => !groupId || u.groupId === groupId);
+
+  return (
+    <div className="flex flex-col gap-4 min-w-0">
+      <header className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
+        <div className="flex min-w-0 flex-col gap-1 sm:flex-1 sm:basis-[220px]">
+          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">{t('feed.eyebrow')}</span>
+          <h1 className="text-2xl font-bold leading-tight text-foreground">{t('feed.title')}</h1>
+          <p className="text-sm text-muted-foreground">{t('feed.desc')}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="w-36">
+            <Select size="sm" value={groupId} onValueChange={(v) => { setGroupId(v); setUserId(''); }} options={[{ value: '', label: t('insights.allGroups') }, ...groups.map((g) => ({ value: g.id, label: g.name }))]} />
+          </div>
+          <div className="w-36">
+            <Select size="sm" value={userId} onValueChange={setUserId} options={[{ value: '', label: t('feed.allUsers') }, ...filteredUsers.map((u) => ({ value: u.id, label: u.name }))]} />
+          </div>
+          <Button variant="default" size="sm" loading={loading} onClick={() => void load()}>
+            <RefreshIcon size={14} trigger="parent" />
+            <span>{t('common.refresh')}</span>
+          </Button>
+        </div>
+      </header>
+
+      {error && <InlineNotice tone="error">{error}</InlineNotice>}
+
+      <Card>
+        {loading && !items.length ? (
+          <div className="flex flex-col gap-2">
+            {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-12 w-full" />)}
+          </div>
+        ) : !items.length ? (
+          <EmptyState icon="inbox" size="md" title={t('feed.empty')} />
+        ) : (
+          <div className="flex flex-col divide-y divide-border-soft">
+            {items.map((x) => {
+              const row = (
+                <>
+                  <time className="hidden sm:inline w-[124px] shrink-0 font-mono text-[0.6875rem] tabular-nums text-subtle">
+                    {formatDateTime(x.epoch_second)}
+                  </time>
+                  <UserChip id={x.userId} className="max-w-[120px] shrink-0">{x.userName}</UserChip>
+                  <PlatformBadge platform={x.platform} />
+                  <div className="min-w-0 flex-1">
+                    <ProblemTitle problemId={x.problem_id} problemName={x.problem_name} />
+                  </div>
+                  {x.difficulty && <Badge variant="pill">{x.difficulty}</Badge>}
+                </>
+              );
+              return x.problem_url ? (
+                <a
+                  key={`${x.userId}-${x.platform}-${x.problem_key}`}
+                  href={x.problem_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex min-h-11 items-center gap-3 rounded-[var(--radius-sm)] px-2 py-2 hover:bg-secondary/50 transition-colors"
+                >
+                  {row}
+                </a>
+              ) : (
+                <div key={`${x.userId}-${x.platform}-${x.problem_key}`} className="flex min-h-11 items-center gap-3 px-2 py-2">
+                  {row}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Admin Gate / Monitor / Report / Settings / Data / Export / About
+// ─────────────────────────────────────────────────────────────────────────────
+
 function AdminRequired() {
-  return <section className="panel admin-required">
-    <ShieldCheck size={30} />
-    <h2>该功能区仅对管理员开放</h2>
-    <p>导出、数据源与账号绑定需要登录管理员账号后使用。「关于」页面无需登录即可查看。</p>
-    <a className="primary" href="#/admin"><ShieldCheck size={15} />前往管理后台登录</a>
-  </section>;
+  const { t } = useI18n();
+  return (
+    <EmptyState
+      icon="lock"
+      size="lg"
+      title={t('common.adminRequired')}
+      description={t('common.adminRequiredDesc')}
+      actions={
+        <Button variant="default" size="md" nativeButton={false} render={<a href="#/admin" />}>
+          <ShieldCheckIcon size={15} trigger="parent" />
+          <span>{t('common.openAdmin')}</span>
+        </Button>
+      }
+    />
+  );
 }
 
 function MonitorPage() {
-  return <>
-    <header className="topbar"><div><small>QUEUE MONITOR</small><h1>监控队列</h1><p>实时查看各平台同步队列与全部出站请求日志，每 2 秒自动刷新。</p></div></header>
-    <MonitorBoard />
-  </>;
+  const { t } = useI18n();
+  return (
+    <div className="flex flex-col gap-4 min-w-0">
+      <header className="flex flex-col gap-1">
+        <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">{t('monitor.eyebrow')}</span>
+        <h1 className="text-2xl font-bold leading-tight text-foreground">{t('monitor.title')}</h1>
+        <p className="text-sm text-muted-foreground">{t('monitor.desc')}</p>
+      </header>
+      <MonitorBoard />
+    </div>
+  );
 }
 
-function syncStatusLabel(status?: string) {
-  return ({ idle:'未同步', syncing:'同步中', ok:'成功', error:'失败', auth_required:'需要重新登录' } as Record<string,string>)[status || 'idle'] || status || '未同步';
-}
+function ReportPage({ userId, userName, metric }: { userId: string; userName: string; metric: Metric }) {
+  const { t } = useI18n();
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-// ---------------------------------------------------------------- 只读账号页
+  const load = useCallback(async () => {
+    if (!userId) return;
+    setLoading(true);
+    try {
+      setSnapshot(await api.snapshot(userId, null, `${currentYear()}-01-01`, today(), metric));
+      setError('');
+    } catch (e) { setError(errText(e)); }
+    finally { setLoading(false); }
+  }, [userId, metric]);
 
-function SettingsPage({ statuses, notify }: { statuses: SyncStatus[]; notify: (msg: string) => void }) {
-  const copyJson = async () => {
-    const payload: Array<{ platform: Platform; account: string }> = [];
-    for (const s of statuses) if (s.account) payload.push({ platform: s.platform, account: s.account });
-    try { await navigator.clipboard.writeText(JSON.stringify(payload, null, 2)); notify('已复制当前用户绑定的账号 JSON。'); }
-    catch (e) { notify(`复制失败：${errText(e)}`); }
-  };
-  return <>
-    <header className="topbar"><div><small>ACCOUNTS · READ ONLY</small><h1>账号绑定</h1><p>各用户的平台绑定由管理员在后台统一配置，这里仅展示当前用户的绑定情况。</p></div>
-      <div className="topbar-actions">
-        <button className="btn-ghost" onClick={copyJson}><ClipboardCopy size={15} />复制 JSON</button>
-        <a className="btn-ghost" href="#/admin"><ShieldCheck size={15} />管理后台</a>
-      </div>
-    </header>
-    <section className="panel account-panel">
-      {PLATFORM_ORDER.map((p) => {
-        const s = statuses.find((x) => x.platform === p);
-        return <div className="account-row readonly" key={p}>
-          <div className="account-name"><span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} /><div><strong>{PLATFORM_META[p].name}</strong><small>{s?.account ? `已绑定 · ${s.account}` : '未绑定'}</small></div></div>
-          <div className={`source-state ${s?.status || 'idle'}`}><div><strong>最近同步 · {syncStatusLabel(s?.status)}</strong><small>{s?.message || '尚未同步'} · 上次成功 {formatDateTime(s?.last_success || null)}</small></div></div>
-          <span />
-        </div>;
-      })}
-    </section>
-  </>;
-}
+  useEffect(() => { void load(); }, [load]);
 
-// ---------------------------------------------------------------- 数据源页
-
-function DataPage({ statuses, syncing, onSync, onSyncAll, onReload, notify }: { statuses: SyncStatus[]; syncing: string | null; onSync: (p: Platform, full?: boolean) => void; onSyncAll: () => void; onReload: () => Promise<void>; notify: (s: string) => void }) {
-  return <>
-    <header className="topbar"><div><small>DATA SOURCES</small><h1>同步与本地数据</h1><p>缓存数据与本次同步结果彼此独立；单站失败不会删除旧数据。清空数据与账号绑定请前往管理后台。</p></div>
-      <div className="topbar-actions">
-        <a className="btn-ghost" href="#/admin"><ShieldCheck size={15} />管理后台</a>
-        <button className="primary" onClick={() => { onSyncAll(); }} disabled={!!syncing}><RefreshCw size={16} className={syncing ? 'spin' : ''} />同步全部</button>
-      </div>
-    </header>
-    <section className="panel source-list">
-      {PLATFORM_ORDER.map((p) => {
-        const s = statuses.find((x) => x.platform === p);
-        const okState = s?.status === 'ok';
-        return <article key={p}>
-          <div className="source-id"><span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} /><div><strong>{PLATFORM_META[p].name}</strong><small>{s?.account || '未绑定账号'} · 本地缓存 {s?.cached_records||0} 条</small></div></div>
-          <div className={`source-state ${s?.status || 'idle'}`}>{okState ? <Check size={15} /> : s?.status === 'error' || s?.status === 'auth_required' ? <AlertTriangle size={15} /> : null}<div><strong>最近同步 · {syncStatusLabel(s?.status)}</strong><small>{s?.message || '尚未同步'} · 上次成功 {formatDateTime(s?.last_success || null)}</small></div></div>
-          <div className="source-actions">
-            <button onClick={() => onSync(p)} disabled={!!syncing}><RefreshCw size={14} />增量</button>
-            <button onClick={() => onSync(p, true)} disabled={!!syncing}>重建</button>
-            <button onClick={async () => { notify('已重新读取'); await onReload(); }}>刷新</button>
+  return (
+    <div className="flex flex-col gap-4 min-w-0">
+      <header className="flex flex-wrap items-end justify-between gap-4 no-print">
+        <div className="flex flex-col gap-1">
+          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">{t('report.eyebrow')}</span>
+          <h1 className="text-2xl font-bold leading-tight text-foreground">{t('report.title')} · {userName}</h1>
+          <p className="text-sm text-muted-foreground">{t('report.desc')}</p>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="default" size="sm" onClick={() => window.print()}>
+            <PrinterIcon size={14} trigger="parent" />
+            <span>{t('report.print')}</span>
+          </Button>
+          <Button variant="outline" size="sm" loading={loading} onClick={() => void load()}>
+            <RefreshIcon size={14} trigger="parent" />
+            <span>{t('common.refresh')}</span>
+          </Button>
+        </div>
+      </header>
+      {error && <InlineNotice tone="error">{error}</InlineNotice>}
+      {loading && !snapshot && <Skeleton className="h-64 w-full" />}
+      {snapshot && (
+        <div className="flex flex-col gap-4">
+          <Card className="print-card">
+            <CardHeader><CardTitleGroup eyebrow={`${currentYear()}-01-01 — ${today()}`} title={userName} /></CardHeader>
+            <StatCards stats={snapshot.stats} />
+            <StatCards stats={snapshot.career} />
+          </Card>
+          <Card className="print-card">
+            <CardHeader><CardTitleGroup title={t('dash.heatmapTitle')} /></CardHeader>
+            <Heatmap startDay={`${currentYear()}-01-01`} endDay={today()} daily={snapshot.daily} />
+          </Card>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card className="print-card">
+              <CardHeader><CardTitleGroup title={t('dash.platforms')} /></CardHeader>
+              <PlatformSummaryList rows={snapshot.platforms} />
+            </Card>
+            <Card className="print-card">
+              <CardHeader><CardTitleGroup title={t('dash.difficulty')} /></CardHeader>
+              <DifficultyDistribution data={snapshot.difficulty} showSummary />
+            </Card>
           </div>
-        </article>;
-      })}
-    </section>
-  </>;
+        </div>
+      )}
+    </div>
+  );
 }
 
-// ---------------------------------------------------------------- 导出页
+function SettingsPage({ statuses, notify }: { statuses: SyncStatus[]; notify: (msg: string, tone?: 'info' | 'success' | 'warning' | 'error') => void }) {
+  const { t, locale, formatDateTime } = useI18n();
+  const copyJson = async () => {
+    const payload = statuses.filter((s) => s.account).map((s) => ({ platform: s.platform, account: s.account }));
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+      notify(t('common.copied'), 'success');
+    } catch (e) {
+      notify(`${t('common.copyFailed')}: ${errText(e)}`, 'error');
+    }
+  };
+  return (
+    <div className="flex flex-col gap-4 min-w-0">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">{t('settings.eyebrow')}</span>
+          <h1 className="text-2xl font-bold leading-tight text-foreground">{t('settings.title')}</h1>
+          <p className="text-sm text-muted-foreground">{t('settings.desc')}</p>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="outline" size="sm" onClick={() => void copyJson()}>
+            <ClipboardCopyIcon size={14} trigger="parent" />
+            <span>{t('admin.users.jsonCopy')}</span>
+          </Button>
+          <Button variant="default" size="sm" nativeButton={false} render={<a href="#/admin" />}>
+            <ShieldCheckIcon size={14} trigger="parent" />
+            <span>{t('settings.editInAdmin')}</span>
+          </Button>
+        </div>
+      </header>
+      <Card>
+        <div className="flex flex-col divide-y divide-border-soft">
+          {PLATFORM_ORDER.map((p) => {
+            const s = statuses.find((x) => x.platform === p);
+            return (
+              <div key={p} className="grid grid-cols-1 gap-2 py-3 sm:grid-cols-2 sm:items-center">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />
+                  <div className="min-w-0">
+                    <strong className="block truncate text-sm font-semibold text-foreground">{getPlatformName(p, locale)}</strong>
+                    <span className="block truncate font-mono text-xs text-subtle">
+                      {s?.account || t('settings.unbound')}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex flex-col sm:items-end gap-0.5">
+                  <Badge variant={s?.status === 'ok' ? 'ok' : s?.status === 'error' ? 'bad' : 'neutral'}>
+                    {s?.status || 'idle'}
+                  </Badge>
+                  <span className="font-mono text-[0.6875rem] text-subtle">
+                    {t('data.lastSuccess')}: {formatDateTime(s?.last_success)}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+    </div>
+  );
+}
 
-function ExportPage({ accountMap, metric, userId, userName }: { accountMap: Record<string, string>; metric: Metric; userId: string; userName: string }) {
-  const [until,setUntil]=useState(true);
-  const [start,setStart]=useState(`${currentYear()}-01-01`);
-  const [end,setEnd]=useState(today());
+function DataPage({
+  statuses,
+  syncing,
+  onSync,
+  onSyncAll,
+  onReload,
+  notify,
+}: {
+  statuses: SyncStatus[];
+  syncing: string | null;
+  onSync: (p: Platform, full?: boolean) => void;
+  onSyncAll: () => void;
+  onReload: () => Promise<void>;
+  notify: (s: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
+}) {
+  const { t, locale, formatDateTime, formatNumber } = useI18n();
+  const confirm = useConfirm();
+
+  const triggerRebuild = async (p: Platform) => {
+    const ok = await confirm({
+      title: t('data.rebuildConfirmTitle', { platform: getPlatformName(p, locale) }),
+      description: t('data.rebuildConfirmDesc'),
+      confirmLabel: t('data.fullRebuild'),
+      destructive: true,
+    });
+    if (ok) onSync(p, true);
+  };
+
+  return (
+    <div className="flex flex-col gap-4 min-w-0">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">{t('data.eyebrow')}</span>
+          <h1 className="text-2xl font-bold leading-tight text-foreground">{t('data.title')}</h1>
+          <p className="text-sm text-muted-foreground">{t('data.desc')}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={async () => { await onReload(); notify(t('data.reloaded'), 'success'); }}>
+            {t('data.reloadLocal')}
+          </Button>
+          <Button variant="default" size="sm" loading={syncing === 'all'} disabled={!!syncing && syncing !== 'all'} onClick={onSyncAll}>
+            <RefreshIcon size={14} trigger="parent" />
+            <span>{t('dash.syncAll')}</span>
+          </Button>
+        </div>
+      </header>
+
+      <Card>
+        <div className="flex flex-col divide-y divide-border-soft">
+          {PLATFORM_ORDER.map((p) => {
+            const s = statuses.find((x) => x.platform === p);
+            const rowBusy = syncing === p;
+            return (
+              <div key={p} className="grid grid-cols-1 gap-3 py-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-center">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />
+                  <div className="min-w-0">
+                    <strong className="block truncate text-sm font-semibold text-foreground">{getPlatformName(p, locale)}</strong>
+                    <span className="block truncate font-mono text-xs text-subtle">
+                      {s?.account || t('settings.unbound')} · {t('dash.cachedRecords', { n: formatNumber(s?.cached_records || 0) })}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 text-xs text-muted-foreground min-w-0">
+                  {s?.status === 'ok' && <CheckIcon size={14} className="text-[var(--ok)] shrink-0" trigger="none" />}
+                  {(s?.status === 'error' || s?.status === 'auth_required') && <AlertTriangleIcon size={14} className="text-[var(--bad)] shrink-0" trigger="none" />}
+                  <span className="truncate">{s?.message || t('dash.notSynced')} · {formatDateTime(s?.last_success)}</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="secondary" size="xs" loading={rowBusy} disabled={!!syncing && !rowBusy} onClick={() => onSync(p)}>
+                    <RefreshIcon size={12} trigger="parent" />
+                    <span>{t('data.incSync')}</span>
+                  </Button>
+                  <Button variant="outline" size="xs" disabled={!!syncing} onClick={() => void triggerRebuild(p)}>
+                    {t('data.fullRebuild')}
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function ExportPage({
+  accountMap,
+  metric,
+  userId,
+  userName,
+  theme,
+}: {
+  accountMap: Record<string, string>;
+  metric: Metric;
+  userId: string;
+  userName: string;
+  theme: 'light' | 'dark';
+}) {
+  const { t, locale } = useI18n();
+  const [until, setUntil] = useState(true);
+  const [imgStart, setImgStart] = useState(`${currentYear()}-01-01`);
+  const [imgEnd, setImgEnd] = useState(today());
   const [scope, setScope] = useState<'all' | Platform>('all');
   const [format, setFormat] = useState<'png' | 'svg'>('png');
-  const [busy, setBusy] = useState(false);
-  const [csvMsg, setCsvMsg] = useState('');
+  const [imgBusy, setImgBusy] = useState(false);
+  const [imgMsg, setImgMsg] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
+
   const [csvUserScope, setCsvUserScope] = useState<'current' | 'all'>('current');
   const [csvTimeScope, setCsvTimeScope] = useState<'all' | 'custom'>('all');
+  const [csvStart, setCsvStart] = useState(`${currentYear()}-01-01`);
+  const [csvEnd, setCsvEnd] = useState(today());
+  const [csvBusy, setCsvBusy] = useState(false);
+  const [csvMsg, setCsvMsg] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
 
-  const run = async () => {
-    setBusy(true);
+  const runImg = async () => {
+    setImgBusy(true);
+    setImgMsg(null);
     try {
-      const r = until ? scopeRange('until', currentYear(), '', '') : { start, end };
+      const r = until ? scopeRange('until', currentYear(), '', '') : { start: imgStart, end: imgEnd };
       const snap = await api.snapshot(userId, scope === 'all' ? null : scope, r.start, r.end, metric);
-      await exportHeatmap(
-        `OJ Insight · ${scope === 'all' ? '所有 OJ' : PLATFORM_META[scope].name}${userName ? ` · ${userName}` : ''} · ${r.start} — ${r.end}`,
-        snap.daily, Number(r.start.slice(0, 4)), Number(r.end.slice(0, 4)), format, r.start, r.end,
+      const name = await exportHeatmap(
+        `OJ Insight · ${scope === 'all' ? t('common.all') : getPlatformName(scope, locale)}${userName ? ` · ${userName}` : ''} · ${r.start} — ${r.end}`,
+        snap.daily,
+        Number(r.start.slice(0, 4)),
+        Number(r.end.slice(0, 4)),
+        format,
+        r.start,
+        r.end,
+        theme,
       );
-    } catch (e) { setCsvMsg(`导出失败：${errText(e)}`); }
-    finally { setBusy(false); }
+      if (name) setImgMsg({ text: t('export.done', { file: name }), tone: 'success' });
+    } catch (e) {
+      setImgMsg({ text: errText(e), tone: 'error' });
+    } finally {
+      setImgBusy(false);
+    }
   };
 
   const runCsv = async () => {
-    setBusy(true); setCsvMsg('');
+    setCsvBusy(true);
+    setCsvMsg(null);
     try {
-      const rows = await api.records(csvUserScope === 'all' ? null : userId,
-        csvTimeScope === 'custom' ? (start || null) : null,
-        csvTimeScope === 'custom' ? (end || null) : null);
+      const rows = await api.records(
+        csvUserScope === 'all' ? null : userId,
+        csvTimeScope === 'custom' ? (csvStart || null) : null,
+        csvTimeScope === 'custom' ? (csvEnd || null) : null,
+      );
       rows.sort((a, b) => a.epoch_second - b.epoch_second);
-      await exportSubmissionsCsv(rows, `OJ-Insight-records-${csvUserScope === 'all' ? 'all-users' : (userId || 'user')}.csv`);
-      setCsvMsg(`已导出 ${rows.length} 条记录（按时间升序${csvTimeScope==='custom'?'，已按日期过滤':''}）。`);
-    } catch (e) { setCsvMsg(`导出失败：${errText(e)}`); }
-    finally { setBusy(false); }
+      const file = `OJ-Insight-records-${csvUserScope === 'all' ? 'all-users' : (userId || 'user')}.csv`;
+      await exportSubmissionsCsv(rows, file, locale);
+      setCsvMsg({ text: t('export.done', { file: `${file} (${rows.length})` }), tone: 'success' });
+    } catch (e) {
+      setCsvMsg({ text: errText(e), tone: 'error' });
+    } finally {
+      setCsvBusy(false);
+    }
   };
 
-  return <>
-    <header className="topbar"><div><small>EXPORT STUDIO</small><h1>导出中心</h1><p>自定义任意时间段导出活动图与做题记录 CSV。</p></div></header>
-    <div className="export-layout">
-      <section className="panel export-form">
-        <label>时间范围<div className="segmented"><button className={!until?'active':''} onClick={()=>setUntil(false)}>自定义区间</button><button className={until?'active':''} onClick={()=>setUntil(true)}>至今（最近一年）</button></div></label>
-        {!until&&<label>起止日期<div className="range-row"><input type="date" value={start} onChange={(e)=>setStart(e.target.value)} /><span>—</span><input type="date" value={end} onChange={(e)=>setEnd(e.target.value)} /></div></label>}
-        <label>平台<Select value={scope} onValueChange={(value) => setScope(value as 'all' | Platform)} options={[{ value: 'all', label: '所有 OJ 合并' }, ...PLATFORM_ORDER.map((p) => ({ value: p, label: PLATFORM_META[p].name, disabled: !accountMap[p] }))]} /></label>
-        <label>格式<div className="segmented"><button className={format === 'png' ? 'active' : ''} onClick={() => setFormat('png')}>PNG</button><button className={format === 'svg' ? 'active' : ''} onClick={() => setFormat('svg')}>SVG</button></div></label>
-        <button className="primary export-btn" onClick={run} disabled={busy || (!until && start > end)}><Download size={16} />{busy ? '生成中…' : '导出活动图'}</button>
-      </section>
-      <section className="panel export-preview">
-        <div className="mock-export"><div><strong>OJ Insight · 活动图</strong><small>{until?'至今（最近一年）':`${start} — ${end}`}</small></div>
-          <div className="mock-grid">{Array.from({ length: 160 }).map((_, i) => <i key={i} className={`level-${(i * 17 + i * i) % 5}`} />)}</div>
-          <span>{scope === 'all' ? '所有 OJ' : PLATFORM_META[scope].name}{userName ? ` · ${userName}` : ''}</span></div>
-      </section>
+  const previewLevels = theme === 'dark'
+    ? ['#1e1e24', '#14532d', '#166534', '#22c55e', '#4ade80']
+    : ['#f4f4f5', '#bbf7d0', '#4ade80', '#16a34a', '#166534'];
+
+  return (
+    <div className="flex flex-col gap-4 min-w-0">
+      <header className="flex flex-col gap-1">
+        <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">{t('export.eyebrow')}</span>
+        <h1 className="text-2xl font-bold leading-tight text-foreground">{t('export.title')}</h1>
+        <p className="text-sm text-muted-foreground">{t('export.desc')}</p>
+      </header>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitleGroup eyebrow="IMAGE" title={t('export.heatmapCard')} description={t('export.heatmapDesc')} />
+            <Badge variant="outline">{t('export.themeHint', { theme: t(theme === 'dark' ? 'common.theme.dark' : 'common.theme.light') })}</Badge>
+          </CardHeader>
+
+          <Field label={t('dash.time.until')}>
+            <Segmented
+              size="sm"
+              value={until ? 'until' : 'custom'}
+              onValueChange={(v) => setUntil(v === 'until')}
+              options={[
+                { value: 'until', label: t('dash.time.until') },
+                { value: 'custom', label: t('dash.time.custom') },
+              ]}
+            />
+          </Field>
+          {!until && (
+            <div className="flex items-center gap-2">
+              <Input type="date" value={imgStart} onChange={(e) => setImgStart(e.target.value)} className="font-mono text-xs" />
+              <span className="text-subtle">—</span>
+              <Input type="date" value={imgEnd} onChange={(e) => setImgEnd(e.target.value)} className="font-mono text-xs" />
+            </div>
+          )}
+          <Field label={t('sub.filterPlatform')}>
+            <Select
+              value={scope}
+              onValueChange={(v) => setScope(v as 'all' | Platform)}
+              options={[
+                { value: 'all', label: t('feed.allPlatforms') },
+                ...PLATFORM_ORDER.map((p) => ({ value: p, label: getPlatformName(p, locale), disabled: !accountMap[p] })),
+              ]}
+            />
+          </Field>
+          <Field label={t('export.format')}>
+            <Segmented
+              size="sm"
+              value={format}
+              onValueChange={(v) => setFormat(v as 'png' | 'svg')}
+              options={[{ value: 'png', label: 'PNG 2×' }, { value: 'svg', label: 'SVG' }]}
+            />
+          </Field>
+          <div className="flex flex-col gap-2">
+            <Button variant="default" loading={imgBusy} disabled={!userId || (!until && imgStart > imgEnd)} onClick={() => void runImg()}>
+              <DownloadIcon size={15} trigger="parent" />
+              <span>{t(format === 'png' ? 'export.downloadPng' : 'export.downloadSvg')}</span>
+            </Button>
+            {imgMsg && <InlineNotice tone={imgMsg.tone}>{imgMsg.text}</InlineNotice>}
+          </div>
+        </Card>
+
+        <Card className="items-center justify-center bg-surface">
+          <div className="flex w-full max-w-md flex-col gap-3 rounded-[var(--radius-md)] border border-border bg-card p-4 shadow-[var(--shadow-sm)]">
+            <div className="flex items-center justify-between text-xs">
+              <strong className="text-foreground">OJ Insight · {t('export.preview')}</strong>
+              <span className="font-mono text-subtle">{until ? t('dash.time.until') : `${imgStart} — ${imgEnd}`}</span>
+            </div>
+            <div className="grid grid-cols-[repeat(20,minmax(0,1fr))] gap-1">
+              {Array.from({ length: 140 }).map((_, i) => (
+                <i
+                  key={i}
+                  className="aspect-square rounded-[2px]"
+                  style={{ backgroundColor: previewLevels[(i * 17 + i * i) % 5] }}
+                />
+              ))}
+            </div>
+            <span className="font-mono text-[0.6875rem] text-subtle">
+              {scope === 'all' ? t('feed.allPlatforms') : getPlatformName(scope, locale)}{userName ? ` · ${userName}` : ''}
+            </span>
+          </div>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitleGroup eyebrow="CSV" title={t('export.csvCard')} description={t('export.csvDesc')} />
+        </CardHeader>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label={t('sub.filterUser')}>
+            <Select
+              value={csvUserScope}
+              onValueChange={(v) => setCsvUserScope(v as 'current' | 'all')}
+              options={[
+                { value: 'current', label: userName || t('nav.currentUser') },
+                { value: 'all', label: t('export.allUsers') },
+              ]}
+            />
+          </Field>
+          <Field label={t('dash.time.until')}>
+            <Segmented
+              size="sm"
+              value={csvTimeScope}
+              onValueChange={(v) => setCsvTimeScope(v as 'all' | 'custom')}
+              options={[
+                { value: 'all', label: t('common.allHistory') },
+                { value: 'custom', label: t('dash.time.custom') },
+              ]}
+            />
+          </Field>
+          {csvTimeScope === 'custom' && (
+            <div className="flex items-end gap-2">
+              <Input type="date" value={csvStart} onChange={(e) => setCsvStart(e.target.value)} className="h-9 font-mono text-xs" />
+              <span className="pb-2 text-subtle">—</span>
+              <Input type="date" value={csvEnd} onChange={(e) => setCsvEnd(e.target.value)} className="h-9 font-mono text-xs" />
+            </div>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="default" loading={csvBusy} disabled={csvUserScope === 'current' && !userId} onClick={() => void runCsv()}>
+            <FileSpreadsheetIcon size={15} trigger="parent" />
+            <span>{t('export.downloadCsv')}</span>
+          </Button>
+          {csvMsg && <InlineNotice tone={csvMsg.tone} className="flex-1">{csvMsg.text}</InlineNotice>}
+        </div>
+      </Card>
     </div>
-    <section className="panel csv-panel">
-      <div className="panel-head"><div><small>SUBMISSION RECORDS</small><h2>做题记录 CSV</h2><p>按时间顺序导出 AC 提交为 CSV 表格；支持筛选任意时间段和用户范围。</p></div></div>
-      <div className="csv-filter">
-        <label>用户范围<Select value={csvUserScope} onValueChange={(value) => setCsvUserScope(value as 'current' | 'all')} options={[{ value: 'current', label: '当前用户' + (userName ? '（' + userName + '）' : '') }, { value: 'all', label: '全部用户' }]} /></label>
-        <label>时间范围<div className="segmented"><button className={csvTimeScope==='all'?'active':''} onClick={()=>setCsvTimeScope('all')}>全部时间</button><button className={csvTimeScope==='custom'?'active':''} onClick={()=>setCsvTimeScope('custom')}>自定义区间</button></div></label>
-        {csvTimeScope==='custom'&&<label className="csv-dates"><span>起止</span><div className="range-row"><input type="date" value={start} onChange={(e)=>setStart(e.target.value)} /><span>—</span><input type="date" value={end} onChange={(e)=>setEnd(e.target.value)} /></div></label>}
-      </div>
-      <div className="csv-actions">
-        <button className="primary" onClick={runCsv} disabled={busy || !userId}><FileSpreadsheet size={16} />导出 CSV</button>
-        {csvMsg && <span className="csv-msg">{csvMsg}</span>}
-      </div>
-    </section>
-  </>;
+  );
 }
 
-function AboutPage(){
-  const[update,setUpdate]=useState<Awaited<ReturnType<typeof api.checkForUpdates>>|null>(null);const[checking,setChecking]=useState(false);const[error,setError]=useState('');
-  const check=async()=>{setChecking(true);setError('');try{setUpdate(await api.checkForUpdates());}catch(e){setError(errText(e));}finally{setChecking(false);}};
-  return <><header className="topbar"><div><small>ABOUT</small><h1>关于 OJ Insight</h1><p>统一整理与呈现多个 Online Judge 的训练数据。</p></div></header>
-  <section className="panel about-card"><div className="about-mark" aria-hidden="true">{Array.from({ length: 9 }, (_, i) => <span key={i} />)}</div><h2>OJ Insight Manager</h2><p>版本 0.2.0 · 多用户群组管理版（基于 Whalica/OJ_Insight v0.2.0 二次开发）</p>{update?<div className={update.updateAvailable?'update-state available':'update-state'}><strong>{update.updateAvailable?`发现新版本 · v${update.latestVersion}`:'当前已是最新版本'}</strong>{update.updateAvailable&&<button onClick={()=>api.openExternal(update.releaseUrl)}>查看发布页 <ExternalLink size={14}/></button>}</div>:<button className="primary" onClick={check} disabled={checking}><RefreshCw size={15} className={checking?'spin':''}/>{checking?'正在检查…':'检查更新'}</button>}{error&&<div className="warning"><AlertTriangle size={15}/>{error}</div>}
-  <div className="about-repos">
-    <button className="about-repo" onClick={()=>api.openExternal('https://github.com/sam5440/OJ_Insight_Manager')}>
-      <span className="repo-tag current">当前运行版本 · 本项目</span>
-      <strong><Github size={15}/>OJ Insight Manager</strong>
-      <code>github.com/sam5440/OJ_Insight_Manager</code>
-      <small>多用户群组管理版：Web 服务端 + 浏览器访问，支持多个用户、分组管理与自动同步调度。</small>
-    </button>
-    <button className="about-repo" onClick={()=>api.openExternal('https://github.com/Whalica/OJ_Insight')}>
-      <span className="repo-tag upstream">上游原版 · 单用户版</span>
-      <strong><Github size={15}/>OJ Insight（原项目）</strong>
-      <code>github.com/Whalica/OJ_Insight</code>
-      <small>单用户桌面版：Tauri 桌面应用，数据存本地 SQLite，面向单人本地使用。</small>
-    </button>
-  </div>
-  <div className="about-diff">
-    <h3>单用户版 与 多用户群组管理版的区别</h3>
-    <table>
-      <thead><tr><th></th><th>单用户版<br/><small>Whalica/OJ_Insight（原版）</small></th><th>多用户群组管理版<br/><small>sam5440/OJ_Insight_Manager（本项目）</small></th></tr></thead>
-      <tbody>
-        <tr><td>使用对象</td><td>单人本地使用，无账号体系</td><td>多人共用一个部署：管理员 + 任意数量的成员用户，可按分组管理</td></tr>
-        <tr><td>运行形态</td><td>Tauri v2 桌面应用，安装后离线运行</td><td>Node ≥22 内置 http 后端（零 npm 依赖），部署一次即可通过浏览器访问</td></tr>
-        <tr><td>数据查看范围</td><td>仅本机录入的一个人数据</td><td>侧栏切换查看任意成员；「全站汇总」横向对比所有用户</td></tr>
-        <tr><td>平台账号配置</td><td>本人在设置里自行绑定 Cookie</td><td>由管理员在管理后台为每个用户统一配置各平台的账号凭据</td></tr>
-        <tr><td>自动同步</td><td>手动点击同步</td><td>内置调度器定时自动同步全部用户（槽位错开、共享限流防封禁）</td></tr>
-        <tr><td>数据存储</td><td>本地 SQLite 数据库文件</td><td>服务端单文件 JSON（server/data-root/），便于集中备份与迁移</td></tr>
-      </tbody>
-    </table>
-  </div>
-  <div className="about-links"><button onClick={()=>api.openExternal('https://github.com/sam5440/OJ_Insight_Manager/issues/new')}><AlertTriangle size={16}/>报告问题<ExternalLink size={13}/></button><a className="btn-ghost" href="#/admin" style={{justifyContent:'center'}}><ShieldCheck size={16}/>管理后台</a></div><small>多用户数据目录：server/data-root/</small></section></>;
+function AboutPage() {
+  const { t, locale } = useI18n();
+  const [update, setUpdate] = useState<Awaited<ReturnType<typeof api.checkForUpdates>> | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState('');
+
+  const check = async () => {
+    setChecking(true);
+    setError('');
+    try { setUpdate(await api.checkForUpdates()); }
+    catch (e) { setError(errText(e)); }
+    finally { setChecking(false); }
+  };
+
+  return (
+    <div className="flex flex-col gap-4 min-w-0">
+      <header className="flex flex-col gap-1">
+        <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">{t('about.eyebrow')}</span>
+        <h1 className="text-2xl font-bold leading-tight text-foreground">{t('about.title')}</h1>
+        <p className="text-sm text-muted-foreground">{t('about.desc')}</p>
+      </header>
+
+      <Card>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <h2 className="text-lg font-bold text-foreground">OJ Insight Manager</h2>
+            <p className="font-mono text-xs text-subtle">{t('about.version')} 0.2.0</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {update ? (
+              <Badge variant={update.updateAvailable ? 'warn' : 'ok'}>
+                {update.updateAvailable ? t('about.updateAvailable', { v: update.latestVersion }) : t('about.upToDate')}
+              </Badge>
+            ) : (
+              <Button variant="default" size="sm" loading={checking} onClick={() => void check()}>
+                <RefreshIcon size={14} trigger="parent" />
+                <span>{t('about.checkUpdate')}</span>
+              </Button>
+            )}
+            <Button variant="outline" size="sm" onClick={() => api.openExternal('https://github.com/sam5440/OJ_Insight_Manager')}>
+              <GithubBrandIcon size={14} />
+              <span>{t('about.repo')}</span>
+              <ExternalLinkIcon size={12} trigger="parent" />
+            </Button>
+            <Button variant="outline" size="sm" nativeButton={false} render={<a href="#/admin" />}>
+              <ShieldCheckIcon size={14} trigger="parent" />
+              <span>{t('nav.adminPortal')}</span>
+            </Button>
+          </div>
+        </div>
+        {error && <InlineNotice tone="error">{error}</InlineNotice>}
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitleGroup eyebrow="CAPABILITIES" title={t('about.metricsTitle')} /></CardHeader>
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-border text-[0.6875rem] uppercase tracking-wider text-subtle">
+                <th className="py-2 pr-4 font-medium">{t('about.col.platform')}</th>
+                <th className="py-2 pr-4 font-medium">{t('about.col.capability')}</th>
+                <th className="py-2 font-medium">{t('about.col.notes')}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border-soft">
+              {PLATFORM_ORDER.map((p) => (
+                <tr key={p}>
+                  <td className="whitespace-nowrap py-3 pr-4">
+                    <span className="inline-flex items-center gap-2 font-medium text-foreground">
+                      <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />
+                      {getPlatformName(p, locale)}
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap py-3 pr-4 text-foreground">{t(`about.cap.${p}` as Parameters<typeof t>[0])}</td>
+                  <td className="py-3 text-muted-foreground">{t(`about.note.${p}` as Parameters<typeof t>[0])}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </div>
+  );
 }

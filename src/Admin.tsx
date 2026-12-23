@@ -1,356 +1,852 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Activity, AlertTriangle, ArrowLeft, Archive, Bell, Check, Copy, FileText, KeyRound, Layers, Link2, LogOut, Plus,
-  RefreshCw, RotateCcw, Save, Settings2, Trash2, UsersRound,
-} from 'lucide-react';
+  ActivityIcon,
+  ArchiveIcon,
+  ArrowLeftIcon,
+  Badge,
+  BellIcon,
+  Button,
+  Card,
+  CardHeader,
+  CardTitleGroup,
+  Checkbox,
+  CopyIcon,
+  EmptyState,
+  Field,
+  FileTextIcon,
+  InlineNotice,
+  Input,
+  KeyRoundIcon,
+  LayersIcon,
+  Link2Icon,
+  LockIcon,
+  LogOutIcon,
+  PasswordInput,
+  PlusIcon,
+  RefreshIcon,
+  RotateCcwIcon,
+  SaveIcon,
+  Segmented,
+  Select,
+  SettingsIcon,
+  showToast,
+  Skeleton,
+  Switch,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Textarea,
+  TrashIcon,
+  useConfirm,
+  UsersRoundIcon,
+} from '@/components/ui';
 import MonitorBoard from './components/MonitorBoard';
+import { BrandMark } from './components/Sidebar';
 import { adminApi, api } from './lib/api';
 import { errText } from './lib/errors';
-import { Select } from './components/ui/select';
-import { PLATFORM_META, PLATFORM_ORDER } from './lib/platforms';
+import { LanguageSwitcher, useI18n } from './lib/i18n';
+import { getPlatformHint, getPlatformName, getPlatformSecretHint, PLATFORM_META, PLATFORM_ORDER } from './lib/platforms';
+import { getPeriodLabel, PERIODS } from './lib/range';
 import { ThemeSwitcher, useTheme } from './lib/theme';
-import type { AdminOverview, BackupInfo, NotifySettings, Platform, ProxyEntry, ProxyMode, ProxySettings, ScheduleSettings, ShareInfo, ThemeName, WeeklyReport } from './types';
+import { cn } from './lib/utils';
+import type {
+  AdminOverview,
+  BackupInfo,
+  CardPeriod,
+  NotifySettings,
+  Platform,
+  ProxyEntry,
+  ProxyMode,
+  ProxySettings,
+  ScheduleSettings,
+  ShareInfo,
+  ThemeName,
+  WeeklyReport,
+} from './types';
 
-const PROXY_MODES: Array<{ value: ProxyMode; label: string }> = [
-  { value: 'direct', label: '本机直连' },
-  { value: 'http', label: 'HTTP 代理' },
-  { value: 'https', label: 'HTTPS 代理' },
-  { value: 'socks5', label: 'SOCKS5 代理' },
-];
+type Tab = 'users' | 'groups' | 'schedule' | 'monitor' | 'security';
+const VALID_TABS: Tab[] = ['users', 'groups', 'schedule', 'monitor', 'security'];
+
+function readAdminTab(): Tab {
+  const idx = window.location.hash.indexOf('?');
+  if (idx < 0) return 'users';
+  const raw = new URLSearchParams(window.location.hash.slice(idx + 1)).get('tab') as Tab | null;
+  return raw && VALID_TABS.includes(raw) ? raw : 'users';
+}
+
+function writeAdminTab(tab: Tab) {
+  const next = `#/admin?tab=${tab}`;
+  if (window.location.hash !== next) window.history.replaceState(null, '', next);
+}
 
 const emptyProxy = (): ProxySettings => ({ mode: 'direct', host: '', port: 0, username: '', password: '', by_platform: {} });
 
-type Tab = 'users' | 'groups' | 'schedule' | 'monitor' | 'security';
-
 export default function AdminPage() {
-  const [hasToken, setHasToken] = useState(() => !!localStorage.getItem('oj_admin_token'));
+  const [authState, setAuthState] = useState<'checking' | 'in' | 'out'>(() =>
+    localStorage.getItem('oj_admin_token') ? 'checking' : 'out',
+  );
   const [theme, setTheme] = useTheme();
-  if (!hasToken) return <Login onOk={() => setHasToken(true)} theme={theme} onChangeTheme={setTheme} />;
-  return <Panel onLogout={() => setHasToken(false)} theme={theme} onChangeTheme={setTheme} />;
+
+  // Verify token validity before flashing Admin Panel (fixes flicker on expired tokens)
+  useEffect(() => {
+    if (authState !== 'checking') return;
+    let alive = true;
+    api.verifyAdmin()
+      .then((r) => { if (alive) setAuthState(r.admin ? 'in' : 'out'); })
+      .catch(() => { if (alive) setAuthState('out'); });
+    return () => { alive = false; };
+  }, [authState]);
+
+  if (authState === 'checking') {
+    return (
+      <div className="flex min-h-dvh items-center justify-center p-6">
+        <Skeleton className="h-64 w-full max-w-md rounded-[var(--radius-2xl)]" />
+      </div>
+    );
+  }
+  if (authState === 'out') {
+    return <Login onOk={() => setAuthState('in')} theme={theme} onChangeTheme={setTheme} />;
+  }
+  return <Panel onLogout={() => setAuthState('out')} theme={theme} onChangeTheme={setTheme} />;
 }
 
-// ------------------------------------------------------------------- login
+// ─────────────────────────────────────────────────────────────────────────────
+// Login
+// ─────────────────────────────────────────────────────────────────────────────
 
-function Login({ onOk, theme, onChangeTheme }: { onOk: () => void; theme: ThemeName; onChangeTheme: (t: ThemeName) => void }) {
+function Login({
+  onOk,
+  theme,
+  onChangeTheme,
+}: {
+  onOk: () => void;
+  theme: ThemeName;
+  onChangeTheme: (t: ThemeName) => void;
+}) {
+  const { t } = useI18n();
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const submit = async () => {
-    setBusy(true); setError('');
-    try { await adminApi.login(username, password); onOk(); }
-    catch (e) { setError(errText(e)); }
-    finally { setBusy(false); }
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!password) return;
+    setBusy(true);
+    setError('');
+    try {
+      await adminApi.login(username.trim(), password);
+      onOk();
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(false);
+    }
   };
+
   return (
-    <div className="admin-shell">
-      <div className="admin-login">
-        <div className="admin-login-top">
-          <div className="admin-login-mark" aria-hidden="true">{Array.from({ length: 9 }, (_, i) => <span key={i} />)}</div>
-          <ThemeSwitcher theme={theme} onChange={onChangeTheme} compact />
+    <div className="flex min-h-dvh items-center justify-center bg-background p-4">
+      <form
+        onSubmit={submit}
+        className="flex w-full max-w-[400px] flex-col gap-4 rounded-[var(--radius-2xl)] border border-border bg-card p-6 shadow-[var(--shadow-md)]"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BrandMark />
+            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-subtle">
+              {t('admin.eyebrow')}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <LanguageSwitcher compact />
+            <ThemeSwitcher theme={theme} onChange={onChangeTheme} compact />
+          </div>
         </div>
-        <h1>OJ Insight 管理后台</h1>
-        <p className="muted">登录后可管理用户组、用户与平台绑定、自动同步计划。</p>
-        <label>用户名<input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" /></label>
-        <label>密码<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') submit(); }} autoComplete="current-password" /></label>
-        {error && <div className="admin-error"><AlertTriangle size={14} />{error}</div>}
-        <button className="primary" onClick={submit} disabled={busy || !password}>{busy ? '登录中…' : '登录'}</button>
-        <small className="muted">默认账号 admin / qwe123，登录后可在「安全设置」修改密码。</small>
-        <a href="#/" className="admin-back"><ArrowLeft size={13} />返回前台</a>
-      </div>
+
+        <div className="flex flex-col gap-1">
+          <h1 className="text-xl font-bold text-foreground">{t('admin.login.title')}</h1>
+          <p className="text-xs leading-relaxed text-muted-foreground">{t('admin.login.desc')}</p>
+        </div>
+
+        <Field label={t('admin.login.user')} htmlFor="admin-user">
+          <Input
+            id="admin-user"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            autoComplete="username"
+          />
+        </Field>
+        <Field label={t('admin.login.pass')} htmlFor="admin-pass" error={error || undefined} reserveMessage>
+          <PasswordInput
+            id="admin-pass"
+            value={password}
+            autoFocus
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="current-password"
+          />
+        </Field>
+
+        <Button type="submit" variant="default" size="md" loading={busy} disabled={!password}>
+          {t('admin.login.submit')}
+        </Button>
+
+        <a
+          href="#/"
+          className="inline-flex items-center justify-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+        >
+          <ArrowLeftIcon size={13} trigger="none" />
+          <span>{t('admin.backApp')}</span>
+        </a>
+      </form>
     </div>
   );
 }
 
-// -------------------------------------------------------------------- panel
+// ─────────────────────────────────────────────────────────────────────────────
+// Main Admin Panel
+// ─────────────────────────────────────────────────────────────────────────────
 
-function Panel({ onLogout, theme, onChangeTheme }: { onLogout: () => void; theme: ThemeName; onChangeTheme: (t: ThemeName) => void }) {
-  const [tab, setTab] = useState<Tab>('users');
+function Panel({
+  onLogout,
+  theme,
+  onChangeTheme,
+}: {
+  onLogout: () => void;
+  theme: ThemeName;
+  onChangeTheme: (t: ThemeName) => void;
+}) {
+  const { t } = useI18n();
+  const [tab, setTab] = useState<Tab>(readAdminTab);
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [error, setError] = useState('');
+
+  const switchTab = (next: Tab) => {
+    setTab(next);
+    writeAdminTab(next);
+  };
+
   const reload = useCallback(async () => {
     try {
       setError('');
       setOverview(await adminApi.overview());
     } catch (e) {
-      const msg = errText(e);
-      if (msg.includes('未登录')) onLogout();
-      else setError(msg);
+      // adminReq clears local token on HTTP 401 — check token instead of Chinese error string!
+      if (!localStorage.getItem('oj_admin_token')) {
+        onLogout();
+      } else {
+        setError(errText(e));
+      }
     }
   }, [onLogout]);
-  useEffect(() => { reload(); }, [reload]);
+
+  useEffect(() => { void reload(); }, [reload]);
+
   return (
-    <div className="admin-shell">
-      <header className="admin-topbar">
-        <div><small>OJ INSIGHT ADMIN</small><h1>管理后台</h1></div>
-        <div className="topbar-actions">
+    <div className="mx-auto flex min-h-dvh w-full max-w-[1440px] flex-col gap-6 p-4 sm:p-6">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
+        <div className="flex flex-col gap-1">
+          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
+            {t('admin.eyebrow')}
+          </span>
+          <h1 className="text-2xl font-bold leading-tight text-foreground">{t('admin.title')}</h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <LanguageSwitcher compact />
           <ThemeSwitcher theme={theme} onChange={onChangeTheme} compact />
-          <a className="btn-ghost" href="#/"><ArrowLeft size={14} />返回前台</a>
-          <button className="btn-ghost" onClick={async () => { await adminApi.logout(); onLogout(); }}><LogOut size={14} />退出登录</button>
+          <Button variant="outline" size="sm" nativeButton={false} render={<a href="#/" />}>
+            <ArrowLeftIcon size={14} trigger="parent" />
+            <span>{t('admin.backApp')}</span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={async () => {
+              await adminApi.logout().catch(() => {});
+              onLogout();
+            }}
+          >
+            <LogOutIcon size={14} trigger="parent" />
+            <span>{t('admin.logout')}</span>
+          </Button>
         </div>
       </header>
-      <nav className="admin-tabs">
-        <button className={tab === 'users' ? 'active' : ''} onClick={() => setTab('users')}><UsersRound size={15} />用户与绑定</button>
-        <button className={tab === 'groups' ? 'active' : ''} onClick={() => setTab('groups')}><Layers size={15} />用户组</button>
-        <button className={tab === 'schedule' ? 'active' : ''} onClick={() => setTab('schedule')}><Settings2 size={15} />同步计划</button>
-        <button className={tab === 'monitor' ? 'active' : ''} onClick={() => setTab('monitor')}><Activity size={15} />监控队列</button>
-        <button className={tab === 'security' ? 'active' : ''} onClick={() => setTab('security')}><KeyRound size={15} />安全设置</button>
-      </nav>
-      {error && <div className="warning"><AlertTriangle size={16} />{error}</div>}
-      {!overview && !error && <div className="loading-block">读取中…</div>}
-      {overview && tab === 'users' && <UsersTab overview={overview} reload={reload} />}
-      {overview && tab === 'groups' && <GroupsTab overview={overview} reload={reload} />}
-      {overview && tab === 'schedule' && <ScheduleTab settings={overview.settings} reload={reload} onGoMonitor={() => setTab('monitor')} />}
-      {tab === 'monitor' && <MonitorTab />}
-      {overview && tab === 'security' && <SecurityTab overview={overview} username={overview.username} onLogout={onLogout} reload={reload} />}
-      {overview && <p className="muted admin-foot">当前登录：{overview.username} · 用户 {overview.users.length} 个 / 分组 {overview.groups.length} 个</p>}
+
+      <Tabs value={tab} onValueChange={(v) => switchTab(v as Tab)}>
+        <TabsList>
+          <TabsTrigger value="users">
+            <UsersRoundIcon size={14} trigger="none" />
+            <span>{t('admin.tab.users')}</span>
+          </TabsTrigger>
+          <TabsTrigger value="groups">
+            <LayersIcon size={14} trigger="none" />
+            <span>{t('admin.tab.groups')}</span>
+          </TabsTrigger>
+          <TabsTrigger value="schedule">
+            <SettingsIcon size={14} trigger="none" />
+            <span>{t('admin.tab.schedule')}</span>
+          </TabsTrigger>
+          <TabsTrigger value="monitor">
+            <ActivityIcon size={14} trigger="none" />
+            <span>{t('admin.tab.monitor')}</span>
+          </TabsTrigger>
+          <TabsTrigger value="security">
+            <KeyRoundIcon size={14} trigger="none" />
+            <span>{t('admin.tab.security')}</span>
+          </TabsTrigger>
+        </TabsList>
+
+        {error && <InlineNotice tone="error">{error}</InlineNotice>}
+
+        <TabsContent value="users">
+          {overview ? <UsersTab overview={overview} reload={reload} /> : <Skeleton className="h-96 w-full" />}
+        </TabsContent>
+        <TabsContent value="groups">
+          {overview ? <GroupsTab overview={overview} reload={reload} /> : <Skeleton className="h-64 w-full" />}
+        </TabsContent>
+        <TabsContent value="schedule">
+          {overview ? <ScheduleTab settings={overview.settings} reload={reload} onGoMonitor={() => switchTab('monitor')} /> : <Skeleton className="h-80 w-full" />}
+        </TabsContent>
+        <TabsContent value="monitor">
+          <MonitorBoard />
+        </TabsContent>
+        <TabsContent value="security">
+          {overview ? <SecurityTab overview={overview} username={overview.username} onLogout={onLogout} reload={reload} /> : <Skeleton className="h-80 w-full" />}
+        </TabsContent>
+      </Tabs>
+
+      {overview && (
+        <footer className="mt-auto border-t border-border-soft pt-3 font-mono text-xs text-subtle">
+          {overview.username} · {overview.users.length} {t('common.usersUnit')} · {overview.groups.length} {t('admin.tab.groups')}
+        </footer>
+      )}
     </div>
   );
 }
 
-function groupNameOf(overview: AdminOverview, id: string | null) {
-  return overview.groups.find((g) => g.id === id)?.name || '未分组';
-}
-
-// -------------------------------------------------------------------- users
+// ─────────────────────────────────────────────────────────────────────────────
+// Users Tab
+// ─────────────────────────────────────────────────────────────────────────────
 
 function UsersTab({ overview, reload }: { overview: AdminOverview; reload: () => Promise<void> }) {
+  const { t } = useI18n();
+  const confirm = useConfirm();
   const [selectedId, setSelectedId] = useState<string>(overview.users[0]?.id || '');
+  const [editorDirty, setEditorDirty] = useState(false);
+
   const selected = overview.users.find((u) => u.id === selectedId) || overview.users[0] || null;
   const idleMap = new Map((overview.idle || []).map((x) => [x.userId, x]));
+  const groupNameOf = (id: string | null) => overview.groups.find((g) => g.id === id)?.name || t('common.ungrouped');
+
+  const pickUser = async (id: string) => {
+    if (id === selected?.id) return;
+    if (editorDirty) {
+      const ok = await confirm({
+        title: t('common.unsavedConfirmTitle'),
+        description: t('common.unsavedConfirmDesc'),
+        confirmLabel: t('common.discard'),
+        cancelLabel: t('common.stay'),
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    setEditorDirty(false);
+    setSelectedId(id);
+  };
+
   return (
-    <div className="admin-users">
-      <section className="panel admin-user-list">
-        <div className="panel-head"><div><small>USERS</small><h2>用户列表</h2>
-          <p>红点表示该用户已连续多日无任何活动（掉队预警，阈值见「同步计划 → 周报与通知」）。</p></div></div>
+    <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)] items-start">
+      <Card>
+        <CardHeader>
+          <CardTitleGroup eyebrow="MEMBERS" title={`${t('admin.tab.users')} (${overview.users.length})`} />
+        </CardHeader>
         <NewUserForm overview={overview} reload={reload} />
-        <div className="admin-user-items">
+        <div className="flex flex-col gap-1 border-t border-border-soft pt-3">
           {overview.users.map((u) => {
             const idle = idleMap.get(u.id);
+            const active = selected?.id === u.id;
+            const boundCount = Object.values(u.accounts || {}).filter((a) => a?.account).length;
             return (
-              <button key={u.id} className={selected?.id === u.id ? 'active' : ''} onClick={() => setSelectedId(u.id)}>
-                <strong>{u.name}{u.adminOnly && <em className="private-badge" title="仅管理员登录后可见">仅管理员</em>}{idle && <em className="idle-badge" title={idle.idle_days === null ? '从未同步过数据' : `已 ${idle.idle_days} 天无活动`}>{idle.idle_days === null ? '从未同步' : `${idle.idle_days} 天未活跃`}</em>}</strong>
-                <small>{groupNameOf(overview, u.groupId)} · {Object.values(u.accounts || {}).filter((a) => a.account).length} 个平台</small>
+              <button
+                key={u.id}
+                type="button"
+                onClick={() => void pickUser(u.id)}
+                className={cn(
+                  'flex w-full flex-col gap-0.5 rounded-[var(--radius-sm)] border p-2.5 text-left transition-colors cursor-pointer',
+                  active
+                    ? 'border-border-strong bg-secondary text-foreground'
+                    : 'border-transparent hover:bg-secondary/50 text-foreground',
+                )}
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <strong className="truncate text-sm font-semibold">{u.name}</strong>
+                  {u.adminOnly && (
+                    <Badge variant="warn" className="gap-1">
+                      <LockIcon size={10} trigger="none" />
+                    </Badge>
+                  )}
+                  {idle && (
+                    <Badge variant="bad" className="ml-auto font-mono tabular-nums">
+                      {idle.idle_days == null ? '—' : `${idle.idle_days}d`}
+                    </Badge>
+                  )}
+                </div>
+                <span className="truncate font-mono text-[0.6875rem] text-subtle">
+                  {groupNameOf(u.groupId)} · {boundCount}/6
+                </span>
               </button>
             );
           })}
-          {!overview.users.length && <div className="empty">还没有用户，先在上方新建。</div>}
+          {!overview.users.length && <EmptyState icon="inbox" size="sm" title={t('common.noData')} />}
         </div>
-      </section>
-      {selected && <UserEditor key={selected.id} user={selected} overview={overview} reload={reload} />}
+      </Card>
+
+      {selected ? (
+        <UserEditor
+          key={selected.id}
+          user={selected}
+          overview={overview}
+          reload={reload}
+          onDirtyChange={setEditorDirty}
+        />
+      ) : (
+        <EmptyState icon="inbox" size="lg" title={t('admin.users.selectHint')} />
+      )}
     </div>
   );
 }
 
 function NewUserForm({ overview, reload }: { overview: AdminOverview; reload: () => Promise<void> }) {
+  const { t } = useI18n();
   const [name, setName] = useState('');
   const [groupId, setGroupId] = useState<string>('');
   const [adminOnly, setAdminOnly] = useState(false);
   const [busy, setBusy] = useState(false);
-  const add = async () => {
+
+  const add = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (!name.trim()) return;
     setBusy(true);
-    try { await adminApi.upsertUser(null, name.trim(), groupId || null, adminOnly); setName(''); await reload(); }
-    finally { setBusy(false); }
+    try {
+      await adminApi.upsertUser(null, name.trim(), groupId || null, adminOnly);
+      setName('');
+      setAdminOnly(false);
+      showToast(t('common.saved'), { tone: 'success' });
+      await reload();
+    } catch (err) {
+      showToast(errText(err), { tone: 'error' });
+    } finally {
+      setBusy(false);
+    }
   };
+
   return (
-    <div className="admin-inline-form">
-      <input placeholder="新用户名称" value={name} onChange={(e) => setName(e.target.value)} />
-      <Select ariaLabel="新用户分组" value={groupId} onValueChange={setGroupId} options={[{ value: '', label: '未分组' }, ...overview.groups.map((g) => ({ value: g.id, label: g.name }))]} />
-      <label className="toggle-row admin-only-toggle" title="仅管理员登录后可见">
-        <input type="checkbox" checked={adminOnly} onChange={(e) => setAdminOnly(e.target.checked)} />
-        <span>仅管理员可见</span>
-      </label>
-      <button className="btn-ghost" onClick={add} disabled={busy || !name.trim()}><Plus size={14} />添加用户</button>
-    </div>
+    <form onSubmit={add} className="flex flex-col gap-2">
+      <Input
+        placeholder={t('admin.users.namePlaceholder')}
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+      />
+      <div className="flex items-center gap-2">
+        <div className="flex-1 min-w-0">
+          <Select
+            size="sm"
+            ariaLabel={t('cmp.groupFilter')}
+            value={groupId}
+            onValueChange={setGroupId}
+            options={[{ value: '', label: t('common.ungrouped') }, ...overview.groups.map((g) => ({ value: g.id, label: g.name }))]}
+          />
+        </div>
+        <Button type="submit" variant="default" size="sm" loading={busy} disabled={!name.trim()}>
+          <PlusIcon size={14} trigger="parent" />
+          <span>{t('common.add')}</span>
+        </Button>
+      </div>
+      <Checkbox checked={adminOnly} onCheckedChange={setAdminOnly} label={t('admin.users.adminOnlyLabel')} />
+    </form>
   );
 }
 
-function UserEditor({ user, overview, reload }: { user: NonNullable<AdminOverview['users'][number]>; overview: AdminOverview; reload: () => Promise<void> }) {
+function serializeBindings(accounts: AdminOverview['users'][number]['accounts']) {
+  return JSON.stringify(
+    PLATFORM_ORDER
+      .map((p) => ({ p, acc: accounts?.[p] }))
+      .filter((x): x is { p: Platform; acc: { account: string; secret: string } } => !!x.acc?.account)
+      .map(({ p, acc }) => ({ platform: p, account: acc.account, secret: acc.secret || '' })),
+    null,
+    2,
+  );
+}
+
+function UserEditor({
+  user,
+  overview,
+  reload,
+  onDirtyChange,
+}: {
+  user: AdminOverview['users'][number];
+  overview: AdminOverview;
+  reload: () => Promise<void>;
+  onDirtyChange: (dirty: boolean) => void;
+}) {
+  const { t, locale } = useI18n();
+  const confirm = useConfirm();
   const [name, setName] = useState(user.name);
   const [groupId, setGroupId] = useState(user.groupId || '');
   const [adminOnly, setAdminOnly] = useState(!!user.adminOnly);
-  const [bindings, setBindings] = useState<Record<string, { account: string; secret: string }>>(() => {
-    const next: Record<string, { account: string; secret: string }> = {};
-    for (const p of PLATFORM_ORDER) next[p] = { account: user.accounts?.[p]?.account || '', secret: user.accounts?.[p]?.secret || '' };
+  const [bindings, setBindings] = useState<Record<Platform, { account: string; secret: string }>>(() => {
+    const next = {} as Record<Platform, { account: string; secret: string }>;
+    for (const p of PLATFORM_ORDER) {
+      next[p] = { account: user.accounts?.[p]?.account || '', secret: user.accounts?.[p]?.secret || '' };
+    }
     return next;
   });
-  const [jsonText, setJsonText] = useState(() => JSON.stringify(
-    PLATFORM_ORDER
-      .map((p) => ({ p, acc: user.accounts?.[p] }))
-      .filter((x): x is { p: Platform; acc: { account: string; secret: string } } => !!x.acc?.account)
-      .map(({ p, acc }) => ({ platform: p, account: acc.account, secret: acc.secret || '' })),
-    null, 2,
-  ));
-  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const [jsonText, setJsonText] = useState(() => serializeBindings(user.accounts));
+  const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
-  // 某行的输入与服务器不一致时视为「未保存」，用于高亮提示。
   const profileDirty = name.trim() !== user.name || (groupId || null) !== (user.groupId ?? null) || adminOnly !== !!user.adminOnly;
   const isDirty = (p: Platform) =>
     (user.accounts?.[p]?.account || '') !== bindings[p].account ||
     (user.accounts?.[p]?.secret || '') !== bindings[p].secret;
-  const hasDirty = profileDirty || PLATFORM_ORDER.some(isDirty);
+  const dirtyPlatforms = PLATFORM_ORDER.filter(isDirty);
+  const hasDirty = profileDirty || dirtyPlatforms.length > 0;
 
-  const say = (text: string, ok = true) => { setMsg({ text, ok }); window.setTimeout(() => setMsg(null), 3600); };
+  useEffect(() => { onDirtyChange(hasDirty); }, [hasDirty, onDirtyChange]);
 
-  const saveProfile = async () => {
-    try { await adminApi.upsertUser(user.id, name.trim(), groupId || null, adminOnly); say('资料已保存'); await reload(); }
-    catch (e) { say(errText(e), false); }
+  const syncJsonFromBindings = (next: Record<Platform, { account: string; secret: string }>) => {
+    const list = PLATFORM_ORDER
+      .filter((p) => next[p].account.trim())
+      .map((p) => ({ platform: p, account: next[p].account, secret: next[p].secret }));
+    setJsonText(JSON.stringify(list, null, 2));
   };
+
   const saveBinding = async (platform: Platform) => {
     try {
       await adminApi.saveAccount(user.id, platform, bindings[platform].account, bindings[platform].secret);
-      say(`${PLATFORM_META[platform].name} 绑定已保存`);
-      // 只刷新概览数据；本地输入框状态保留，避免把其他行未保存的编辑冲掉。
+      syncJsonFromBindings(bindings);
+      showToast(`${getPlatformName(platform, locale)}: ${t('common.saved')}`, { tone: 'success' });
       await reload();
-    } catch (e) { say(errText(e), false); }
+    } catch (e) {
+      showToast(errText(e), { tone: 'error' });
+    }
   };
+
+  // Only sends changed profile / dirty platform bindings (no blind 6-request loop)
   const saveAll = async () => {
+    if (!name.trim()) {
+      showToast(t('admin.users.namePlaceholder'), { tone: 'warning' });
+      return;
+    }
+    setSaving(true);
     try {
-      if (!name.trim()) throw new Error('用户名不能为空');
-      // 先保存用户名/分组，再保存全部平台绑定——一个按钮搞定。
       if (profileDirty) await adminApi.upsertUser(user.id, name.trim(), groupId || null, adminOnly);
-      for (const p of PLATFORM_ORDER) {
+      for (const p of dirtyPlatforms) {
         await adminApi.saveAccount(user.id, p, bindings[p].account, bindings[p].secret);
       }
-      say('用户资料与全部绑定已保存');
+      syncJsonFromBindings(bindings);
+      showToast(t('common.saved'), { tone: 'success' });
       await reload();
-    } catch (e) { say(errText(e), false); }
+    } catch (e) {
+      showToast(errText(e), { tone: 'error' });
+    } finally {
+      setSaving(false);
+    }
   };
+
   const removeUser = async () => {
-    if (!confirm(`删除用户「${user.name}」？其全部同步数据将被删除，不可恢复。`)) return;
-    try { await adminApi.deleteUser(user.id); await reload(); }
-    catch (e) { say(errText(e), false); }
+    const ok = await confirm({
+      title: t('admin.users.deleteConfirmTitle', { name: user.name }),
+      description: t('admin.users.deleteConfirmDesc'),
+      confirmLabel: t('admin.users.deleteUser'),
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await adminApi.deleteUser(user.id);
+      showToast(t('common.saved'), { tone: 'success' });
+      await reload();
+    } catch (e) {
+      showToast(errText(e), { tone: 'error' });
+    }
   };
+
+  const clearData = async () => {
+    const ok = await confirm({
+      title: t('admin.users.clearConfirmTitle', { name: user.name }),
+      description: t('admin.users.clearConfirmDesc'),
+      confirmLabel: t('admin.users.clearData'),
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await adminApi.clearData(user.id, null);
+      showToast(t('common.saved'), { tone: 'success' });
+      await reload();
+    } catch (e) {
+      showToast(errText(e), { tone: 'error' });
+    }
+  };
+
   const doSync = async (full: boolean) => {
     setSyncing(true);
     try {
       const r = await adminApi.sync(user.id, null, full);
       const fails = r.results.filter((x) => x.status !== 'ok').length;
-      say(`同步完成：${r.results.length - fails} 成功 / ${fails} 失败`, fails === 0);
+      showToast(
+        `${r.results.length - fails} OK / ${fails} err`,
+        { tone: fails ? 'warning' : 'success' },
+      );
       await reload();
-    } catch (e) { say(errText(e), false); }
-    finally { setSyncing(false); }
+    } catch (e) {
+      showToast(errText(e), { tone: 'error' });
+    } finally {
+      setSyncing(false);
+    }
   };
-  const clearData = async () => {
-    if (!confirm(`清空「${user.name}」的全部本地同步数据？账号绑定保留。`)) return;
-    try { await adminApi.clearData(user.id, null); say('数据已清空'); await reload(); }
-    catch (e) { say(errText(e), false); }
-  };
+
   const importJson = async () => {
     try {
       const parsed = JSON.parse(jsonText);
-      if (!Array.isArray(parsed)) throw new Error('JSON 必须是数组');
+      if (!Array.isArray(parsed)) throw new Error('JSON must be an array');
+      const next = { ...bindings };
       for (const item of parsed) {
-        if (!item || !PLATFORM_ORDER.includes(item.platform)) throw new Error(`未知平台：${item?.platform}`);
-        await adminApi.saveAccount(user.id, item.platform, String(item.account ?? ''), String(item.secret ?? ''));
+        if (!item || !PLATFORM_ORDER.includes(item.platform)) throw new Error(`Unknown platform: ${item?.platform}`);
+        const p = item.platform as Platform;
+        const account = String(item.account ?? '');
+        const secret = String(item.secret ?? '');
+        await adminApi.saveAccount(user.id, p, account, secret);
+        next[p] = { account, secret };
       }
-      say(`已导入 ${parsed.length} 条绑定`); await reload();
-    } catch (e) { say(`导入失败：${errText(e)}`, false); }
+      setBindings(next);
+      showToast(t('common.saved'), { tone: 'success' });
+      await reload();
+    } catch (e) {
+      showToast(errText(e), { tone: 'error' });
+    }
   };
 
   return (
-    <section className="panel admin-user-editor">
-      <div className="panel-head"><div><small>USER PROFILE</small><h2>编辑用户 · {user.name}{profileDirty ? '（资料未保存）' : ''}</h2></div>
-        <div className="topbar-actions">
-          <button className="primary" onClick={saveAll} disabled={syncing}><Save size={14} />{hasDirty ? '保存全部 *' : '保存全部'}</button>
-          <button className="btn-ghost" onClick={() => doSync(false)} disabled={syncing}><RefreshCw size={14} className={syncing ? 'spin' : ''} />增量同步</button>
-          <button className="btn-ghost" onClick={() => doSync(true)} disabled={syncing}>重建全部</button>
+    <Card>
+      <CardHeader>
+        <CardTitleGroup
+          eyebrow={user.id}
+          title={
+            <span className="inline-flex items-center gap-2">
+              <span>{user.name}</span>
+              {hasDirty && <Badge variant="warn">{t('common.unsavedChanges')}</Badge>}
+            </span>
+          }
+        />
+        <div className="flex flex-wrap gap-2">
+          <Button variant="default" size="sm" loading={saving} disabled={!hasDirty} onClick={() => void saveAll()}>
+            <SaveIcon size={14} trigger="parent" />
+            <span>{t('admin.users.saveAll')}</span>
+          </Button>
+          <Button variant="secondary" size="sm" loading={syncing} onClick={() => void doSync(false)}>
+            <RefreshIcon size={14} trigger="parent" />
+            <span>{t('admin.users.syncNow')}</span>
+          </Button>
+          <Button variant="outline" size="sm" disabled={syncing} onClick={() => void doSync(true)}>
+            {t('data.fullRebuild')}
+          </Button>
+        </div>
+      </CardHeader>
+
+      <div className="grid gap-3 rounded-[var(--radius-md)] border border-border-soft bg-surface/50 p-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto] items-end">
+        <Field label={t('admin.users.namePlaceholder')}>
+          <Input value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <Field label={t('cmp.groupFilter')}>
+          <Select
+            value={groupId}
+            onValueChange={setGroupId}
+            options={[{ value: '', label: t('common.ungrouped') }, ...overview.groups.map((g) => ({ value: g.id, label: g.name }))]}
+          />
+        </Field>
+        <div className="flex h-9 items-center">
+          <Checkbox checked={adminOnly} onCheckedChange={setAdminOnly} label={t('admin.users.adminOnlyLabel')} />
         </div>
       </div>
-      {msg && <div className={`account-json-msg${msg.ok ? '' : ' error'}`}>{msg.text}</div>}
-      <div className="admin-profile-row">
-        <label>用户名{profileDirty && <em className="dirty-mark">未保存</em>}<input value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') saveProfile(); }} /></label>
-        <label>所属分组<Select value={groupId} onValueChange={setGroupId} options={[{ value: '', label: '未分组' }, ...overview.groups.map((g) => ({ value: g.id, label: g.name }))]} /></label>
-        <label className="toggle-row admin-only-toggle" title="开启后：该用户不出现在排行榜、全站汇总、团队动态、提交记录等任何公开页面，只有管理员登录后可以查看其全部数据">
-          <input type="checkbox" checked={adminOnly} onChange={(e) => setAdminOnly(e.target.checked)} />
-          <span>仅管理员登录后可见{adminOnly ? '（已开启）' : ''}</span>
-        </label>
-        <div className="admin-profile-actions">
-          <button className="btn-ghost" onClick={saveProfile}><Save size={14} />保存资料</button>
-          <button className="btn-ghost danger" onClick={removeUser}><Trash2 size={14} />删除用户</button>
-        </div>
+
+      <div className="flex flex-col divide-y divide-border-soft">
+        {PLATFORM_ORDER.map((p) => {
+          const dirty = isDirty(p);
+          return (
+            <div key={p} className={cn('grid grid-cols-1 gap-2 py-3 md:grid-cols-[140px_minmax(0,1fr)_minmax(0,1fr)_auto] md:items-center', dirty && 'bg-[var(--warn-bg)]/40 -mx-2 px-2 rounded-[var(--radius-sm)]')}>
+              <span className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
+                <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />
+                <span>{getPlatformName(p, locale)}</span>
+              </span>
+              <Input
+                value={bindings[p].account}
+                placeholder={getPlatformHint(p, locale)}
+                aria-label={`${getPlatformName(p, locale)} account`}
+                onChange={(e) => setBindings({ ...bindings, [p]: { ...bindings[p], account: e.target.value } })}
+                onKeyDown={(e) => { if (e.key === 'Enter') void saveBinding(p); }}
+              />
+              {p === 'qoj' ? (
+                <PasswordInput
+                  value={bindings[p].secret}
+                  placeholder={getPlatformSecretHint(p, locale)}
+                  aria-label="QOJ Cookie"
+                  onChange={(e) => setBindings({ ...bindings, [p]: { ...bindings[p], secret: e.target.value } })}
+                />
+              ) : <div className="hidden md:block" />}
+              <Button variant={dirty ? 'default' : 'ghost'} size="xs" onClick={() => void saveBinding(p)}>
+                {t('common.save')}
+              </Button>
+            </div>
+          );
+        })}
       </div>
-      <div className="admin-bindings">
-        {PLATFORM_ORDER.map((p) => (
-          <div className={`admin-binding-row${isDirty(p) ? ' dirty' : ''}`} key={p}>
-            <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />
-            <strong>{PLATFORM_META[p].name}{isDirty(p) && <em className="dirty-mark">未保存</em>}</strong>
-            <input value={bindings[p].account} placeholder={PLATFORM_META[p].accountHint}
-              onChange={(e) => setBindings({ ...bindings, [p]: { ...bindings[p], account: e.target.value } })}
-              onKeyDown={(e) => { if (e.key === 'Enter') saveBinding(p); }} />
-            {p === 'qoj'
-              ? <input type="password" value={bindings[p].secret} placeholder={PLATFORM_META[p].secretHint}
-                  onChange={(e) => setBindings({ ...bindings, [p]: { ...bindings[p], secret: e.target.value } })} />
-              : <span />}
-            <button className="btn-ghost" onClick={() => saveBinding(p)}>保存</button>
+
+      <div className="flex flex-col gap-2 rounded-[var(--radius-md)] border border-border-soft bg-surface/50 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <strong className="text-xs font-semibold text-foreground">{t('admin.users.jsonBulk')}</strong>
+          <div className="flex gap-2">
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                navigator.clipboard.writeText(jsonText)
+                  .then(() => showToast(t('common.copied'), { tone: 'success' }))
+                  .catch(() => showToast(t('common.copyFailed'), { tone: 'error' }));
+              }}
+            >
+              <CopyIcon size={12} trigger="parent" />
+              <span>{t('admin.users.jsonCopy')}</span>
+            </Button>
+            <Button variant="secondary" size="xs" onClick={() => void importJson()}>
+              {t('admin.users.jsonApply')}
+            </Button>
           </div>
-        ))}
-      </div>
-      <div className="admin-json">
-        <div className="panel-head"><div><small>BULK BINDING</small><h3>批量绑定 JSON</h3></div>
-          <div className="topbar-actions">
-            <button className="btn-ghost" onClick={() => navigator.clipboard.writeText(jsonText).then(() => say('已复制'))}><Save size={13} />复制</button>
-            <button className="btn-ghost" onClick={importJson}><Check size={13} />导入</button>
-          </div>
         </div>
-        <textarea value={jsonText} onChange={(e) => setJsonText(e.target.value)} spellCheck={false}
-          placeholder='[{ "platform": "codeforces", "account": "handle", "secret": "" }]' />
+        <Textarea value={jsonText} onChange={(e) => setJsonText(e.target.value)} spellCheck={false} className="font-mono text-xs" />
       </div>
-      <div className="danger-zone">
-        <div><strong>清空该用户数据</strong><p>删除此用户所有平台的提交缓存、活动统计与同步状态；账号绑定保留。</p></div>
-        <button onClick={clearData}><Trash2 size={15} />清空数据</button>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-[var(--bad-border)] bg-[var(--bad-bg)] p-3">
+        <span className="text-xs text-muted-foreground">{t('admin.users.clearConfirmDesc')}</span>
+        <div className="flex gap-2">
+          <Button variant="destructive-outline" size="xs" onClick={() => void clearData()}>
+            {t('admin.users.clearData')}
+          </Button>
+          <Button variant="destructive" size="xs" onClick={() => void removeUser()}>
+            <TrashIcon size={12} trigger="parent" />
+            <span>{t('admin.users.deleteUser')}</span>
+          </Button>
+        </div>
       </div>
-    </section>
+    </Card>
   );
 }
 
-// ------------------------------------------------------------------- groups
+// ─────────────────────────────────────────────────────────────────────────────
+// Groups Tab
+// ─────────────────────────────────────────────────────────────────────────────
 
 function GroupsTab({ overview, reload }: { overview: AdminOverview; reload: () => Promise<void> }) {
+  const { t } = useI18n();
+  const confirm = useConfirm();
   const [name, setName] = useState('');
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
-  const say = (text: string, ok = true) => { setMsg({ text, ok }); window.setTimeout(() => setMsg(null), 3600); };
-  const membersOf = (id: string) => overview.users.filter((u) => u.groupId === id);
-  const add = async () => {
+
+  const add = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (!name.trim()) return;
     setBusy(true);
-    try { await adminApi.upsertGroup(null, name.trim()); setName(''); say('分组已创建'); await reload(); }
-    catch (e) { say(errText(e), false); }
-    finally { setBusy(false); }
+    try {
+      await adminApi.upsertGroup(null, name.trim());
+      setName('');
+      showToast(t('common.saved'), { tone: 'success' });
+      await reload();
+    } catch (err) {
+      showToast(errText(err), { tone: 'error' });
+    } finally {
+      setBusy(false);
+    }
   };
+
   return (
-    <section className="panel admin-groups">
-      <div className="panel-head"><div><small>GROUPS</small><h2>用户组管理</h2><p>用户组用于在前台侧边栏对用户分组展示。</p></div></div>
-      <div className="admin-inline-form">
-        <input placeholder="新分组名称" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add(); }} />
-        <button className="btn-ghost" onClick={add} disabled={busy || !name.trim()}><Plus size={14} />添加分组</button>
+    <Card>
+      <CardHeader>
+        <CardTitleGroup eyebrow="GROUPS" title={t('admin.tab.groups')} />
+      </CardHeader>
+      <form onSubmit={add} className="flex max-w-md items-center gap-2">
+        <Input placeholder={t('admin.groups.namePlaceholder')} value={name} onChange={(e) => setName(e.target.value)} />
+        <Button type="submit" variant="default" size="sm" loading={busy} disabled={!name.trim()}>
+          <PlusIcon size={14} trigger="parent" />
+          <span>{t('admin.groups.new')}</span>
+        </Button>
+      </form>
+      <div className="flex flex-col divide-y divide-border-soft">
+        {overview.groups.map((g) => {
+          const count = overview.users.filter((u) => u.groupId === g.id).length;
+          return (
+            <div key={g.id} className="flex flex-wrap items-center gap-3 py-3">
+              <Input
+                value={edits[g.id] ?? g.name}
+                onChange={(e) => setEdits({ ...edits, [g.id]: e.target.value })}
+                className="max-w-xs"
+              />
+              <Badge variant="neutral" className="font-mono tabular-nums">
+                {count} {t('common.usersUnit')}
+              </Badge>
+              <div className="ml-auto flex gap-2">
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  onClick={async () => {
+                    try {
+                      await adminApi.upsertGroup(g.id, (edits[g.id] ?? g.name).trim());
+                      showToast(t('common.saved'), { tone: 'success' });
+                      await reload();
+                    } catch (err) {
+                      showToast(errText(err), { tone: 'error' });
+                    }
+                  }}
+                >
+                  {t('common.save')}
+                </Button>
+                <Button
+                  variant="destructive-outline"
+                  size="xs"
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: t('admin.groups.deleteConfirmTitle', { name: g.name }),
+                      description: t('admin.groups.deleteConfirmDesc'),
+                      confirmLabel: t('common.delete'),
+                      destructive: true,
+                    });
+                    if (!ok) return;
+                    try {
+                      await adminApi.deleteGroup(g.id);
+                      showToast(t('common.saved'), { tone: 'success' });
+                      await reload();
+                    } catch (err) {
+                      showToast(errText(err), { tone: 'error' });
+                    }
+                  }}
+                >
+                  <TrashIcon size={12} trigger="parent" />
+                  <span>{t('common.delete')}</span>
+                </Button>
+              </div>
+            </div>
+          );
+        })}
+        {!overview.groups.length && <EmptyState icon="inbox" size="sm" title={t('common.noData')} />}
       </div>
-      {msg && <div className={`account-json-msg${msg.ok ? '' : ' error'}`} style={{ marginBottom: 10 }}>{msg.text}</div>}
-      <div className="admin-group-list">
-        {overview.groups.map((g) => (
-          <div className="admin-group-row" key={g.id}>
-            <input value={edits[g.id] ?? g.name} onChange={(e) => setEdits({ ...edits, [g.id]: e.target.value })} />
-            <small>{membersOf(g.id).length} 个成员</small>
-            <button className="btn-ghost" onClick={async () => { try { await adminApi.upsertGroup(g.id, edits[g.id] ?? g.name); say('分组已保存'); await reload(); } catch (err) { say(errText(err), false); } }}>保存</button>
-            <button className="btn-ghost danger" onClick={async () => {
-              if (!confirm(`删除分组「${g.name}」？组内用户将移动到「未分组」。`)) return;
-              try { await adminApi.deleteGroup(g.id); say('分组已删除'); await reload(); } catch (err) { say(errText(err), false); }
-            }}><Trash2 size={13} />删除</button>
-          </div>
-        ))}
-        {!overview.groups.length && <div className="empty">暂无分组。</div>}
-      </div>
-    </section>
+    </Card>
   );
 }
 
-// ----------------------------------------------------------------- schedule
+// ─────────────────────────────────────────────────────────────────────────────
+// Schedule & Proxy Tab
+// ─────────────────────────────────────────────────────────────────────────────
 
-function slotPreview(schedule: ScheduleSettings, userNames: string[], count = 4) {
+function slotPreview(schedule: ScheduleSettings, count = 4) {
   const startHour = Math.min(23, Math.max(0, Math.floor(Number(schedule.startHour) || 0)));
   const intervalHours = Math.min(24, Math.max(1, Math.floor(Number(schedule.intervalHours) || 1)));
   const cands: number[] = [];
@@ -364,23 +860,36 @@ function slotPreview(schedule: ScheduleSettings, userNames: string[], count = 4)
     }
   }
   cands.sort((a, b) => a - b);
-  return cands.filter((t) => t > now).slice(0, count).map((t) => ({ at: new Date(t), users: userNames.slice(0, 3) }));
+  return cands.filter((ts) => ts > now).slice(0, count).map((ts) => new Date(ts));
 }
 
-const PERIOD_OPTIONS: Array<{ value: 'week' | 'month' | 'year' | 'total'; label: string }> = [
-  { value: 'week', label: '本周' },
-  { value: 'month', label: '本月' },
-  { value: 'year', label: '本年' },
-  { value: 'total', label: '总计' },
-];
-
-function ScheduleTab({ settings, reload, onGoMonitor }: { settings: AdminOverview['settings']; reload: () => Promise<void>; onGoMonitor: () => void }) {
+function ScheduleTab({
+  settings,
+  reload,
+  onGoMonitor,
+}: {
+  settings: AdminOverview['settings'];
+  reload: () => Promise<void>;
+  onGoMonitor: () => void;
+}) {
+  const { t, locale } = useI18n();
+  const confirm = useConfirm();
   const [form, setForm] = useState<ScheduleSettings>(settings.schedule);
-  const [defaultPeriod, setDefaultPeriod] = useState(settings.summary?.defaultPeriod || 'week');
-  // 抓取出口：默认本机直连，可整体切换或按平台覆盖
+  const [defaultPeriod, setDefaultPeriod] = useState<CardPeriod>(settings.summary?.defaultPeriod || 'week');
   const [proxy, setProxy] = useState<ProxySettings>(() => ({ ...emptyProxy(), ...(settings.proxy || {}) }));
   const [ovPlatform, setOvPlatform] = useState<Platform | ''>('');
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ text: string; ok: boolean } | null>(null);
+  const [syncAllRemaining, setSyncAllRemaining] = useState(0);
+  const [syncAllBusy, setSyncAllBusy] = useState(false);
+
   const override = ovPlatform ? proxy.by_platform?.[ovPlatform] : undefined;
+  const activeMode: ProxyMode = ovPlatform ? (override?.mode || 'direct') : proxy.mode;
+  const activeHost = ovPlatform ? (override?.host || '') : proxy.host;
+  const activePort = ovPlatform ? (override?.port || 0) : proxy.port;
+  const activeUser = ovPlatform ? (override?.username || '') : proxy.username;
+  const activePass = ovPlatform ? (override?.password || '') : proxy.password;
+
   const setProxyField = (key: 'host' | 'port' | 'username' | 'password', value: string | number) => {
     if (!ovPlatform) { setProxy((prev) => ({ ...prev, [key]: value })); return; }
     setProxy((prev) => {
@@ -390,6 +899,7 @@ function ScheduleTab({ settings, reload, onGoMonitor }: { settings: AdminOvervie
       return { ...prev, by_platform: byPlatform };
     });
   };
+
   const setProxyMode = (mode: ProxyMode) => {
     if (!ovPlatform) { setProxy((prev) => ({ ...prev, mode })); return; }
     setProxy((prev) => {
@@ -399,6 +909,7 @@ function ScheduleTab({ settings, reload, onGoMonitor }: { settings: AdminOvervie
       return { ...prev, by_platform: byPlatform };
     });
   };
+
   const clearOverride = () => {
     if (!ovPlatform) return;
     setProxy((prev) => {
@@ -407,405 +918,741 @@ function ScheduleTab({ settings, reload, onGoMonitor }: { settings: AdminOvervie
       return { ...prev, by_platform: byPlatform };
     });
   };
-  const activeMode: ProxyMode = ovPlatform ? (override?.mode || 'direct') : proxy.mode;
-  const activeHost = ovPlatform ? (override?.host || '') : proxy.host;
-  const activePort = ovPlatform ? (override?.port || 0) : proxy.port;
-  const activeUser = ovPlatform ? (override?.username || '') : proxy.username;
-  const activePass = ovPlatform ? (override?.password || '') : proxy.password;
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState('');
-  const [syncAllRemaining, setSyncAllRemaining] = useState(0);
-  const [syncAllBusy, setSyncAllBusy] = useState(false);
-  const [syncAllMsg, setSyncAllMsg] = useState<{ text: string; ok: boolean } | null>(null);
-  const preview = useMemo(
-    () => slotPreview(form, ['用户A', '用户B', '用户C']),
-    [form],
-  );
-  // 轮询剩余待刷新用户数：入队后立即有反馈，其他会话触发的一轮也能看到
+
+  const preview = useMemo(() => slotPreview(form), [form]);
+
   const pollHealth = useCallback(async () => {
+    if (document.hidden) return;
     try {
       const h = await api.health();
       setSyncAllRemaining(h.scheduler?.sync_all_remaining || 0);
-    } catch { /* 服务暂不可达时保留上次状态 */ }
+    } catch { /* ignore */ }
   }, []);
+
   useEffect(() => {
-    pollHealth();
-    const t = setInterval(pollHealth, 3000);
-    return () => clearInterval(t);
+    void pollHealth();
+    const timer = setInterval(() => void pollHealth(), 3000);
+    return () => clearInterval(timer);
   }, [pollHealth]);
-  const save = async () => {
-    setBusy(true); setMsg('');
+
+  const saveAll = async () => {
+    setBusy(true);
+    setFeedback(null);
     try {
       await adminApi.saveSettings({ schedule: form, summary: { defaultPeriod }, proxy });
-      setMsg('已保存：同步计划与抓取出口立即生效，全站汇总默认周期已更新。');
+      setFeedback({ text: t('common.saved'), ok: true });
+      showToast(t('common.saved'), { tone: 'success' });
       await reload();
+    } catch (e) {
+      setFeedback({ text: errText(e), ok: false });
+    } finally {
+      setBusy(false);
     }
-    catch (e) { setMsg(errText(e)); }
-    finally { setBusy(false); }
   };
+
   const runSyncAll = async (full: boolean) => {
-    if (full && !confirm('对全部用户执行全量重建？将重新抓取每个平台的历史数据，耗时长且对各 OJ 请求量大，确定继续？')) return;
-    setSyncAllBusy(true); setSyncAllMsg(null);
+    if (full) {
+      const ok = await confirm({
+        title: t('admin.schedule.syncAllFullConfirmTitle'),
+        description: t('admin.schedule.syncAllFullConfirmDesc'),
+        confirmLabel: t('admin.schedule.syncAllFull'),
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    setSyncAllBusy(true);
     try {
       const r = await adminApi.syncAll(full);
-      setSyncAllMsg({
-        text: `已加入队列：${r.enqueued} 个用户将依次${full ? '全量重建' : '增量刷新'}${r.skipped ? `，跳过 ${r.skipped} 个未绑定账号的用户` : ''}。`,
-        ok: true,
-      });
+      showToast(`${r.enqueued} queued${r.skipped ? `, ${r.skipped} skipped` : ''}`, { tone: 'success' });
       await pollHealth();
-    } catch (e) { setSyncAllMsg({ text: errText(e), ok: false }); }
-    finally { setSyncAllBusy(false); }
+    } catch (e) {
+      showToast(errText(e), { tone: 'error' });
+    } finally {
+      setSyncAllBusy(false);
+    }
   };
+
   return (
-    <div className="admin-stack">
-      <section className="panel">
-        <div className="panel-head"><div><small>AUTO SYNC SCHEDULE</small><h2>自动同步计划</h2><p>每天从指定小时开始，每隔固定小时数刷新一次（包含起始时刻）；同一时刻多个用户按顺序错开执行。</p></div></div>
-        <div className="admin-form-grid">
-          <label className="toggle-row">
-            <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
-            <span>启用自动同步{form.enabled ? '（已启用）' : '（已停用）'}</span>
+    <div className="flex flex-col gap-4">
+      <Card>
+        <CardHeader>
+          <CardTitleGroup eyebrow="AUTO SYNC" title={t('admin.schedule.title')} description={t('admin.schedule.desc')} />
+          <label className="inline-flex items-center gap-2 text-xs font-medium text-foreground">
+            <Switch checked={form.enabled} onCheckedChange={(v) => setForm({ ...form, enabled: v })} />
+            <span>{t('admin.schedule.enable')}</span>
           </label>
-          <label>每日开始小时（0–23）<input type="number" min={0} max={23} value={form.startHour} onChange={(e) => setForm({ ...form, startHour: Math.min(23, Math.max(0, Math.floor(Number(e.target.value) || 0))) })} /></label>
-          <label>刷新间隔（小时，1–24）<input type="number" min={1} max={24} value={form.intervalHours} onChange={(e) => setForm({ ...form, intervalHours: Math.min(24, Math.max(1, Math.floor(Number(e.target.value) || 1))) })} /></label>
-          <label>用户间错开分钟（0–720）<input type="number" min={0} max={720} value={form.userStaggerMinutes} onChange={(e) => setForm({ ...form, userStaggerMinutes: Math.min(720, Math.max(0, Math.floor(Number(e.target.value) || 0))) })} /></label>
+        </CardHeader>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label={t('admin.schedule.startHour')}>
+            <Input
+              type="number"
+              min={0}
+              max={23}
+              value={form.startHour}
+              onChange={(e) => setForm({ ...form, startHour: Math.min(23, Math.max(0, Math.floor(Number(e.target.value) || 0))) })}
+              className="font-mono"
+            />
+          </Field>
+          <Field label={t('admin.schedule.interval')}>
+            <Input
+              type="number"
+              min={1}
+              max={24}
+              value={form.intervalHours}
+              onChange={(e) => setForm({ ...form, intervalHours: Math.min(24, Math.max(1, Math.floor(Number(e.target.value) || 1))) })}
+              className="font-mono"
+            />
+          </Field>
+          <Field label={t('admin.schedule.stagger')}>
+            <Input
+              type="number"
+              min={0}
+              max={720}
+              value={form.userStaggerMinutes}
+              onChange={(e) => setForm({ ...form, userStaggerMinutes: Math.min(720, Math.max(0, Math.floor(Number(e.target.value) || 0))) })}
+              className="font-mono"
+            />
+          </Field>
         </div>
-        <div className="admin-preview">
-          <small>下次执行预览（UTC+8）：</small>
-          <ul>
-            {preview.map(({ at }, i) => (
-              <li key={i}>
-                <strong>{at.toLocaleString('zh-CN', { hour12: false })}</strong>
-                {form.enabled && (
-                  <span>
-                    {' '}→ 用户A {new Date(at.getTime()).toLocaleTimeString('zh-CN', { hour12: false })}
-                    {form.userStaggerMinutes > 0 && <> · 用户B +{form.userStaggerMinutes}min · 用户C +{form.userStaggerMinutes * 2}min…</>}
-                  </span>
-                )}
-              </li>
+        <div className="rounded-[var(--radius-md)] bg-secondary/60 p-3">
+          <span className="mb-1 block font-mono text-[0.6875rem] uppercase tracking-wider text-subtle">
+            {t('admin.schedule.preview')}
+          </span>
+          <div className="flex flex-wrap gap-2 font-mono text-xs tabular-nums text-foreground">
+            {preview.map((at, i) => (
+              <Badge key={i} variant="outline">{at.toLocaleString(locale, { hour12: false })}</Badge>
             ))}
-          </ul>
-          <small className="muted">默认配置即需求值：从 0 点开始、每 4 小时（00:00 / 04:00 / …）、每个用户间隔 10 分钟。以上示例用户名仅作演示。</small>
+          </div>
         </div>
-      </section>
+      </Card>
 
-      <section className="panel">
-        <div className="panel-head"><div><small>MANUAL SYNC ALL</small><h2>一键刷新全部用户</h2><p>立即把所有已绑定账号的用户加入同步队列：与自动计划共用同一条串行队列，按各平台限流依次执行；期间可随时在「监控队列」查看实时进度。</p></div></div>
-        <div className="csv-actions">
-          <button className="primary" onClick={() => runSyncAll(false)} disabled={syncAllBusy || syncAllRemaining > 0}>
-            <RefreshCw size={15} className={syncAllRemaining > 0 ? 'spin' : ''} />
-            {syncAllRemaining > 0 ? `正在刷新全部用户 · 剩余 ${syncAllRemaining} 人` : '一键刷新全部用户（增量）'}
-          </button>
-          <button className="btn-ghost" onClick={() => runSyncAll(true)} disabled={syncAllBusy || syncAllRemaining > 0}>全量重建全部用户</button>
-          <button className="btn-ghost" onClick={onGoMonitor}><Activity size={15} />监控队列</button>
-          {syncAllMsg && <span className={`account-json-msg${syncAllMsg.ok ? '' : ' error'}`}>{syncAllMsg.text}</span>}
+      <Card>
+        <CardHeader>
+          <CardTitleGroup eyebrow="MANUAL SYNC ALL" title={t('admin.schedule.syncAllTitle')} />
+          {syncAllRemaining > 0 && (
+            <Badge variant="warn" className="font-mono tabular-nums">
+              {t('admin.schedule.remaining', { n: syncAllRemaining })}
+            </Badge>
+          )}
+        </CardHeader>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="default" size="sm" loading={syncAllBusy || syncAllRemaining > 0} onClick={() => void runSyncAll(false)}>
+            <RefreshIcon size={14} trigger="parent" />
+            <span>{t('admin.schedule.syncAllInc')}</span>
+          </Button>
+          <Button variant="outline" size="sm" disabled={syncAllBusy || syncAllRemaining > 0} onClick={() => void runSyncAll(true)}>
+            {t('admin.schedule.syncAllFull')}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={onGoMonitor}>
+            <ActivityIcon size={14} trigger="parent" />
+            <span>{t('admin.tab.monitor')}</span>
+          </Button>
         </div>
-      </section>
+      </Card>
 
-      <section className="panel">
-        <div className="panel-head"><div><small>WEEKLY REPORT & NOTIFY</small><h2>周报与通知</h2><p>每周一自动生成上周周报（各组新解题数、排名变化、掉队名单）；配置 Webhook 后自动推送到群聊机器人。</p></div></div>
-        <NotifyForm settings={settings.notify} reload={reload} />
-      </section>
-
-      <section className="panel">
-        <div className="panel-head"><div><small>OUTBOUND NETWORK</small><h2>抓取网络（代理）</h2><p>默认走电脑本机网络直连；需要时可为全部平台设置同一个代理，或单独为某个平台覆盖。保存后下一次同步立即使用新线路。</p></div></div>
-        <div className="proxy-chips">
-          <button type="button" className={`compare-platform-chip${ovPlatform === '' ? ' active' : ''}`} onClick={() => setOvPlatform('')}>全局出口</button>
+      <Card>
+        <CardHeader>
+          <CardTitleGroup eyebrow="OUTBOUND PROXY" title={t('admin.schedule.proxyTitle')} />
+        </CardHeader>
+        <div className="flex flex-wrap gap-2">
+          <Button variant={ovPlatform === '' ? 'default' : 'outline'} size="xs" onClick={() => setOvPlatform('')}>
+            {t('admin.schedule.proxyGlobal')}
+          </Button>
           {PLATFORM_ORDER.map((p) => {
             const hasOv = !!proxy.by_platform?.[p];
             return (
-              <button key={p} type="button" className={`compare-platform-chip${ovPlatform === p ? ' active' : ''}${hasOv ? ' has-override' : ''}`} style={ovPlatform === p ? { borderColor: PLATFORM_META[p].accent, color: PLATFORM_META[p].accent } : undefined} onClick={() => setOvPlatform(p)}>
-                <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />{PLATFORM_META[p].name}{hasOv ? ' · 已覆盖' : ''}
-              </button>
+              <Button
+                key={p}
+                variant={ovPlatform === p ? 'default' : 'outline'}
+                size="xs"
+                className={hasOv ? 'border-dashed' : undefined}
+                onClick={() => setOvPlatform(p)}
+              >
+                <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />
+                <span>{getPlatformName(p, locale)}</span>
+              </Button>
             );
           })}
-          <small className="muted">{ovPlatform ? `正在编辑 ${PLATFORM_META[ovPlatform].name} 的单独出口` : '正在编辑全部平台的默认出口'}</small>
         </div>
-        <div className="admin-form-grid proxy-grid">
-          <label>出口模式<Select ariaLabel="抓取出口模式" value={activeMode} onValueChange={(value) => setProxyMode(value as ProxyMode)} options={PROXY_MODES} /></label>
-          {activeMode !== 'direct' && <>
-            <label>代理主机<input value={activeHost} placeholder="127.0.0.1 或代理域名" onChange={(e) => setProxyField('host', e.target.value)} /></label>
-            <label>端口<input type="number" min={1} max={65535} value={activePort || ''} placeholder="7890" onChange={(e) => setProxyField('port', Number(e.target.value))} /></label>
-            <label>用户名（可选）<input value={activeUser} autoComplete="off" onChange={(e) => setProxyField('username', e.target.value)} /></label>
-            <label>密码（可选）<input type="password" value={activePass} autoComplete="new-password" onChange={(e) => setProxyField('password', e.target.value)} /></label>
-          </>}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <Field label={t('admin.schedule.proxyMode')}>
+            <Select
+              value={activeMode}
+              onValueChange={(v) => setProxyMode(v as ProxyMode)}
+              options={[
+                { value: 'direct', label: t('admin.schedule.proxyDirect') },
+                { value: 'http', label: 'HTTP' },
+                { value: 'https', label: 'HTTPS' },
+                { value: 'socks5', label: 'SOCKS5' },
+              ]}
+            />
+          </Field>
+          {activeMode !== 'direct' && (
+            <>
+              <Field label={t('admin.schedule.proxyHost')}>
+                <Input value={activeHost} placeholder="127.0.0.1" onChange={(e) => setProxyField('host', e.target.value)} />
+              </Field>
+              <Field label={t('admin.schedule.proxyPort')}>
+                <Input type="number" min={1} max={65535} value={activePort || ''} placeholder="7890" onChange={(e) => setProxyField('port', Number(e.target.value))} className="font-mono" />
+              </Field>
+              <Field label={t('admin.schedule.proxyUser')}>
+                <Input value={activeUser} autoComplete="off" onChange={(e) => setProxyField('username', e.target.value)} />
+              </Field>
+              <Field label={t('admin.schedule.proxyPass')}>
+                <PasswordInput value={activePass} autoComplete="new-password" onChange={(e) => setProxyField('password', e.target.value)} />
+              </Field>
+            </>
+          )}
         </div>
-        <div className="csv-actions">
-          <span className="muted proxy-hint">{activeMode === 'direct' ? '当前为直连：所有抓取请求直接走电脑网络。' : `当前经 ${activeMode}://${activeHost || '未填写'}:${activePort || '—'} 出站。`}</span>
-          {ovPlatform && override && <button className="btn-ghost" onClick={clearOverride}>清除该平台覆盖（恢复跟随全局）</button>}
-        </div>
-      </section>
+        {ovPlatform && override && (
+          <div>
+            <Button variant="ghost" size="xs" onClick={clearOverride}>
+              {t('admin.schedule.proxyClearOverride')}
+            </Button>
+          </div>
+        )}
+      </Card>
 
-      <section className="panel">
-        <div className="panel-head"><div><small>SUMMARY DEFAULT PERIOD</small><h2>进度总览默认周期</h2><p>前台首次进入与刷新时默认选中的统计周期。</p></div></div>
-        <div className="segmented seg-inline" style={{ width: 'max-content', marginBottom: 14 }}>
-          {PERIOD_OPTIONS.map((p) => (
-            <button key={p.value} className={defaultPeriod === p.value ? 'active' : ''} onClick={() => setDefaultPeriod(p.value)}>{p.label}</button>
-          ))}
+      <Card>
+        <CardHeader>
+          <CardTitleGroup eyebrow="DEFAULT PERIOD" title={t('admin.schedule.defaultPeriod')} />
+        </CardHeader>
+        <Segmented
+          size="sm"
+          value={defaultPeriod}
+          onValueChange={(v) => setDefaultPeriod(v as CardPeriod)}
+          options={PERIODS.map((p) => ({ value: p.value, label: getPeriodLabel(p.value, locale) }))}
+        />
+        <div className="flex flex-wrap items-center gap-3 border-t border-border-soft pt-3">
+          <Button variant="default" size="sm" loading={busy} onClick={() => void saveAll()}>
+            <SaveIcon size={14} trigger="parent" />
+            <span>{t('admin.schedule.saveBtn')}</span>
+          </Button>
+          {feedback && (
+            <InlineNotice tone={feedback.ok ? 'success' : 'error'} className="flex-1">
+              {feedback.text}
+            </InlineNotice>
+          )}
         </div>
-        <div className="csv-actions">
-          <button className="primary" onClick={save} disabled={busy}><Save size={15} />{busy ? '保存中…' : '保存全部设置'}</button>
-          {msg && <span className={`account-json-msg${msg.includes('已保存') ? '' : ' error'}`}>{msg}</span>}
-        </div>
-      </section>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitleGroup eyebrow="WEEKLY REPORT & WEBHOOK" title={t('admin.notify.title')} />
+        </CardHeader>
+        <NotifyForm settings={settings.notify} reload={reload} />
+      </Card>
     </div>
   );
 }
 
-// ---------------------------------------------------------------- 周报与通知
-
 function NotifyForm({ settings, reload }: { settings: NotifySettings; reload: () => Promise<void> }) {
+  const { t, locale } = useI18n();
   const [form, setForm] = useState<NotifySettings>(settings);
+  const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const [reports, setReports] = useState<WeeklyReport[] | null>(null);
   const [reportBusy, setReportBusy] = useState(false);
-  const say = (text: string, ok = true) => { setMsg({ text, ok }); window.setTimeout(() => setMsg(null), 4200); };
-  useEffect(() => { setForm(settings); }, [settings]);
-  const save = async (extra?: Partial<NotifySettings>) => {
+
+  // Only resync when user has no unsaved edits (fixes prior reload clobbering bug!)
+  useEffect(() => {
+    if (!dirty) setForm(settings);
+  }, [settings, dirty]);
+
+  const patch = (next: Partial<NotifySettings>) => {
+    setDirty(true);
+    setForm((prev) => ({ ...prev, ...next }));
+  };
+
+  const save = async () => {
     setBusy(true);
     try {
-      await adminApi.saveSettings({ notify: { ...form, ...extra } });
+      await adminApi.saveSettings({ notify: form });
+      setDirty(false);
+      showToast(t('common.saved'), { tone: 'success' });
       await reload();
-      return true;
-    } catch (e) { say(errText(e), false); return false; }
-    finally { setBusy(false); }
+    } catch (e) {
+      showToast(errText(e), { tone: 'error' });
+    } finally {
+      setBusy(false);
+    }
   };
+
+  const test = async () => {
+    setBusy(true);
+    try {
+      await adminApi.testWebhook();
+      showToast(t('admin.notify.test'), { tone: 'success' });
+    } catch (e) {
+      showToast(errText(e), { tone: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const loadReports = async () => {
-    try { setReports(await adminApi.listReports(10)); } catch (e) { say(errText(e), false); }
+    try { setReports(await adminApi.listReports(10)); }
+    catch (e) { showToast(errText(e), { tone: 'error' }); }
   };
+
   const generate = async () => {
     setReportBusy(true);
     try {
       const r = await adminApi.generateReport();
-      say(`已生成周报 ${r.week_start} ~ ${r.week_end}，并标记本周为已生成`);
+      showToast(`${r.week_start} ~ ${r.week_end}`, { tone: 'success' });
       await loadReports();
-    } catch (e) { say(errText(e), false); }
-    finally { setReportBusy(false); }
+    } catch (e) {
+      showToast(errText(e), { tone: 'error' });
+    } finally {
+      setReportBusy(false);
+    }
   };
-  const push = async (id: string) => {
-    try { await adminApi.pushReport(id); say('已推送到 Webhook'); }
-    catch (e) { say(errText(e), false); }
-  };
-  const test = async () => {
-    setBusy(true);
-    try { await adminApi.testWebhook(); say('测试消息已发送，请在群内确认'); }
-    catch (e) { say(errText(e), false); }
-    finally { setBusy(false); }
-  };
-  return <div className="notify-block">
-    <div className="admin-form-grid">
-      <label className="toggle-row">
-        <input type="checkbox" checked={form.weekly_report} onChange={(e) => setForm({ ...form, weekly_report: e.target.checked })} />
-        <span>每周一自动生成上周周报</span>
-      </label>
-      <label>掉队预警阈值（天）<input type="number" min={1} max={365} value={form.idle_days} onChange={(e) => setForm({ ...form, idle_days: Number(e.target.value) })} /></label>
-      <label>Webhook 类型<Select value={form.webhook_type} onValueChange={(value) => setForm({ ...form, webhook_type: value as NotifySettings['webhook_type'] })} options={[{ value: 'generic', label: '通用（JSON text）' }, { value: 'wecom', label: '企业微信群机器人' }, { value: 'dingtalk', label: '钉钉群机器人' }, { value: 'feishu', label: '飞书群机器人' }]} /></label>
-      <label className="notify-url">Webhook 地址<input value={form.webhook_url} placeholder="https://…（POST 推送地址）" onChange={(e) => setForm({ ...form, webhook_url: e.target.value })} /></label>
-    </div>
-    <div className="csv-actions">
-      <button className="primary" onClick={() => save()} disabled={busy}><Save size={14} />保存通知设置</button>
-      <button className="btn-ghost" onClick={test} disabled={busy || !form.webhook_url}><Bell size={14} />发送测试消息</button>
-      <button className="btn-ghost" onClick={generate} disabled={reportBusy}><FileText size={14} />立即生成上周周报</button>
-      <button className="btn-ghost" onClick={loadReports}><RefreshCw size={14} />查看历史周报</button>
-      {msg && <span className={`account-json-msg${msg.ok ? '' : ' error'}`}>{msg.text}</span>}
-    </div>
-    {reports && <div className="report-list">
-      {reports.map((r) => (
-        <div className="report-row" key={r.id}>
-          <FileText size={14} />
-          <strong>{r.week_start} ~ {r.week_end}</strong>
-          <small>{new Date(r.generated_at * 1000).toLocaleString('zh-CN', { hour12: false })} · 新解 {r.totals.cur} 题 · 活跃 {r.totals.active_users}/{r.totals.total_users} 人{r.idle.length ? ` · ${r.idle.length} 人掉队` : ''}</small>
-          <button className="btn-ghost" onClick={() => push(r.id)} disabled={!form.webhook_url}>推送</button>
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end">
+        <div className="flex h-9 items-center">
+          <Checkbox checked={form.weekly_report} onCheckedChange={(v) => patch({ weekly_report: v })} label={t('admin.notify.weekly')} />
         </div>
-      ))}
-      {!reports.length && <div className="empty">还没有生成过周报。</div>}
-    </div>}
-  </div>;
+        <Field label={t('admin.notify.idleDays')}>
+          <Input type="number" min={1} max={365} value={form.idle_days} onChange={(e) => patch({ idle_days: Math.max(1, Number(e.target.value) || 1) })} className="font-mono" />
+        </Field>
+        <Field label={t('admin.notify.type')}>
+          <Select
+            value={form.webhook_type}
+            onValueChange={(v) => patch({ webhook_type: v as NotifySettings['webhook_type'] })}
+            options={[
+              { value: 'generic', label: 'Generic JSON' },
+              { value: 'wecom', label: 'WeCom' },
+              { value: 'dingtalk', label: 'DingTalk' },
+              { value: 'feishu', label: 'Feishu' },
+            ]}
+          />
+        </Field>
+        <Field label={t('admin.notify.url')}>
+          <Input value={form.webhook_url} placeholder="https://…" onChange={(e) => patch({ webhook_url: e.target.value })} />
+        </Field>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <Button variant="default" size="sm" loading={busy} onClick={() => void save()}>
+          <SaveIcon size={14} trigger="parent" />
+          <span>{t('admin.notify.save')}</span>
+        </Button>
+        <Button variant="outline" size="sm" disabled={busy || !form.webhook_url} onClick={() => void test()}>
+          <BellIcon size={14} trigger="parent" />
+          <span>{t('admin.notify.test')}</span>
+        </Button>
+        <Button variant="secondary" size="sm" loading={reportBusy} onClick={() => void generate()}>
+          <FileTextIcon size={14} trigger="parent" />
+          <span>Generate</span>
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => void loadReports()}>
+          <RefreshIcon size={14} trigger="parent" />
+          <span>History</span>
+        </Button>
+      </div>
+
+      {reports && (
+        <div className="flex flex-col divide-y divide-border-soft rounded-[var(--radius-md)] border border-border-soft p-2">
+          {reports.map((r) => (
+            <div key={r.id} className="flex flex-wrap items-center gap-3 py-2 text-xs">
+              <FileTextIcon size={14} trigger="none" className="text-subtle" />
+              <strong className="font-mono">{r.week_start} ~ {r.week_end}</strong>
+              <span className="font-mono text-subtle">
+                {new Date(r.generated_at * 1000).toLocaleString(locale, { hour12: false })} · {r.totals.cur} {t('common.problemsUnit')}
+              </span>
+              <Button
+                variant="ghost"
+                size="xs"
+                className="ml-auto"
+                disabled={!form.webhook_url}
+                onClick={async () => {
+                  try { await adminApi.pushReport(r.id); showToast(t('common.saved'), { tone: 'success' }); }
+                  catch (e) { showToast(errText(e), { tone: 'error' }); }
+                }}
+              >
+                Push
+              </Button>
+            </div>
+          ))}
+          {!reports.length && <EmptyState size="sm" icon="file" title={t('common.noData')} />}
+        </div>
+      )}
+    </div>
+  );
 }
 
-// ----------------------------------------------------------------- security
+// ─────────────────────────────────────────────────────────────────────────────
+// Security, Theme, Backups & Shares Tab
+// ─────────────────────────────────────────────────────────────────────────────
 
-const THEME_OPTIONS: Array<{ value: ThemeName; label: string }> = [
-  { value: 'light', label: '亮色（默认）' },
-  { value: 'dark', label: '暗色' },
-];
-
-function SecurityTab({ overview, username, onLogout, reload }: { overview: AdminOverview; username: string; onLogout: () => void; reload: () => Promise<void> }) {
+function SecurityTab({
+  overview,
+  username,
+  onLogout,
+  reload,
+}: {
+  overview: AdminOverview;
+  username: string;
+  onLogout: () => void;
+  reload: () => Promise<void>;
+}) {
+  const { t } = useI18n();
   const [oldPassword, setOld] = useState('');
   const [newPassword, setNew] = useState('');
   const [repeat, setRepeat] = useState('');
-  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
-  const change = async () => {
-    if (newPassword !== repeat) { setMsg({ text: '两次输入的新密码不一致', ok: false }); return; }
+  const [pwMsg, setPwMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const [themeVal, setThemeVal] = useState<ThemeName>(overview.settings.theme || 'light');
+  const [themeMsg, setThemeMsg] = useState<{ text: string; ok: boolean } | null>(null);
+
+  const change = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword !== repeat) {
+      setPwMsg({ text: 'Passwords do not match', ok: false });
+      return;
+    }
     try {
       await adminApi.changePassword(oldPassword, newPassword);
-      setMsg({ text: '密码已修改', ok: true });
+      setPwMsg({ text: t('common.saved'), ok: true });
       setOld(''); setNew(''); setRepeat('');
-    } catch (e) { setMsg({ text: errText(e), ok: false }); }
+    } catch (err) {
+      setPwMsg({ text: errText(err), ok: false });
+    }
   };
-  const [theme, setTheme] = useState<ThemeName>(overview.settings.theme || 'light');
-  const saveTheme = async (t: ThemeName) => {
-    setTheme(t);
-    document.documentElement.dataset.theme = t;
+
+  const saveTheme = async (next: ThemeName) => {
+    setThemeVal(next);
+    setThemeMsg(null);
+    document.documentElement.dataset.theme = next;
+    document.documentElement.classList.toggle('dark', next === 'dark');
     try {
-      await adminApi.saveSettings({ theme: t });
-      setMsg({ text: '站点默认主题已更新（访客仍可在侧栏本地切换）', ok: true });
+      await adminApi.saveSettings({ theme: next });
+      setThemeMsg({ text: t('common.saved'), ok: true });
       await reload();
-    } catch (e) { setMsg({ text: errText(e), ok: false }); }
+    } catch (err) {
+      setThemeMsg({ text: errText(err), ok: false });
+    }
   };
+
   return (
-    <div className="admin-security-wide">
-      <section className="panel admin-security">
-        <div className="panel-head"><div><small>SECURITY</small><h2>安全设置</h2></div></div>
-        <p className="muted">当前管理员：<strong>{username}</strong> · 登录连续失败 5 次将临时锁定（1 分钟起指数递增，上限 30 分钟）。</p>
-        <div className="admin-form-grid">
-          <label>原密码<input type="password" value={oldPassword} onChange={(e) => setOld(e.target.value)} /></label>
-          <label>新密码（至少 6 位）<input type="password" value={newPassword} onChange={(e) => setNew(e.target.value)} /></label>
-          <label>确认新密码<input type="password" value={repeat} onChange={(e) => setRepeat(e.target.value)} /></label>
-        </div>
-        {msg && <div className={`account-json-msg${msg.ok ? '' : ' error'}`}>{msg.text}</div>}
-        <div className="csv-actions">
-          <button className="primary" onClick={change} disabled={!oldPassword || newPassword.length < 6}>修改密码</button>
-          <button className="btn-ghost" onClick={async () => { await adminApi.logout(); onLogout(); }}><LogOut size={14} />退出登录</button>
-        </div>
-      </section>
-      <section className="panel admin-security">
-        <div className="panel-head"><div><small>APPEARANCE</small><h2>站点默认主题</h2></div></div>
-        <div className="segmented seg-inline" style={{ width: 'max-content' }}>
-          {THEME_OPTIONS.map((t) => <button key={t.value} className={theme === t.value ? 'active' : ''} onClick={() => saveTheme(t.value)}>{t.label}</button>)}
-        </div>
-        <p className="muted" style={{ marginTop: 8 }}>所有访客默认使用该主题；前台侧栏底部可本地临时切换。</p>
-      </section>
+    <div className="flex flex-col gap-4">
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitleGroup eyebrow={username} title={t('admin.security.passwordTitle')} />
+          </CardHeader>
+          <form onSubmit={change} className="flex flex-col gap-3">
+            <Field label={t('admin.security.oldPass')}>
+              <PasswordInput value={oldPassword} onChange={(e) => setOld(e.target.value)} />
+            </Field>
+            <Field label={t('admin.security.newPass')}>
+              <PasswordInput value={newPassword} onChange={(e) => setNew(e.target.value)} />
+            </Field>
+            <Field label={t('common.confirm')}>
+              <PasswordInput value={repeat} onChange={(e) => setRepeat(e.target.value)} />
+            </Field>
+            {pwMsg && <InlineNotice tone={pwMsg.ok ? 'success' : 'error'}>{pwMsg.text}</InlineNotice>}
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" variant="default" size="sm" disabled={!oldPassword || newPassword.length < 6}>
+                {t('admin.security.updatePass')}
+              </Button>
+              <Button variant="ghost" size="sm" onClick={async () => { await adminApi.logout().catch(() => {}); onLogout(); }}>
+                <LogOutIcon size={14} trigger="parent" />
+                <span>{t('admin.logout')}</span>
+              </Button>
+            </div>
+          </form>
+        </Card>
+
+        {/* Feedback now renders strictly inside the Theme card (fixes prior misplaced message bug!) */}
+        <Card>
+          <CardHeader>
+            <CardTitleGroup eyebrow="APPEARANCE" title={t('admin.security.themeTitle')} description={t('admin.security.themeDesc')} />
+          </CardHeader>
+          <Segmented
+            value={themeVal}
+            onValueChange={(v) => void saveTheme(v as ThemeName)}
+            options={[
+              { value: 'light', label: t('common.theme.light') },
+              { value: 'dark', label: t('common.theme.dark') },
+            ]}
+          />
+          {themeMsg && <InlineNotice tone={themeMsg.ok ? 'success' : 'error'}>{themeMsg.text}</InlineNotice>}
+        </Card>
+      </div>
+
       <BackupPanel />
       <SharePanel overview={overview} />
     </div>
   );
 }
 
-// ---------------------------------------------------------------- 备份管理
-
 function BackupPanel() {
+  const { t, locale } = useI18n();
+  const confirm = useConfirm();
   const [backups, setBackups] = useState<BackupInfo[] | null>(null);
   const [max, setMax] = useState(20);
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
-  const say = (text: string, ok = true) => { setMsg({ text, ok }); window.setTimeout(() => setMsg(null), 4200); };
-  const load = async () => {
-    try { const r = await adminApi.listBackups(); setBackups(r.backups); setMax(r.max); } catch (e) { say(errText(e), false); }
-  };
-  useEffect(() => { load(); }, []);
-  const create = async () => {
-    setBusy(true);
-    try { const r = await adminApi.createBackup(); say(`备份完成：${r.name}（${(r.size / 1024).toFixed(1)} KB）`); await load(); }
-    catch (e) { say(errText(e), false); }
-    finally { setBusy(false); }
-  };
-  const restore = async (name: string) => {
-    if (!confirm(`恢复备份「${name}」？当前数据将被覆盖（恢复前建议先手动备份一次）。`)) return;
-    setBusy(true);
-    try { await adminApi.restoreBackup(name); say('已恢复，页面数据将重新加载'); window.setTimeout(() => window.location.reload(), 1200); }
-    catch (e) { say(errText(e), false); }
-    finally { setBusy(false); }
-  };
-  const remove = async (name: string) => {
-    if (!confirm(`删除备份「${name}」？不可恢复。`)) return;
-    try { await adminApi.deleteBackup(name); await load(); }
-    catch (e) { say(errText(e), false); }
-  };
+
+  const load = useCallback(async () => {
+    try {
+      const r = await adminApi.listBackups();
+      setBackups(r.backups);
+      setMax(r.max);
+    } catch (e) {
+      showToast(errText(e), { tone: 'error' });
+    }
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
   const fmtSize = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${(n / 1024).toFixed(1)} KB`);
-  return <section className="panel admin-security">
-    <div className="panel-head"><div><small>BACKUPS</small><h2>数据备份</h2>
-      <p>自动备份：每天首个同步槽位自动创建一份，滚动保留最近 {max} 份。恢复会整体覆盖当前数据。</p></div></div>
-    <div className="csv-actions" style={{ marginBottom: 12 }}>
-      <button className="primary" onClick={create} disabled={busy}><Archive size={14} />立即备份</button>
-      <button className="btn-ghost" onClick={load}><RefreshCw size={14} />刷新列表</button>
-      {msg && <span className={`account-json-msg${msg.ok ? '' : ' error'}`}>{msg.text}</span>}
-    </div>
-    {backups && <div className="backup-list">
-      {backups.map((b) => (
-        <div className="backup-row" key={b.name}>
-          <Archive size={13} />
-          <code>{b.name}</code>
-          <small>{fmtSize(b.size)} · {b.createdAt ? new Date(b.createdAt * 1000).toLocaleString('zh-CN', { hour12: false }) : ''}</small>
-          <button className="btn-ghost" onClick={() => restore(b.name)} disabled={busy}><RotateCcw size={12} />恢复</button>
-          <button className="btn-ghost danger" onClick={() => remove(b.name)}><Trash2 size={12} /></button>
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitleGroup eyebrow={`BACKUPS · MAX ${max}`} title={t('admin.security.backupTitle')} />
+        <div className="flex gap-2">
+          <Button
+            variant="default"
+            size="sm"
+            loading={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                const r = await adminApi.createBackup();
+                showToast(r.name, { tone: 'success' });
+                await load();
+              } catch (e) {
+                showToast(errText(e), { tone: 'error' });
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <ArchiveIcon size={14} trigger="parent" />
+            <span>{t('admin.security.createBackup')}</span>
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => void load()}>
+            <RefreshIcon size={14} trigger="parent" />
+            <span>{t('common.refresh')}</span>
+          </Button>
         </div>
-      ))}
-      {!backups.length && <div className="empty">暂无备份，点击「立即备份」创建第一份。</div>}
-    </div>}
-  </section>;
+      </CardHeader>
+
+      {!backups ? (
+        <Skeleton className="h-24 w-full" />
+      ) : !backups.length ? (
+        <EmptyState icon="database" size="sm" title={t('common.noData')} />
+      ) : (
+        <div className="flex flex-col divide-y divide-border-soft">
+          {backups.map((b) => (
+            <div key={b.name} className="flex flex-wrap items-center gap-3 py-2 text-xs">
+              <ArchiveIcon size={13} trigger="none" className="text-subtle" />
+              <code className="min-w-0 flex-1 truncate font-mono text-foreground">{b.name}</code>
+              <span className="font-mono text-subtle tabular-nums">
+                {fmtSize(b.size)} · {b.createdAt ? new Date(b.createdAt * 1000).toLocaleString(locale, { hour12: false }) : ''}
+              </span>
+              <Button
+                variant="secondary"
+                size="xs"
+                disabled={busy}
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: t('admin.security.restoreConfirmTitle', { name: b.name }),
+                    description: t('admin.security.restoreConfirmDesc'),
+                    confirmLabel: t('admin.security.restore'),
+                    destructive: true,
+                  });
+                  if (!ok) return;
+                  setBusy(true);
+                  try {
+                    await adminApi.restoreBackup(b.name);
+                    showToast(t('common.saved'), { tone: 'success' });
+                    window.setTimeout(() => window.location.reload(), 900);
+                  } catch (e) {
+                    showToast(errText(e), { tone: 'error' });
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                <RotateCcwIcon size={12} trigger="parent" />
+                <span>{t('admin.security.restore')}</span>
+              </Button>
+              <Button
+                variant="destructive-outline"
+                size="icon-xs"
+                aria-label={t('common.delete')}
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: t('admin.security.deleteBackupConfirmTitle', { name: b.name }),
+                    description: t('admin.security.deleteBackupConfirmDesc'),
+                    confirmLabel: t('common.delete'),
+                    destructive: true,
+                  });
+                  if (!ok) return;
+                  try {
+                    await adminApi.deleteBackup(b.name);
+                    await load();
+                  } catch (e) {
+                    showToast(errText(e), { tone: 'error' });
+                  }
+                }}
+              >
+                <TrashIcon size={12} trigger="parent" />
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
 }
 
-// ---------------------------------------------------------------- 分享管理
-
 function SharePanel({ overview }: { overview: AdminOverview }) {
+  const { t, locale } = useI18n();
+  const confirm = useConfirm();
   const [shares, setShares] = useState<ShareInfo[] | null>(null);
   const [scope, setScope] = useState<'user' | 'group'>('user');
   const [targetId, setTargetId] = useState('');
   const [expiresDays, setExpiresDays] = useState('30');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
-  const say = (text: string, ok = true) => { setMsg({ text, ok }); window.setTimeout(() => setMsg(null), 5000); };
+
   const load = useCallback(async () => {
-    try { setShares(await adminApi.listShares()); } catch (e) { say(errText(e), false); }
+    try { setShares(await adminApi.listShares()); }
+    catch (e) { showToast(errText(e), { tone: 'error' }); }
   }, []);
-  useEffect(() => { load(); }, [load]);
+
+  useEffect(() => { void load(); }, [load]);
   useEffect(() => { setTargetId(''); }, [scope]);
+
   const create = async () => {
-    if (!targetId) { say('请选择要分享的用户或分组', false); return; }
+    if (!targetId) return;
     setBusy(true);
     try {
-      await adminApi.createShare({ scope, target_id: targetId, expires_days: expiresDays ? Number(expiresDays) : null, note });
-      say('分享已创建，点击行内「复制」获取链接');
+      await adminApi.createShare({
+        scope,
+        target_id: targetId,
+        expires_days: expiresDays ? Number(expiresDays) : null,
+        note,
+      });
       setNote('');
+      showToast(t('common.saved'), { tone: 'success' });
       await load();
-    } catch (e) { say(errText(e), false); }
-    finally { setBusy(false); }
+    } catch (e) {
+      showToast(errText(e), { tone: 'error' });
+    } finally {
+      setBusy(false);
+    }
   };
-  const remove = async (token: string) => {
-    if (!confirm('删除该分享？链接将立即失效。')) return;
-    try { await adminApi.deleteShare(token); await load(); }
-    catch (e) { say(errText(e), false); }
-  };
+
   const linkOf = (s: ShareInfo) => `${window.location.origin}/#/share/${s.token}`;
-  const copy = async (s: ShareInfo) => {
-    try { await navigator.clipboard.writeText(linkOf(s)); say('链接已复制'); }
-    catch { say(`复制失败，请手动复制：${linkOf(s)}`, false); }
-  };
-  const nameOf = (s: ShareInfo) => s.scope === 'user'
-    ? overview.users.find((u) => u.id === s.target_id)?.name || s.target_id
-    : overview.groups.find((g) => g.id === s.target_id)?.name || s.target_id;
-  return <section className="panel admin-security admin-share">
-    <div className="panel-head"><div><small>PUBLIC SHARES</small><h2>公开分享</h2>
-      <p>生成只读分享链接：成员可对外展示自己的刷题数据或分组周榜，不含任何账号凭据，可设置过期天数。</p></div></div>
-    <div className="admin-inline-form">
-      <Select ariaLabel="分享类型" value={scope} onValueChange={(value) => { setScope(value as 'user' | 'group'); setTargetId(''); }} options={[{ value: 'user', label: '分享用户' }, { value: 'group', label: '分享分组' }]} />
-      <Select ariaLabel="分享目标" value={targetId} onValueChange={setTargetId} options={[{ value: '', label: '选择' + (scope === 'user' ? '用户' : '分组') + '…' }, ...(scope === 'user' ? overview.users.map((u) => ({ value: u.id, label: u.name + (u.adminOnly ? '（仅管理员可见，分享链接对外无效）' : '') })) : overview.groups.map((g) => ({ value: g.id, label: g.name })))]} />
-      <input type="number" min={0} placeholder="有效天数（0=永久）" value={expiresDays} onChange={(e) => setExpiresDays(e.target.value)} style={{ maxWidth: 150 }} />
-      <input placeholder="备注（可选）" value={note} onChange={(e) => setNote(e.target.value)} style={{ maxWidth: 160 }} />
-      <button className="btn-ghost" onClick={create} disabled={busy || !targetId}><Plus size={14} />创建分享</button>
-    </div>
-    {msg && <div className={`account-json-msg${msg.ok ? '' : ' error'}`} style={{ marginBottom: 10 }}>{msg.text}</div>}
-    {shares && <div className="share-list">
-      {shares.map((s) => (
-        <div className="share-row" key={s.token}>
-          <Link2 size={13} />
-          <strong>{nameOf(s)}</strong>
-          <small>{s.scope === 'user' ? '用户' : '分组'} · {s.expires_at ? `${new Date(s.expires_at * 1000).toLocaleDateString('zh-CN')} 过期` : '永久'}{s.note ? ` · ${s.note}` : ''}</small>
-          <code className="share-link">{linkOf(s)}</code>
-          <button className="btn-ghost" onClick={() => copy(s)}><Copy size={12} />复制</button>
-          <button className="btn-ghost danger" onClick={() => remove(s.token)}><Trash2 size={12} /></button>
+  const nameOf = (s: ShareInfo) =>
+    s.scope === 'user'
+      ? overview.users.find((u) => u.id === s.target_id)?.name || s.target_id
+      : overview.groups.find((g) => g.id === s.target_id)?.name || s.target_id;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitleGroup eyebrow="PUBLIC SHARES" title={t('admin.security.shareTitle')} />
+      </CardHeader>
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 items-end">
+        <Field label={t('admin.security.shareScope')}>
+          <Select
+            value={scope}
+            onValueChange={(v) => setScope(v as 'user' | 'group')}
+            options={[
+              { value: 'user', label: t('sub.filterUser') },
+              { value: 'group', label: t('cmp.groupFilter') },
+            ]}
+          />
+        </Field>
+        <Field label={t('admin.security.shareTarget')}>
+          <Select
+            value={targetId}
+            onValueChange={setTargetId}
+            options={[
+              { value: '', label: '—' },
+              ...(scope === 'user'
+                ? overview.users.map((u) => ({
+                    value: u.id,
+                    label: u.adminOnly ? `${u.name} (${t('common.adminOnly')})` : u.name,
+                  }))
+                : overview.groups.map((g) => ({ value: g.id, label: g.name }))),
+            ]}
+          />
+        </Field>
+        <Field label={t('admin.security.shareDays')}>
+          <Input type="number" min={0} value={expiresDays} onChange={(e) => setExpiresDays(e.target.value)} className="font-mono" />
+        </Field>
+        <Field label={t('admin.security.shareNote')}>
+          <Input value={note} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+        <Button variant="default" size="md" loading={busy} disabled={!targetId} onClick={() => void create()}>
+          <PlusIcon size={14} trigger="parent" />
+          <span>{t('admin.security.shareCreate')}</span>
+        </Button>
+      </div>
+
+      {!shares ? (
+        <Skeleton className="h-24 w-full" />
+      ) : !shares.length ? (
+        <EmptyState icon="inbox" size="sm" title={t('common.noData')} />
+      ) : (
+        <div className="flex flex-col divide-y divide-border-soft">
+          {shares.map((s) => (
+            <div key={s.token} className="flex flex-wrap items-center gap-3 py-2 text-xs">
+              <Link2Icon size={13} trigger="none" className="text-subtle" />
+              <strong className="font-semibold text-foreground">{nameOf(s)}</strong>
+              <Badge variant="neutral">{s.scope}</Badge>
+              <span className="font-mono text-subtle">
+                {s.expires_at ? new Date(s.expires_at * 1000).toLocaleDateString(locale) : '∞'}
+                {s.note ? ` · ${s.note}` : ''}
+              </span>
+              <code className="min-w-0 flex-1 truncate font-mono text-[0.6875rem] text-subtle">{linkOf(s)}</code>
+              <Button
+                variant="secondary"
+                size="xs"
+                onClick={() => {
+                  navigator.clipboard.writeText(linkOf(s))
+                    .then(() => showToast(t('common.copied'), { tone: 'success' }))
+                    .catch(() => showToast(t('common.copyFailed'), { tone: 'error' }));
+                }}
+              >
+                <CopyIcon size={12} trigger="parent" />
+                <span>{t('common.copy')}</span>
+              </Button>
+              <Button
+                variant="destructive-outline"
+                size="icon-xs"
+                aria-label={t('common.delete')}
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: t('admin.security.shareRevokeConfirmTitle'),
+                    description: t('admin.security.shareRevokeConfirmDesc'),
+                    confirmLabel: t('common.delete'),
+                    destructive: true,
+                  });
+                  if (!ok) return;
+                  try {
+                    await adminApi.deleteShare(s.token);
+                    await load();
+                  } catch (e) {
+                    showToast(errText(e), { tone: 'error' });
+                  }
+                }}
+              >
+                <TrashIcon size={12} trigger="parent" />
+              </Button>
+            </div>
+          ))}
         </div>
-      ))}
-      {!shares.length && <div className="empty">还没有创建分享链接。</div>}
-    </div>}
-  </section>;
-}
-
-
-// ---------------------------------------------------------------- 监控队列
-
-function MonitorTab() {
-  return <MonitorBoard />;
+      )}
+    </Card>
+  );
 }

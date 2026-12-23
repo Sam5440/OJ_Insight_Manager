@@ -1,102 +1,156 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Link as LinkIcon, ShieldCheck } from 'lucide-react';
+import {
+  Card,
+  CardHeader,
+  CardTitleGroup,
+  InlineNotice,
+  LinkIcon,
+  ShieldCheckIcon,
+  Skeleton,
+} from '@/components/ui';
+import { api } from '@/lib/api';
+import { LanguageSwitcher, useI18n } from '@/lib/i18n';
+import { ThemeSwitcher, useTheme } from '@/lib/theme';
+import { countCellValue, DifficultyDistribution, LeaderboardList, PlatformSummaryList, StatCards } from './AnalyticsPrimitives';
 import Heatmap from './Heatmap';
-import StatCards from './StatCards';
-import { api } from '../lib/api';
-import { PLATFORM_META, PLATFORM_ORDER } from '../lib/platforms';
-import { ThemeSwitcher, useTheme } from '../lib/theme';
-import type { ShareView } from '../types';
+import { BrandMark } from './Sidebar';
+import type { ShareView } from '@/types';
 
+/** Public read-only Share Page — reuses shared AnalyticsPrimitives (no duplicate Histogram/LeaderTable) */
 export default function SharePage({ token }: { token: string }) {
+  const { t, formatNumber, formatDateTime } = useI18n();
   const [view, setView] = useState<ShareView | null>(null);
   const [error, setError] = useState('');
   const [theme, setTheme] = useTheme();
+
   useEffect(() => {
-    api.share(token).then(setView).catch((e) => setError(String((e as Error)?.message || e)));
+    let alive = true;
+    api.share(token)
+      .then((d) => { if (alive) setView(d); })
+      .catch((e) => { if (alive) setError(String((e as Error)?.message || e)); });
+    return () => { alive = false; };
   }, [token]);
 
-  return <div className="share-shell">
-    <header className="topbar"><div>
-      <small>PUBLIC SHARE · READ ONLY</small>
-      <h1>{view ? (view.type === 'user' ? `${view.name} 的刷题数据` : `${view.name} · 分组周榜`) : '公开分享'}</h1>
-      <p>只读分享页面 · 不包含任何账号凭据 · 由 OJ Insight Manager 生成</p>
-    </div>
-    <div className="topbar-actions">
-      <ThemeSwitcher theme={theme} onChange={setTheme} compact />
-      <div className="brand-mark share-mark" aria-hidden="true">{Array.from({ length: 9 }, (_, i) => <span key={i} />)}</div>
-    </div></header>
-    {error && <div className="warning"><AlertTriangle size={16} />{error}</div>}
-    {!view && !error && <div className="loading-block">读取中…</div>}
-    {view?.type === 'user' && view.snapshot && <>
-      <section className="panel" style={{ marginBottom: 12 }}>
-        <div className="panel-head"><div><small>OVERVIEW</small><h2>生涯与近一年统计</h2></div>
-          <small className="muted">共解 {view.total_solved?.toLocaleString()} 题 · 数据截至 {new Date(view.generated_at * 1000).toLocaleString('zh-CN', { hour12: false })}</small></div>
-        <div className="section-title"><small>CAREER</small><h2>生涯统计</h2></div>
-        <StatCards stats={view.snapshot.career} />
-        <div className="section-title"><small>LAST 365 DAYS</small><h2>近一年统计</h2></div>
-        <StatCards stats={view.snapshot.stats} />
-      </section>
-      <section className="panel" style={{ marginBottom: 12 }}>
-        <div className="panel-head"><div><small>ACTIVITY · {view.range?.start} — {view.range?.end}</small><h2>活动图（最近一年）</h2></div></div>
-        <Heatmap startDay={view.range!.start} endDay={view.range!.end} daily={view.snapshot.daily} />
-      </section>
-      <div className="two-col">
-        <section className="panel"><div className="panel-head"><div><small>PLATFORMS</small><h2>平台概况</h2></div></div>
-          <div className="platform-table">
-            {view.snapshot.platforms.filter((x) => (x.solved ?? 0) > 0 || x.cached_records > 0).map((x) => (
-              <a key={x.platform} href="#" onClick={(e) => e.preventDefault()}>
-                <span className="oj-dot" style={{ background: PLATFORM_META[x.platform].accent }} />
-                <strong>{PLATFORM_META[x.platform].name}</strong>
-                <span>{`已解 ${(x.solved || 0).toLocaleString()} 题`}</span>
-                <small>缓存 {x.cached_records} 条</small>
-              </a>
-            ))}
-            {!view.snapshot.platforms.some((x) => (x.solved ?? 0) > 0 || x.cached_records > 0) && <div className="empty">暂无数据</div>}
+  return (
+    <div className="mx-auto flex min-h-dvh max-w-6xl flex-col gap-4 p-4 sm:p-6">
+      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
+            {t('share.eyebrow')}
+          </span>
+          <h1 className="text-2xl font-bold leading-tight text-foreground">
+            {view
+              ? (view.type === 'user'
+                  ? t('share.userTitle', { name: view.name })
+                  : t('share.groupTitle', { name: view.name }))
+              : t('share.title')}
+          </h1>
+          <p className="text-xs text-muted-foreground">{t('share.subtitle')}</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <LanguageSwitcher compact />
+          <ThemeSwitcher theme={theme} onChange={setTheme} compact />
+          <BrandMark />
+        </div>
+      </header>
+
+      {error && <InlineNotice tone="error">{error}</InlineNotice>}
+
+      {!view && !error && (
+        <div className="flex flex-col gap-4">
+          <Skeleton className="h-36 w-full rounded-[var(--radius-lg)]" />
+          <Skeleton className="h-48 w-full rounded-[var(--radius-lg)]" />
+        </div>
+      )}
+
+      {view?.type === 'user' && view.snapshot && (
+        <>
+          <Card>
+            <CardHeader>
+              <CardTitleGroup eyebrow="OVERVIEW" title={t('dash.career')} />
+              <span className="font-mono text-xs text-subtle">
+                {t('share.totalSolved', {
+                  n: formatNumber(view.total_solved ?? 0),
+                  t: formatDateTime(view.generated_at),
+                })}
+              </span>
+            </CardHeader>
+            <StatCards stats={view.snapshot.career} />
+            <div className="pt-2">
+              <div className="mb-3 font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
+                {t('dash.last365')}
+              </div>
+              <StatCards stats={view.snapshot.stats} />
+            </div>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitleGroup
+                eyebrow={`ACTIVITY · ${view.range?.start} — ${view.range?.end}`}
+                title={t('share.heatmapTitle')}
+              />
+            </CardHeader>
+            <Heatmap
+              startDay={view.range!.start}
+              endDay={view.range!.end}
+              daily={view.snapshot.daily}
+            />
+          </Card>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitleGroup eyebrow="PLATFORMS" title={t('dash.platforms')} />
+              </CardHeader>
+              <PlatformSummaryList
+                rows={view.snapshot.platforms.filter((x) => (x.solved ?? 0) > 0 || x.cached_records > 0)}
+              />
+            </Card>
+            <Card>
+              <CardHeader>
+                <CardTitleGroup eyebrow="DIFFICULTY" title={t('dash.difficulty')} />
+              </CardHeader>
+              <DifficultyDistribution data={view.snapshot.difficulty} />
+            </Card>
           </div>
-        </section>
-        <section className="panel"><div className="panel-head"><div><small>DIFFICULTY</small><h2>难度分布</h2></div></div>
-          <Histogram data={view.snapshot.difficulty} />
-        </section>
-      </div>
-    </>}
-    {view?.type === 'group' && view.board && <>
-      <section className="panel">
-        <div className="panel-head"><div><small>WEEKLY LEADERBOARD</small><h2>本周排行 · 唯一 AC 数</h2></div>
-          <small className="muted">区间 {view.board.ranges.cur?.[0]} ~ {view.board.ranges.cur?.[1]}</small></div>
-        <LeaderTable rows={view.board.rows} />
-      </section>
-    </>}
-    <footer className="share-foot">
-      <span><ShieldCheck size={13} /> 公开只读分享 · OJ Insight Manager</span>
-      <a href="#/" target="_top" rel="noreferrer"><LinkIcon size={13} /> 访问完整面板</a>
-    </footer>
-  </div>;
-}
+        </>
+      )}
 
-function Histogram({ data }: { data: Array<{ platform: string; label: string; count: number; order: number }> }) {
-  const available = PLATFORM_ORDER.filter((p) => data.some((x) => x.platform === p));
-  const [selected, setSelected] = useState(available[0]);
-  useEffect(() => { if (!available.includes(selected!)) setSelected(available[0]); }, [available.join('|')]);
-  const shown = data.filter((x) => x.platform === selected);
-  if (!shown.length) return <div className="empty">暂无难度数据</div>;
-  const max = Math.max(...shown.map((x) => x.count), 1);
-  return <>
-    <div className="difficulty-tabs">{available.map((p) => <button className={p === selected ? 'active' : ''} onClick={() => setSelected(p)} key={p}>{PLATFORM_META[p].short}</button>)}</div>
-    <div className="histogram">{shown.map((x, i) => <div key={i} title={`${x.label}：${x.count}`}><strong>{x.count}</strong><i style={{ height: `${Math.max(8, (x.count / max) * 70)}%` }} /><span>{x.label}</span></div>)}</div>
-  </>;
-}
+      {view?.type === 'group' && view.board && (
+        <Card>
+          <CardHeader>
+            <CardTitleGroup eyebrow="WEEKLY LEADERBOARD" title={t('share.weeklyTitle')} />
+            <span className="font-mono text-xs text-subtle">
+              {t('share.range', { s: view.board.ranges.cur?.[0] ?? '', e: view.board.ranges.cur?.[1] ?? '' })}
+            </span>
+          </CardHeader>
+          <LeaderboardList
+            rows={view.board.rows}
+            mode="period"
+            getCell={countCellValue}
+            empty={t('share.emptyBoard')}
+            compact
+          />
+        </Card>
+      )}
 
-function LeaderTable({ rows }: { rows: ShareView['board'] extends null ? never : NonNullable<ShareView['board']>['rows'] }) {
-  if (!rows?.length) return <div className="empty">本周暂无数据</div>;
-  return <div className="leader-table">
-    {rows.map((r) => (
-      <div className="leader-row share-leader-row" key={r.userId}>
-        <em className={`leader-rank${r.rank <= 3 ? ` r${r.rank}` : ''}`}>{r.rank}</em>
-        <strong>{r.userName}</strong>
-        <small>{r.groupName}</small>
-        <b>{r.cur.toLocaleString()}<i> 题</i></b>
-        <span>活跃 {r.active_days} 天</span>
-      </div>
-    ))}
-  </div>;
+      <footer className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4 text-xs text-subtle">
+        <span className="inline-flex items-center gap-1.5">
+          <ShieldCheckIcon size={14} trigger="none" />
+          <span>{t('share.footer')}</span>
+        </span>
+        <a
+          href="#/"
+          target="_top"
+          rel="noreferrer"
+          data-kubai-trigger=""
+          className="inline-flex items-center gap-1.5 font-medium text-foreground hover:underline underline-offset-4"
+        >
+          <LinkIcon size={14} trigger="parent" />
+          <span>{t('share.visitApp')}</span>
+        </a>
+      </footer>
+    </div>
+  );
 }

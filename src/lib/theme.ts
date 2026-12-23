@@ -1,10 +1,11 @@
 import { createElement, useEffect, useState } from 'react';
-import { Moon, Sun } from 'lucide-react';
+import { MoonIcon, SunIcon } from '@/components/ui/icons';
 import { api, isTauri } from './api';
+import { useI18n } from './i18n';
+import { cn } from './utils';
 import type { ThemeName } from '../types';
 
 export const THEME_KEY = 'oj_theme';
-/** 默认主题：shadcn 亮色 */
 export const DEFAULT_THEME: ThemeName = 'light';
 export const THEME_EVENT = 'oj-theme-change';
 export const THEME_ORDER: ThemeName[] = ['light', 'dark'];
@@ -16,18 +17,14 @@ export const THEME_META_COLORS: Record<ThemeName, string> = {
   light: '#ffffff',
   dark: '#09090b',
 };
-const THEME_ICONS: Record<ThemeName, typeof Moon> = {
-  light: Sun,
-  dark: Moon,
-};
 
-/** 跨用户比较各图表共用的高区分度色板（亮暗底均可读） */
+/** Cross-user comparison series palette (high contrast on light & dark) */
 export const SERIES_PALETTE: string[] = [
-  '#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6',
-  '#06b6d4', '#f97316', '#84cc16', '#6366f1', '#ef4444',
+  '#2563eb', '#10b981', '#d97706', '#db2777', '#7c3aed',
+  '#0891b2', '#ea580c', '#65a30d', '#4f46e5', '#dc2626',
 ];
 
-/** 确定性用户色相（配合 CSS --chip-h / --chip-l 自动适配亮暗主题） */
+/** Deterministic user hue paired with CSS --chip-l / --chip-bg-l */
 export function userHue(id: string): number {
   let h = 0;
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 360;
@@ -46,11 +43,11 @@ export function readSavedTheme(): ThemeName | null {
 export function applyTheme(theme: ThemeName) {
   const t: ThemeName = THEME_ORDER.includes(theme) ? theme : DEFAULT_THEME;
   document.documentElement.dataset.theme = t;
+  document.documentElement.classList.toggle('dark', t === 'dark');
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', THEME_META_COLORS[t]);
 }
 
-/** 渲染根组件前调用，避免 #/admin、#/share/* 首帧主题闪烁或错误 */
 export function initTheme() {
   const initial = readSavedTheme() ?? DEFAULT_THEME;
   applyTheme(initial);
@@ -61,16 +58,11 @@ export function setStoredTheme(theme: ThemeName) {
   const t: ThemeName = THEME_ORDER.includes(theme) ? theme : DEFAULT_THEME;
   try {
     localStorage.setItem(THEME_KEY, t);
-  } catch { /* ignore storage errors */ }
+  } catch { /* ignore */ }
   applyTheme(t);
   window.dispatchEvent(new CustomEvent<ThemeName>(THEME_EVENT, { detail: t }));
 }
 
-/**
- * 统一主题 Hook：
- * - 未手动切换前不写入 localStorage，保证服务端默认主题可生效；
- * - 监听自定义事件与 storage 事件，跨页面/跨组件实时同步。
- */
 export function useTheme(): [ThemeName, (t: ThemeName) => void] {
   const [theme, setThemeState] = useState<ThemeName>(() => readSavedTheme() ?? DEFAULT_THEME);
 
@@ -115,33 +107,48 @@ export function useTheme(): [ThemeName, (t: ThemeName) => void] {
   return [theme, setStoredTheme];
 }
 
-export function ThemeSwitcher({ theme, onChange, compact = false }: {
+export function ThemeSwitcher({ theme, onChange, compact = false, className }: {
   theme: ThemeName;
   onChange: (t: ThemeName) => void;
   compact?: boolean;
+  className?: string;
 }) {
+  const { t } = useI18n();
   const cur: ThemeName = THEME_ORDER.includes(theme) ? theme : DEFAULT_THEME;
   return createElement(
     'div',
     {
-      className: `theme-seg${compact ? ' theme-seg-compact' : ''}`,
+      className: cn(
+        'inline-flex items-center gap-1 rounded-[var(--radius-md)] border border-border bg-secondary p-1',
+        compact && 'h-8',
+        className,
+      ),
       role: 'group',
-      'aria-label': '界面主题',
+      'aria-label': t('common.theme'),
     },
-    THEME_ORDER.map((t) =>
-      createElement(
+    THEME_ORDER.map((item) => {
+      const active = cur === item;
+      const label = t(item === 'light' ? 'common.theme.light' : 'common.theme.dark');
+      const Icon = item === 'light' ? SunIcon : MoonIcon;
+      return createElement(
         'button',
         {
-          key: t,
+          key: item,
           type: 'button',
-          className: cur === t ? 'active' : '',
-          title: `主题：${THEME_LABEL[t]}`,
-          'aria-label': `主题：${THEME_LABEL[t]}`,
-          'aria-pressed': cur === t,
-          onClick: () => onChange(t),
+          'data-kubai-trigger': '',
+          className: cn(
+            'inline-flex h-6 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-sm)] transition-colors duration-150',
+            active
+              ? 'bg-card text-foreground shadow-[var(--seg-active-shadow)]'
+              : 'text-muted-foreground hover:text-foreground',
+          ),
+          title: `${t('common.theme')}: ${label}`,
+          'aria-label': `${t('common.theme')}: ${label}`,
+          'aria-pressed': active,
+          onClick: () => onChange(item),
         },
-        createElement(THEME_ICONS[t], { size: 13 }),
-      ),
-    ),
+        createElement(Icon, { size: 14, trigger: 'parent' }),
+      );
+    }),
   );
 }
