@@ -374,11 +374,10 @@ function DifficultyBarChart({ buckets, users, scale, order, onDetail }: {
     </div>
     <div className="hcmp-body">
       {buckets.map((bucket, gi) => {
-        const bars = users
-          .filter((user) => Number(bucket.byUser[user.user_id] || 0) > 0)
-          .sort((a, b) => order === 'count'
-            ? Number(bucket.byUser[b.user_id] || 0) - Number(bucket.byUser[a.user_id] || 0) || byName(a, b)
-            : byName(a, b));
+        // 每个难度档都展示全部已选成员：0 题的成员同样保留一行，避免名单与数据缺失。
+        const bars = [...users].sort((a, b) => order === 'count'
+          ? Number(bucket.byUser[b.user_id] || 0) - Number(bucket.byUser[a.user_id] || 0) || byName(a, b)
+          : byName(a, b));
         return <div className="hcmp-group" key={`${bucket.order}\u0000${bucket.label}`}>
           <span className="hcmp-label" title={bucket.label}>{bucket.label}</span>
           <div className="hcmp-lines" ref={gi === 0 ? trackRef : undefined}>
@@ -387,7 +386,7 @@ function DifficultyBarChart({ buckets, users, scale, order, onDetail }: {
               {bars.map((user) => {
                 const value = Number(bucket.byUser[user.user_id] || 0);
                 const pct = posOf(value);
-                const width = Math.max(1.2, pct);
+                const width = value > 0 ? Math.max(1.2, pct) : 0;
                 const name = barName(user.user_name);
                 // 柱条像素宽度：够放下「数量 + 名字」就贴在柱条内部右端（反色），否则落到柱子外侧
                 const barPx = (width / 100) * (trackW || 640);
