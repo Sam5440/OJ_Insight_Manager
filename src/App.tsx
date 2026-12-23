@@ -13,6 +13,7 @@ import { Select } from './components/ui/select';
 import { exportHeatmap, exportSubmissionsCsv } from './lib/export';
 import { errText } from './lib/errors';
 import { currentYear, formatDateTime, today } from './lib/date';
+import { PERIODS, customDays, insightPresets, isDayStr, queryFromRange, rangeFromQuery, semesterYear, semesterSpan, shiftAnchor, type InsightRange } from './lib/range';
 import { COUNT_MODES, METRICS, PLATFORM_META, PLATFORM_ORDER, ratingTone } from './lib/platforms';
 import { useTheme, userHue } from './lib/theme';
 import type { CardCell, CardPeriod, CountMode, CustomRange, DayDetail, GroupInfo, LeaderboardData, Metric, Platform, RatingData, RecordItem, Snapshot, SummaryCards, SummaryItem, SyncStatus, TeamFeedItem, TrendData, UserLite } from './types';
@@ -569,13 +570,6 @@ function RecentList({ items }: { items: Snapshot['recent'] }) {
 
 // ---------------------------------------------------------------- 汇总界面
 
-const PERIODS: Array<{ value: CardPeriod; label: string }> = [
-  { value: 'week', label: '本周' },
-  { value: 'month', label: '本月' },
-  { value: 'year', label: '本年' },
-  { value: 'total', label: '总计' },
-];
-
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const wd = (d: string) => WEEKDAYS[new Date(`${d}T00:00:00Z`).getUTCDay()];
 // 短日期：同年省略年份
@@ -651,80 +645,6 @@ function UserCards({ data, mode, showPrev, selectedUserId, onPick, onTrend }: {
   </div>;
 }
 
-/** 周期基准日后移（delta 可为负）：用于全站汇总回溯历史周/月/年 */
-function shiftAnchor(period: CardPeriod, anchor: string, delta: number): string {
-  if (period === 'year') return `${Number(anchor.slice(0, 4)) + delta}-01-01`;
-  if (period === 'month') {
-    const y = Number(anchor.slice(0, 4));
-    const m = Number(anchor.slice(5, 7)) - 1 + delta;
-    return new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
-  }
-  if (period === 'week') return new Date(Date.parse(`${anchor}T00:00:00Z`) + delta * 7 * 86400000).toISOString().slice(0, 10);
-  return anchor;
-}
-
-// ---------------------------------------------------------------- 时间段助手（学期 / 年 / 月 / 日）
-
-const isDayStr = (v: string | null | undefined): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
-const clampToToday = (end: string) => (end > today() ? today() : end);
-
-/** 某天所属学期年份：9 月 1 日之后算当年秋季学期，之前算上一年秋季学期 */
-function semesterYear(day = today()): number {
-  const y = Number(day.slice(0, 4));
-  return day >= `${y}-09-01` ? y : y - 1;
-}
-
-/** 学期区间：[Y-09-01, Y+1-01-31]，未结束的学期截止今天 */
-function semesterSpan(y: number): { start: string; end: string } {
-  return { start: `${y}-09-01`, end: clampToToday(`${y + 1}-01-31`) };
-}
-
-function yearSpan(y: number): { start: string; end: string } {
-  return { start: `${y}-01-01`, end: clampToToday(`${y}-12-31`) };
-}
-
-/** ym 形如 2026-09 */
-function monthSpan(ym: string): { start: string; end: string } {
-  const last = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0)).toISOString().slice(0, 10);
-  return { start: `${ym}-01`, end: clampToToday(last) };
-}
-
-/** 最近的 9 月 1 日：若今年尚未到 9 月，则回退到上一年 9 月 1 日（即本学期起点） */
-function lastSeptemberFirst(): string {
-  return `${semesterYear()}-09-01`;
-}
-
-/** 从 URL 查询参数解析统计区间：start/end > day > semester > month > year */
-function rangeFromQuery(q: URLSearchParams): { start: string; end: string } | null {
-  const start = q.get('start');
-  const end = q.get('end');
-  if (isDayStr(start) && isDayStr(end) && start <= end) return { start, end };
-  const day = q.get('day');
-  if (isDayStr(day)) return { start: day, end: day };
-  const sem = q.get('semester');
-  if (sem && /^\d{4}$/.test(sem)) return semesterSpan(Number(sem));
-  const month = q.get('month');
-  if (month && /^\d{4}-\d{2}$/.test(month)) return monthSpan(month);
-  const year = q.get('year');
-  if (year && /^\d{4}$/.test(year)) return yearSpan(Number(year));
-  return null;
-}
-
-/** 反向：把区间写成最简洁的 URL 查询参数（学期 / 年 / 月 / 日 / 任意起止） */
-function queryFromRange(start: string, end: string): string {
-  const semi = semesterYear(start);
-  if (start === `${semi}-09-01` && end === semesterSpan(semi).end) return `semester=${semi}`;
-  const y = Number(start.slice(0, 4));
-  if (start === `${y}-01-01` && end === yearSpan(y).end) return `year=${y}`;
-  const mon = monthSpan(start.slice(0, 7));
-  if (start === mon.start && end === mon.end) return `month=${start.slice(0, 7)}`;
-  if (start === end) return `day=${start}`;
-  return `start=${start}&end=${end}`;
-}
-
-const customDays = (start: string, end: string) =>
-  (Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000 + 1;
-
 // ─────────────────────────────────────────────────────────────────────────────
 // 进度总览：原「全站汇总 / 排行榜 / 自定义统计」三个入口合并后的统一页面
 // ─────────────────────────────────────────────────────────────────────────────
@@ -733,31 +653,11 @@ type InsightTab = 'cards' | 'rank' | 'recent';
 type InsightBase = 'period' | 'range';
 type InsightSort = 'total' | 'name';
 
-interface InsightRange { key: string; start: string; end: string }
-
 const INSIGHT_TABS: Array<{ value: InsightTab; label: string }> = [
   { value: 'cards', label: '用户卡片' },
   { value: 'rank', label: '排行榜' },
   { value: 'recent', label: '最近提交' },
 ];
-
-/** 第二个筛选器的预设：第一项「本学期进度」默认选中 */
-function insightPresets(): Array<InsightRange & { label: string; hint: string }> {
-  const sem = semesterYear();
-  const cur = semesterSpan(sem);
-  const prev = semesterSpan(sem - 1);
-  const rolling = (days: number): { start: string; end: string } => ({
-    start: new Date((Date.now() + 8 * 3600e3) - (days - 1) * 86400000).toISOString().slice(0, 10),
-    end: today(),
-  });
-  return [
-    { key: 'semester', label: '本学期进度', hint: `${sem} 学年秋季学期 · ${cur.start} ~ ${cur.end}`, ...cur },
-    { key: 'semester-prev', label: '上学期进度', hint: `${sem - 1} 学年秋季学期 · ${prev.start} ~ ${prev.end}`, ...prev },
-    { key: 'last30', label: '最近 30 天', hint: '滚动 30 天', ...rolling(30) },
-    { key: 'last90', label: '最近 90 天', hint: '滚动 90 天', ...rolling(90) },
-    { key: 'last-year', label: '去年全年', hint: `${currentYear() - 1} 年`, ...yearSpan(currentYear() - 1) },
-  ];
-}
 
 /**
  * 进度总览

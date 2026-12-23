@@ -562,7 +562,7 @@ select:focus-visible, input:not([type='checkbox']):not([type='radio']):focus-vis
 .compare-controls { margin-bottom: 14px; }
 .compare-members { display: grid; gap: 8px; margin-top: 16px; color: var(--muted); font-size: 11px; }
 .compare-members-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.compare-quick-actions { display: inline-flex; gap: 6px; align-items: center; }
+.compare-quick-actions { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .compare-quick-actions button {
   border: 1px solid var(--line); background: transparent; color: var(--muted);
   border-radius: 5px; padding: 2px 8px; font-size: 10.5px; cursor: pointer;
@@ -1503,6 +1503,57 @@ select:focus-visible, input:not([type='checkbox']):not([type='radio']):focus-vis
 .compare-platform-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 99px; background: var(--panel-2); color: var(--muted); padding: 5px 11px; font-size: 11px; cursor: pointer; transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease; }
 .compare-platform-chip:hover { border-color: var(--line-strong); color: var(--ink); }
 .compare-platform-chip.active { background: var(--panel); font-weight: 600; }
+.compare-chip-note { font-size: 8.5px; font-family: var(--mono); font-style: normal; padding: 0 4px; border-radius: 99px; border: 1px solid var(--line); color: var(--faint); }
+.compare-time-panel { margin-bottom: 14px; }
+.compare-platform-panel { margin-bottom: 14px; }
+.compare-members-title { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); }
+.compare-members-title svg { color: var(--faint); }
+.compare-count { color: var(--faint); font-size: 10px; font-family: var(--mono); }
+.compare-members-empty { color: var(--faint); font-size: 11px; }
+.compare-group-select { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.compare-group-select .ui-select-trigger { min-width: 130px; }
+
+/* ---- 跨用户比较：难度对比卡片 ---- */
+.compare-cards { display: grid; gap: 12px; margin-bottom: 14px; }
+.compare-cards-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.compare-cards-head h2 { margin: 2px 0 0; font-size: 15px; }
+.compare-cards-head small { color: var(--faint); font-size: 9.5px; letter-spacing: 0.08em; font-family: var(--mono); }
+.compare-card-stack { display: grid; gap: 12px; }
+.compare-card { padding: 13px 15px 15px; }
+.compare-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.compare-card-title { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.compare-card-head strong { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.compare-card-meta { color: var(--faint); font-size: 10px; font-family: var(--mono); white-space: nowrap; }
+.compare-card-scheme button { white-space: nowrap; }
+.compare-card-fixed { color: var(--faint); font-size: 10px; font-family: var(--mono); border: 1px solid var(--line); border-radius: 99px; padding: 3px 9px; }
+.compare-card-sub { margin: 5px 0 10px; color: var(--muted); font-size: 10.5px; }
+.compare-cards-hint { color: var(--faint); font-size: 10px; font-family: var(--mono); }
+
+/* ---- 横向柱状图（难度对比）：Y 轴为难度档，每档内每成员一条，绝不堆叠 ---- */
+.hcmp { display: grid; gap: 6px; --hcmp-label: 96px; }
+.hcmp-head { display: grid; grid-template-columns: var(--hcmp-label) 1fr; align-items: end; }
+.hcmp-corner { color: var(--faint); font-size: 9.5px; font-family: var(--mono); letter-spacing: 0.04em; }
+.hcmp-scale { position: relative; height: 14px; border-bottom: 1px solid var(--line-soft); }
+.hcmp-scale span { position: absolute; bottom: 1px; transform: translateX(-50%); color: var(--faint); font-size: 9px; font-family: var(--mono); }
+.hcmp-scale span:first-child { transform: none; }
+.hcmp-scale span:last-child { transform: translateX(-100%); }
+.hcmp-body { display: grid; gap: 10px; }
+.hcmp-group { display: grid; grid-template-columns: var(--hcmp-label) 1fr; align-items: center; gap: 8px; }
+.hcmp-label { color: var(--muted); font-size: 10px; font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hcmp-lines { display: grid; gap: 3px; padding: 2px 0; background-image: linear-gradient(to right, var(--line-soft) 0 1px, transparent 1px); background-size: 25% 100%; border-left: 1px solid var(--line); }
+.hcmp-line { position: relative; height: 14px; display: flex; align-items: center; }
+.hcmp-line > i { display: block; height: 10px; border-radius: 0 3px 3px 0; min-width: 0; transition: width 0.18s ease; }
+.hcmp-tag { position: absolute; top: 50%; transform: translateY(-50%); margin-left: 5px; display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; color: var(--ink-2); font-size: 9.5px; font-family: var(--mono); pointer-events: none; }
+.hcmp-tag.inside { margin-left: 0; transform: translate(-100%, -50%) translateX(-6px); color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45); }
+.hcmp-tag b { font-weight: 700; }
+.hcmp-tag em { font-style: normal; color: var(--faint); }
+.hcmp-tag.inside em { color: rgba(255, 255, 255, 0.82); text-shadow: inherit; }
+@media (max-width: 700px) {
+  .hcmp { --hcmp-label: 68px; }
+  .hcmp-label { font-size: 9px; }
+  .hcmp-tag em { display: none; }
+}
+.cmp-bar-value { fill: var(--ink); font-size: 10px; font-family: var(--mono); font-weight: 700; }
 
 /* ---- 用户全部提交面板 ---- */
 .user-sub-panel { margin-bottom: 16px; }

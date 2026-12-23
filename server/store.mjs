@@ -966,7 +966,7 @@ export class Store {
       .slice(0, limitN);
   }
 
-  _difficultyForPlatform(userId, platform, start, end) {
+  _difficultyForPlatform(userId, platform, start, end, step = 400) {
     const explicit = this.data.difficultyStats.filter((x) => x.userId === userId && x.platform === platform);
     if (explicit.length > 0) {
       return explicit
@@ -987,7 +987,7 @@ export class Store {
       const day = dayUtc8(r.epoch_second);
       if (day < s || day > e) continue;
       if (r.difficulty == null) continue;
-      const [order, label] = this._bucketLabel(platform, r.difficulty);
+      const [order, label] = this._bucketLabel(platform, r.difficulty, step);
       const key = `${order}\0${label}`;
       bucket.set(key, (bucket.get(key) || 0) + 1);
     }
@@ -999,12 +999,17 @@ export class Store {
       .sort((a, b) => a.order - b.order);
   }
 
-  _bucketLabel(platform, diff) {
+  /**
+   * 数值难度 → 档位。step 决定分档粒度：默认 400（官方档），
+   * 跨用户比较用 100 以便前端再聚合成 400 / 200 / 100 三套方案。
+   */
+  _bucketLabel(platform, diff, step = 400) {
     if (platform === 'codeforces' || platform === 'atcoder') {
       const x = Number(diff);
       if (!Number.isNaN(x)) {
-        const lo = Math.floor((platform === 'atcoder' ? Math.max(0, x) : x) / 400) * 400;
-        return [lo, `${lo}–${lo + 399}`];
+        const size = Number(step) > 0 ? Number(step) : 400;
+        const lo = Math.floor((platform === 'atcoder' ? Math.max(0, x) : x) / size) * size;
+        return [lo, `${lo}–${lo + size - 1}`];
       }
     }
     return [9999, String(diff)];
@@ -1636,7 +1641,8 @@ export class Store {
         const activityOnly = this._platformActivityOnly(u.id + ':' + p);
         const days = this._activeDaysForPlatform(u.id, p, startDay, endDay);
         const act = this._activitySumInRange(u.id, p, startDay, endDay);
-        const buckets = this._difficultyForPlatform(u.id, p, startDay, endDay);
+        // 100 分细档：前端按平台各自的分档方案（400 / 200 / 100）再聚合
+        const buckets = this._difficultyForPlatform(u.id, p, startDay, endDay, 100);
         // 非 AC 尝试记录只有 CF / AtCoder 可获取，用于「提交总数」「平均难度」等维度
         const attemptRows = (p === 'codeforces' || p === 'atcoder')
           ? (this.data.attempts || []).filter((s) => s.userId === u.id && s.platform === p &&

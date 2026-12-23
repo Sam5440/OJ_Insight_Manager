@@ -1,12 +1,26 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
-import { BarChart3, Check, Layers3, LineChart as LineChartIcon, RefreshCw, Rows3 } from 'lucide-react';
+import {
+  BarChart3, Check, ChevronLeft, ChevronRight, Layers3, LineChart as LineChartIcon, RefreshCw, Rows3, Users,
+} from 'lucide-react';
 import { api } from '../lib/api';
 import { today } from '../lib/date';
 import { PLATFORM_META, PLATFORM_ORDER, ratingTone } from '../lib/platforms';
 import { errText } from '../lib/errors';
 import { SERIES_PALETTE } from '../lib/theme';
-import type { ComparePlatformSlice, DifficultyBucket, GroupInfo, Platform, PlatformCompareData, PlatformCompareUser, UserLite } from '../types';
+import {
+  applyScheme, applySchemeToBuckets, defaultScheme, hasSchemeChoice, schemeOf, schemesOf, type BucketRow, type SchemeKey,
+} from '../lib/difficulty';
+import {
+  PERIODS, customDays, insightPresets, isDayStr, periodSpan, shiftAnchor, spanLabel, type InsightRange,
+} from '../lib/range';
+import type {
+  CardPeriod, ComparePlatformSlice, DifficultyBucket, GroupInfo, Platform, PlatformCompareData, PlatformCompareUser, UserLite,
+} from '../types';
 import { Select } from './ui/select';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 指标与图表形态
+// ─────────────────────────────────────────────────────────────────────────────
 
 /** 对比维度：AC 口径 3 种 + 提交总数 + 活动量 + 活跃天 + 平均难度 */
 type CompareMetric = 'first_ac' | 'unique_ac' | 'accepted_submissions' | 'submission_total' | 'activity' | 'active_days' | 'avg_difficulty';
@@ -28,6 +42,9 @@ const CHART_OPTIONS: Array<{ value: CompareChart; label: string; icon: typeof Ba
   { value: 'line', label: '折线', icon: LineChartIcon },
 ];
 
+/** 默认三张难度卡片：ABC（数值分档）、Codeforces（数值分档）、洛谷（官方标签） */
+const DEFAULT_DIFFICULTY_PLATFORMS: Platform[] = ['atcoder', 'codeforces', 'luogu'];
+
 const seriesColor = (index: number) => SERIES_PALETTE[index % SERIES_PALETTE.length];
 
 /** 取某用户某平台在某维度上的数值；无该平台数据时回落到 0 */
@@ -39,25 +56,167 @@ function metricValue(user: PlatformCompareUser, platform: Platform, metric: Comp
 
 const shortName = (name: string) => (name.length > 7 ? name.slice(0, 6) + '…' : name);
 
+/** 柱顶标签用短名：中文名字超过 4 字才省略，保证柱顶名字可读 */
+const barName = (name: string) => (name.length > 4 ? name.slice(0, 3) + '…' : name);
+
+/** 取整刻度：避免 Math.round 造成重复刻度（0/1/2/2/3），只使用 1 / 2 / 5 × 10ⁿ 这类友好步长 */
+function niceScale(max: number): { top: number; ticks: number[] } {
+  const raw = Math.max(1, max) / 4;
+  const pow = Math.pow(10, Math.floor(Math.log10(Math.max(1, raw))));
+  const candidates = [1, 2, 5, 10].map((m) => m * pow);
+  const step = Math.max(1, candidates.find((c) => c >= raw) ?? pow * 10);
+  const top = Math.ceil(Math.max(1, max) / step) * step;
+  const ticks: number[] = [];
+  for (let v = top; v >= 0; v -= step) ticks.push(v);
+  return { top, ticks };
+}
+
+/**
+ * 设计宽度：SVG 以 width:100% 渲染，viewBox 宽度决定字号的视觉缩放。
+ * 全宽面板用 860，卡片内的图用 480，保证两种容器下字号都可读。
+ */
+const PANEL_WIDTH = 860;
+const CARD_WIDTH = 480;
+
 interface HoverTip { xPct: number; label: string; value: string; color: string }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 时间筛选：与「进度总览」完全一致的两段式（周期进度 / 区间进度）
+// ─────────────────────────────────────────────────────────────────────────────
+
+type RangeBase = 'period' | 'range';
+
+function TimeFilter({ base, period, anchor, rangeSel, span, onPeriod, onAnchor, onRange }: {
+  base: RangeBase;
+  period: CardPeriod;
+  anchor: string;
+  rangeSel: InsightRange;
+  span: { start: string; end: string } | null;
+  onPeriod: (p: CardPeriod) => void;
+  onAnchor: (anchor: string) => void;
+  onRange: (r: InsightRange) => void;
+}) {
+  const presets = useMemo(insightPresets, []);
+  const [draftStart, setDraftStart] = useState(rangeSel.start);
+  const [draftEnd, setDraftEnd] = useState(rangeSel.end);
+  useEffect(() => { setDraftStart(rangeSel.start); setDraftEnd(rangeSel.end); }, [rangeSel.start, rangeSel.end]);
+  const atCurrent = !span || span.end >= today();
+  const applyCustom = () => {
+    if (!isDayStr(draftStart) || !isDayStr(draftEnd) || draftStart > draftEnd) return;
+    onRange({ key: 'custom', start: draftStart, end: draftEnd });
+  };
+  return <>
+    <div className={`insight-filter-block${base !== 'period' ? ' inactive' : ''}`}>
+      <div className="insight-filter-head">
+        <span className="insight-filter-label">1 · 周期进度</span>
+        <span className={`filter-status-tag${base === 'period' ? ' active' : ''}`}>{base === 'period' ? '当前生效' : '点击切换'}</span>
+      </div>
+      <div className="insight-filter-line">
+        <div className="segmented seg-inline">
+          {PERIODS.map((p) => <button key={p.value} className={base === 'period' && period === p.value ? 'active' : base === 'range' && period === p.value ? 'preset' : ''} onClick={() => onPeriod(p.value)}>{p.label}进度</button>)}
+        </div>
+        {base === 'period' && period !== 'total' && <div className="range-nav">
+          <button className="nav-arrow" aria-label="上一周期" title="查看上一周期" onClick={() => onAnchor(shiftAnchor(period, anchor, -1))}><ChevronLeft size={15} /></button>
+          <small title={spanLabel(span)}>{spanLabel(span)}</small>
+          <button className="nav-arrow" aria-label="下一周期" title="查看下一周期" disabled={atCurrent} onClick={() => onAnchor(shiftAnchor(period, anchor, 1))}><ChevronRight size={15} /></button>
+          {!atCurrent && <button className="nav-today" title="回到当前周期" onClick={() => onAnchor(today())}>今天</button>}
+        </div>}
+      </div>
+    </div>
+    <div className={`insight-filter-block${base !== 'range' ? ' inactive' : ''}`}>
+      <div className="insight-filter-head">
+        <span className="insight-filter-label">2 · 区间进度</span>
+        <span className={`filter-status-tag${base === 'range' ? ' active' : ''}`}>{base === 'range' ? '当前生效' : '点击切换'}</span>
+      </div>
+      <div className="insight-filter-line">
+        <div className="segmented seg-inline range-presets">
+          {presets.map((p) => <button key={p.key} className={base === 'range' && rangeSel.key === p.key ? 'active' : base === 'period' && rangeSel.key === p.key ? 'preset' : ''} title={p.hint} onClick={() => onRange(p)}>{p.label}</button>)}
+          <button className={base === 'range' && rangeSel.key === 'custom' ? 'active' : base === 'period' && rangeSel.key === 'custom' ? 'preset' : ''} onClick={() => onRange({ key: 'custom', start: draftStart, end: draftEnd })}>自定义</button>
+        </div>
+        <div className="range-row">
+          <input type="date" aria-label="开始日期" value={draftStart} max={draftEnd || undefined} onChange={(e) => setDraftStart(e.target.value)} onBlur={applyCustom} />
+          <span>—</span>
+          <input type="date" aria-label="结束日期" value={draftEnd} min={draftStart || undefined} onChange={(e) => setDraftEnd(e.target.value)} onBlur={applyCustom} />
+        </div>
+      </div>
+    </div>
+  </>;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 用户选择卡片
+// ─────────────────────────────────────────────────────────────────────────────
+
+function MemberPicker({ users, groups, group, selected, colorOf, onGroup, onToggle, onSelect }: {
+  users: UserLite[];
+  groups: GroupInfo[];
+  group: string;
+  selected: string[];
+  colorOf: (id: string) => string;
+  onGroup: (groupId: string) => void;
+  onToggle: (id: string) => void;
+  onSelect: (ids: string[]) => void;
+}) {
+  const visible = users.filter((user) => !group || user.groupId === group);
+  return <div className="compare-members">
+    <div className="compare-members-head">
+      <div className="compare-members-title">
+        <Users size={13} />
+        <strong>比较成员</strong>
+        <span className="compare-count">已选 {selected.length} / {visible.length}</span>
+      </div>
+      <div className="compare-quick-actions">
+        <label className="compare-group-select">分组<Select ariaLabel="按分组筛选成员" value={group} onValueChange={(value) => { onGroup(value); onSelect(users.filter((user) => !value || user.groupId === value).slice(0, 4).map((user) => user.id)); }} options={[{ value: '', label: '全部分组' }, ...groups.map((item) => ({ value: item.id, label: item.name }))]} /></label>
+        <button type="button" onClick={() => onSelect(visible.map((u) => u.id))}>全选</button>
+        <button type="button" onClick={() => onSelect(visible.slice(0, 4).map((u) => u.id))}>前 4 位</button>
+        <button type="button" onClick={() => onSelect([])}>清空</button>
+      </div>
+    </div>
+    <div className="compare-member-list">
+      {visible.map((user) => {
+        const active = selected.includes(user.id);
+        return (
+          <button
+            key={user.id}
+            type="button"
+            className={`compare-member${active ? ' active' : ''}`}
+            style={{ '--member-color': colorOf(user.id) } as CSSProperties}
+            aria-pressed={active}
+            onClick={() => onToggle(user.id)}
+          >
+            <span className="compare-check" aria-hidden="true">{active && <Check size={10} strokeWidth={3} />}</span>
+            <span>{user.name}</span>
+          </button>
+        );
+      })}
+      {!visible.length && <span className="compare-members-empty">该分组下没有成员。</span>}
+    </div>
+  </div>;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 图表：指标柱 / 难度柱
+// ─────────────────────────────────────────────────────────────────────────────
 
 /** 用户 × 平台 的指标图：分组柱状 / 合并堆叠 / 折线三种形态共用一份刻度 */
 function MetricChart({ users, platforms, metric, chartType }: {
   users: PlatformCompareUser[]; platforms: Platform[]; metric: CompareMetric; chartType: CompareChart;
 }) {
   const [tip, setTip] = useState<HoverTip | null>(null);
-  const W = 860; const H = 300;
-  const pad = { l: 48, r: 16, t: 18, b: 56 };
+  const W = PANEL_WIDTH; const H = 300;
+  const pad = { l: 48, r: 16, t: 26, b: 56 };
   const iw = W - pad.l - pad.r;
   const ih = H - pad.t - pad.b;
   const valueOf = (u: PlatformCompareUser, p: Platform) => metricValue(u, p, metric);
   const totals = users.map((u) => platforms.reduce((sum, p) => sum + valueOf(u, p), 0));
-  const max = Math.max(1, ...users.flatMap((u) => platforms.map((p) => valueOf(u, p))), ...totals);
+  const rawMax = Math.max(1, ...users.flatMap((u) => platforms.map((p) => valueOf(u, p))), ...totals);
+  const { top: max, ticks } = niceScale(rawMax);
   const slot = iw / Math.max(1, users.length);
   const y = (v: number) => pad.t + (1 - v / max) * ih;
   const unit = METRIC_OPTIONS.find((m) => m.value === metric)?.unit ?? '';
-  const ticks = [0, 0.25, 0.5, 0.75, 1];
-  const barW = chartType === 'merged' ? Math.min(46, slot * 0.5) : Math.min(26, (slot * 0.74) / Math.max(1, platforms.length));
+  const barW = chartType === 'merged' ? Math.min(46, slot * 0.5) : Math.min(44, (slot * 0.74) / Math.max(1, platforms.length));
+  // 柱顶数值：柱子太密时只保留 tooltip，避免文字互相压叠
+  const showBarValue = slot * 0.74 / Math.max(1, platforms.length) >= 20;
   const showTip = (cxSvg: number, label: string, v: number, color: string) => {
     setTip({ xPct: Math.min(84, Math.max(16, (cxSvg / W) * 100)), label, value: `${v.toLocaleString()}${unit}`, color });
   };
@@ -70,12 +229,15 @@ function MetricChart({ users, platforms, metric, chartType }: {
       </div>
     )}
     <svg viewBox={`0 0 ${W} ${H}`} className="cmp-chart">
-      {ticks.map((t) => (
-        <g key={t}>
-          <line x1={pad.l} y1={pad.t + t * ih} x2={W - pad.r} y2={pad.t + t * ih} className="cmp-grid" />
-          <text x={pad.l - 8} y={pad.t + t * ih + 4} textAnchor="end" className="rating-tick">{Math.round(max * (1 - t)).toLocaleString()}</text>
-        </g>
-      ))}
+      {ticks.map((tick) => {
+        const ty = y(tick);
+        return (
+          <g key={tick}>
+            <line x1={pad.l} y1={ty} x2={W - pad.r} y2={ty} className="cmp-grid" />
+            <text x={pad.l - 8} y={ty + 4} textAnchor="end" className="rating-tick">{tick.toLocaleString()}</text>
+          </g>
+        );
+      })}
       {users.map((user, ui) => {
         const cx = pad.l + slot * ui + slot / 2;
         const values = platforms.map((p) => valueOf(user, p));
@@ -83,10 +245,13 @@ function MetricChart({ users, platforms, metric, chartType }: {
           {chartType === 'grouped' && values.map((v, pi) => {
             const x = cx - (platforms.length * barW) / 2 + pi * barW;
             const bw = Math.max(1, barW - 2);
-            return <rect key={platforms[pi]} x={x} y={y(v)} width={bw} height={Math.max(0, pad.t + ih - y(v))}
-              fill={PLATFORM_META[platforms[pi]].accent} rx="2" style={{ cursor: 'pointer' }}
-              onMouseEnter={() => showTip(x + bw / 2, `${user.user_name} · ${PLATFORM_META[platforms[pi]].name}`, v, PLATFORM_META[platforms[pi]].accent)}
-            />;
+            return <g key={platforms[pi]}>
+              <rect x={x} y={y(v)} width={bw} height={Math.max(0, pad.t + ih - y(v))}
+                fill={PLATFORM_META[platforms[pi]].accent} rx="2" style={{ cursor: 'pointer' }}
+                onMouseEnter={() => showTip(x + bw / 2, `${user.user_name} · ${PLATFORM_META[platforms[pi]].name}`, v, PLATFORM_META[platforms[pi]].accent)}
+              />
+              {showBarValue && v > 0 && <text x={x + bw / 2} y={y(v) - 4} textAnchor="middle" className="cmp-bar-value">{v.toLocaleString()}</text>}
+            </g>;
           })}
           {chartType === 'merged' && (() => {
             let base = 0;
@@ -124,129 +289,124 @@ function MetricChart({ users, platforms, metric, chartType }: {
   </div>;
 }
 
-/** 难度分档图：单平台时按用户分列（复用全局 SERIES_PALETTE 与成员卡片、逐日趋势同色），多平台时按平台分列 */
-function DifficultyChart({ matrix, platforms, users, chartType }: {
-  matrix: Record<string, Array<{ order: number; label: string; byUser: Record<string, number>; total: number }>>;
-  platforms: Platform[]; users: PlatformCompareUser[]; chartType: CompareChart;
+/** 横向柱状图：Y 轴为难度档，每档内每个成员一条横向柱子（绝不堆叠），柱尾标注数量与成员名 */
+function DifficultyBarChart({ buckets, users }: {
+  buckets: BucketRow[];
+  users: PlatformCompareUser[];
 }) {
-  const [tip, setTip] = useState<HoverTip | null>(null);
-  const buckets = useMemo(() => {
-    const map = new Map<string, { order: number; label: string }>();
-    for (const p of platforms) for (const b of (matrix[p] || [])) map.set(`${b.order}\u0000${b.label}`, { order: b.order, label: b.label });
-    return [...map.values()].sort((a, b) => a.order - b.order);
-  }, [matrix, platforms]);
-  const bucketKey = (b: { order: number; label: string }) => `${b.order}\u0000${b.label}`;
-  const keyOf = chartType === 'grouped' ? 'grouped' : 'merged';
-  const series = platforms.length > 1
-    ? platforms.map((p) => ({ key: p as string, label: PLATFORM_META[p].name, color: PLATFORM_META[p].accent }))
-    : users.map((u, idx) => ({ key: u.user_id, label: u.user_name, color: seriesColor(idx) }));
-  const value = (bucket: { order: number; label: string }, sKey: string) => {
-    let sum = 0;
-    for (const p of platforms) {
-      const row = (matrix[p] || []).find((b) => bucketKey(b) === bucketKey(bucket));
-      if (!row) continue;
-      sum += platforms.length > 1 ? (row.total || 0) : (row.byUser[sKey] || 0);
-    }
-    return sum;
-  };
-  const W = 860; const H = 300;
-  const pad = { l: 44, r: 16, t: 18, b: 60 };
-  const iw = W - pad.l - pad.r; const ih = H - pad.t - pad.b;
-  const totals = buckets.map((b) => series.reduce((sum, s) => sum + value(b, s.key), 0));
-  const max = Math.max(1, ...buckets.flatMap((b) => series.map((s) => value(b, s.key))), ...totals);
-  const y = (v: number) => pad.t + (1 - v / max) * ih;
-  const slot = iw / Math.max(1, buckets.length);
-  const barW = keyOf === 'merged' ? Math.min(46, slot * 0.45) : Math.min(24, (slot * 0.7) / Math.max(1, series.length));
-  const showTip = (cxSvg: number, label: string, v: number, color: string) => {
-    setTip({ xPct: Math.min(84, Math.max(16, (cxSvg / W) * 100)), label, value: `${v} 题`, color });
-  };
-  if (!buckets.length) return <div className="empty">当前区间没有可用的难度分档数据。</div>;
-  return <div className="cmp-chart-wrap" onMouseLeave={() => setTip(null)}>
-    {tip && (
-      <div className="cmp-tip" style={{ left: `${tip.xPct}%` }}>
-        <i style={{ background: tip.color }} />
-        <span>{tip.label}</span>
-        <b>{tip.value}</b>
-      </div>
-    )}
-    <svg viewBox={`0 0 ${W} ${H}`} className="cmp-chart">
-      {[0, 0.25, 0.5, 0.75, 1].map((t) => (
-        <g key={t}>
-          <line x1={pad.l} y1={pad.t + t * ih} x2={W - pad.r} y2={pad.t + t * ih} className="cmp-grid" />
-          <text x={pad.l - 8} y={pad.t + t * ih + 4} textAnchor="end" className="rating-tick">{Math.round(max * (1 - t)).toLocaleString()}</text>
-        </g>
+  const colorOf = (userId: string) => seriesColor(Math.max(0, users.findIndex((u) => u.user_id === userId)));
+  const max = Math.max(1, ...buckets.flatMap((b) => users.map((u) => Number(b.byUser[u.user_id] || 0))));
+  const { top, ticks } = niceScale(max);
+  const axisTicks = ticks.slice().reverse();
+  return <div className="hcmp">
+    <div className="hcmp-head">
+      <span className="hcmp-corner">难度档</span>
+      <div className="hcmp-scale">{axisTicks.map((t) => <span key={t} style={{ left: `${(t / top) * 100}%` }}>{t}</span>)}</div>
+    </div>
+    <div className="hcmp-body">
+      {buckets.map((bucket) => (
+        <div className="hcmp-group" key={`${bucket.order}\u0000${bucket.label}`}>
+          <span className="hcmp-label" title={bucket.label}>{bucket.label}</span>
+          <div className="hcmp-lines" style={{ backgroundSize: `${100 / Math.max(1, axisTicks.length - 1)}% 100%` }}>
+            {users.filter((user) => Number(bucket.byUser[user.user_id] || 0) > 0).map((user) => {
+              const value = Number(bucket.byUser[user.user_id] || 0);
+              const pct = Math.min(100, (value / top) * 100);
+              const width = value > 0 ? Math.max(1.2, pct) : 0;
+              // 柱尾剩余空间不够放「数量 + 名字」时，名字收进柱内 / 只留数量（悬停可查完整信息）
+              const room = 100 - pct;
+              const showName = room >= 18;
+              const inside = !showName;
+              return <div className="hcmp-line" key={user.user_id} title={`${bucket.label} · ${user.user_name}：${value} 题`}>
+                <i style={{ width: `${width}%`, background: colorOf(user.user_id) }} />
+                <span className={`hcmp-tag${inside ? ' inside' : ''}`} style={{ left: `${width}%` }}>
+                  <b>{value}</b>{showName && <em>{barName(user.user_name)}</em>}
+                </span>
+              </div>;
+            })}
+          </div>
+        </div>
       ))}
-      {buckets.map((bucket, bi) => {
-        const cx = pad.l + slot * bi + slot / 2;
-        const values = series.map((s) => value(bucket, s.key));
-        return <g key={bucketKey(bucket)}>
-          {keyOf === 'grouped' && values.map((v, si) => {
-            const x = cx - (series.length * barW) / 2 + si * barW;
-            const bw = Math.max(1, barW - 2);
-            return <rect key={series[si].key} x={x} y={y(v)} width={bw} height={Math.max(0, pad.t + ih - y(v))} fill={series[si].color} rx="2" style={{ cursor: 'pointer' }}
-              onMouseEnter={() => showTip(x + bw / 2, `${bucket.label} · ${series[si].label}`, v, series[si].color)}
-            />;
-          })}
-          {keyOf === 'merged' && (() => {
-            let base = 0;
-            return values.map((v, si) => {
-              const y0 = y(base + v);
-              const height = Math.max(0, y(base) - y0);
-              base += v;
-              return <rect key={series[si].key} x={cx - barW / 2} y={y0} width={barW} height={height} fill={series[si].color} rx="1.5" style={{ cursor: 'pointer' }}
-                onMouseEnter={() => showTip(cx, `${bucket.label} · ${series[si].label}`, v, series[si].color)}
-              />;
-            });
-          })()}
-          <text x={cx} y={H - pad.b + 18} textAnchor="middle" className="cmp-axis-label">{bucket.label}</text>
-        </g>;
-      })}
-    </svg>
-    <div className="cmp-legend">
-      {series.map((s) => <span key={s.key}><i style={{ background: s.color }} />{s.label}</span>)}
     </div>
   </div>;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// 页面
+// ─────────────────────────────────────────────────────────────────────────────
+
 export default function PlatformCompare({ users, groups }: { users: UserLite[]; groups: GroupInfo[] }) {
+  const presets = useMemo(insightPresets, []);
+  const [base, setBase] = useState<RangeBase>('period');
+  const [period, setPeriod] = useState<CardPeriod>('week');
+  const [anchor, setAnchor] = useState(() => today());
+  const [rangeSel, setRangeSel] = useState<InsightRange>(() => ({ key: presets[0].key, start: presets[0].start, end: presets[0].end }));
   const [platforms, setPlatforms] = useState<Platform[]>(['codeforces']);
   const [group, setGroup] = useState('');
   const [selected, setSelected] = useState<string[]>(users.slice(0, Math.min(4, users.length)).map((user) => user.id));
-  const [start, setStart] = useState(() => new Date(Date.now() + 8 * 3600e3 - 29 * 86400000).toISOString().slice(0, 10));
-  const [end, setEnd] = useState(() => today());
   const [metric, setMetric] = useState<CompareMetric>('unique_ac');
   const [chartType, setChartType] = useState<CompareChart>('grouped');
+  const [diffPlatforms, setDiffPlatforms] = useState<Platform[]>(DEFAULT_DIFFICULTY_PLATFORMS);
+  /** 分档方案按平台各自独立保存：CF 选 100 档不影响 ABC */
+  const [schemes, setSchemes] = useState<Record<string, SchemeKey>>(() => {
+    const init: Record<string, SchemeKey> = {};
+    for (const p of DEFAULT_DIFFICULTY_PLATFORMS) init[p] = defaultScheme(p);
+    return init;
+  });
   const [data, setData] = useState<PlatformCompareData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
+
+  // 时间区间：周期进度 → 具体起止；区间进度 → 预设/自定义区间；总计 → 全部历史
+  const span = base === 'period' ? periodSpan(period, anchor) : { start: rangeSel.start, end: rangeSel.end };
+  const start = span?.start ?? null;
+  const end = span?.end ?? null;
 
   useEffect(() => setSelected((prev) => {
     const kept = prev.filter((id) => users.some((user) => user.id === id));
     return kept.length ? kept : users.slice(0, Math.min(4, users.length)).map((user) => user.id);
   }), [users]);
 
+  // 一次请求同时覆盖指标与难度：并集平台，前端各自筛选
+  const queryPlatforms = useMemo(
+    () => PLATFORM_ORDER.filter((p) => platforms.includes(p) || diffPlatforms.includes(p)),
+    [platforms, diffPlatforms],
+  );
+
   useEffect(() => {
     if (!selected.length) { setData(null); return; }
     let alive = true;
     setLoading(true);
-    api.platformCompare(platforms, selected, start || null, end || null)
+    api.platformCompare(queryPlatforms, selected, start, end)
       .then((value) => { if (alive) { setData(value); setError(''); } })
       .catch((reason) => { if (alive) setError(errText(reason)); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [platforms, selected, start, end, refreshKey]);
+  }, [queryPlatforms, selected, start, end, refreshKey]);
 
-  const visibleUsers = users.filter((user) => !group || user.groupId === group);
   const rows = data?.users || [];
-  const activePlatforms = data?.platforms?.length ? data.platforms : platforms;
+  const metricPlatforms = queryPlatforms.filter((p) => platforms.includes(p));
+  /** 难度卡片按 ABC → Codeforces → 洛谷 的顺序展示（其余平台跟在后面） */
+  const activeDiffPlatforms = useMemo(() => {
+    const order: Platform[] = [...DEFAULT_DIFFICULTY_PLATFORMS];
+    return PLATFORM_ORDER.filter((p) => diffPlatforms.includes(p))
+      .sort((a, b) => {
+        const ia = order.indexOf(a); const ib = order.indexOf(b);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+      });
+  }, [diffPlatforms]);
   const toggleUser = (id: string) => setSelected((prev) => prev.includes(id) ? prev.filter((value) => value !== id) : [...prev, id]);
   const togglePlatform = (p: Platform) => setPlatforms((prev) => {
     const next = prev.includes(p) ? prev.filter((value) => value !== p) : [...prev, p];
     return next.length ? next : prev;
   });
+  const toggleDiffPlatform = (p: Platform) => setDiffPlatforms((prev) => {
+    const next = prev.includes(p) ? prev.filter((value) => value !== p) : [...prev, p];
+    return next.length ? next : prev;
+  });
+
   const metricInfo = METRIC_OPTIONS.find((item) => item.value === metric);
-  const difficultyChartType: CompareChart = chartType === 'line' ? 'grouped' : chartType;
+  const schemeKeyOf = (p: Platform): SchemeKey => schemes[p] ?? defaultScheme(p);
   const dailyKey: 'first_ac' | 'unique_ac' | 'accepted_submissions' | 'activity' | 'active_days' =
     metric === 'first_ac' || metric === 'unique_ac' || metric === 'accepted_submissions' || metric === 'activity' || metric === 'active_days' ? metric : 'unique_ac';
   const dailyPoints = data?.daily_points || [];
@@ -257,6 +417,40 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
     return map;
   }, [rows]);
 
+  /** 按每个平台自己的分档方案重算难度矩阵；后端未提供矩阵（桌面版）时每张卡片空态提示 */
+  const diffMatrix = useMemo(() => {
+    if (!data) return null;
+    const out: Record<string, BucketRow[]> = {};
+    for (const p of activeDiffPlatforms) {
+      out[p] = applyScheme(p, data.difficulty_matrix?.[p] || [], schemeKeyOf(p));
+    }
+    return out;
+  }, [data, activeDiffPlatforms, schemes]);
+
+  /** 成员明细里的难度分布：按平台自己的方案合并 */
+  const memberDifficulty = useMemo(() => {
+    const map = new Map<string, DifficultyBucket[]>();
+    for (const user of rows) {
+      const merged = new Map<string, DifficultyBucket>();
+      for (const p of metricPlatforms) {
+        const list = user.difficulty_by_platform?.[p] || (metricPlatforms.length === 1 ? user.difficulty : []);
+        for (const bucket of applySchemeToBuckets(p, list, schemeKeyOf(p))) {
+          const key = `${bucket.order}\u0000${bucket.label}`;
+          const cur = merged.get(key);
+          if (cur) cur.count += bucket.count;
+          else merged.set(key, { platform: p, label: bucket.label, count: bucket.count, order: bucket.order });
+        }
+      }
+      map.set(user.user_id, [...merged.values()].sort((a, b) => a.order - b.order));
+    }
+    return map;
+  }, [rows, metricPlatforms, schemes]);
+
+  const applyPeriod = (next: CardPeriod) => { setBase('period'); setPeriod(next); if (next !== 'total') setAnchor(today()); };
+  const applyRange = (next: InsightRange) => { setBase('range'); setRangeSel(next); };
+  const colorOf = (id: string) => rowColorMap.get(id) || 'var(--ok)';
+  const difficultyReady = !!rows.length && !!diffMatrix;
+
   return <>
     <header className="topbar">
       <div><small>PLATFORM COMPARISON · UTC+8</small><h1>跨用户比较</h1><p>可同时选定多个平台，在同一时间范围内比较成员训练量、提交量与做题难度分布。</p></div>
@@ -264,14 +458,30 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
         <button className="primary" onClick={() => setRefreshKey((value) => value + 1)} disabled={loading}><RefreshCw size={15} className={loading ? 'spin' : ''} />刷新</button>
       </div>
     </header>
+
+    {/* ① 时间筛选（与进度总览同一套控件）*/}
+    <section className="panel insight-filters compare-time-panel">
+      <TimeFilter
+        base={base} period={period} anchor={anchor} rangeSel={rangeSel} span={span}
+        onPeriod={applyPeriod} onAnchor={setAnchor} onRange={applyRange}
+      />
+    </section>
+
+    {/* ② 用户选择卡片 */}
     <section className="panel compare-controls">
-      <div className="compare-filter-row">
-        <label>分组<Select ariaLabel="按分组筛选成员" value={group} onValueChange={(value) => { setGroup(value); setSelected(users.filter((user) => !value || user.groupId === value).slice(0, 4).map((user) => user.id)); }} options={[{ value: '', label: '全部分组' }, ...groups.map((item) => ({ value: item.id, label: item.name }))]} /></label>
-        <label>开始日期<input type="date" value={start} max={end || undefined} onChange={(event) => setStart(event.target.value)} /></label>
-        <label>结束日期<input type="date" value={end} min={start || undefined} onChange={(event) => setEnd(event.target.value)} /></label>
+      <MemberPicker
+        users={users} groups={groups} group={group} selected={selected} colorOf={colorOf}
+        onGroup={setGroup} onToggle={toggleUser} onSelect={setSelected}
+      />
+    </section>
+
+    {/* ③ 平台分类的卡片筛选 */}
+    <section className="panel compare-platform-panel">
+      <div className="panel-head">
+        <div><small>PLATFORM FILTER</small><h2>平台分类筛选</h2><p>上方为指标图使用的平台，下方为难度对比卡片使用的平台；各自独立勾选。</p></div>
       </div>
       <div className="compare-platform-row">
-        <strong>比较平台</strong>
+        <strong>指标比较平台</strong>
         <div>{PLATFORM_ORDER.map((p) => (
           <button key={p} type="button" className={`compare-platform-chip${platforms.includes(p) ? ' active' : ''}`}
             style={platforms.includes(p) ? { borderColor: PLATFORM_META[p].accent, color: PLATFORM_META[p].accent } : undefined}
@@ -282,48 +492,74 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
         ))}</div>
         <small>已选 {platforms.length} 个平台 · 单平台看成员差距，多平台看平台难度差异</small>
       </div>
-      <div className="compare-members">
-        <div className="compare-members-head">
-          <strong>比较成员（已选 {selected.length} 位）</strong>
-          <div className="compare-quick-actions">
-            <button type="button" onClick={() => setSelected(visibleUsers.map((u) => u.id))}>全选</button>
-            <button type="button" onClick={() => setSelected(visibleUsers.slice(0, 4).map((u) => u.id))}>前 4 位</button>
-            <button type="button" onClick={() => setSelected([])}>清空</button>
-          </div>
-        </div>
-        <div className="compare-member-list">
-          {visibleUsers.map((user) => {
-            const active = selected.includes(user.id);
-            const mc = rowColorMap.get(user.id) || 'var(--ok)';
-            return (
-              <button
-                key={user.id}
-                type="button"
-                className={`compare-member${active ? ' active' : ''}`}
-                style={{ '--member-color': mc } as CSSProperties}
-                aria-pressed={active}
-                onClick={() => toggleUser(user.id)}
-              >
-                <span className="compare-check" aria-hidden="true">{active && <Check size={10} strokeWidth={3} />}</span>
-                <span>{user.name}</span>
-              </button>
-            );
-          })}
-        </div>
+      <div className="compare-platform-row">
+        <strong>难度对比卡片平台</strong>
+        <div>{PLATFORM_ORDER.map((p) => (
+          <button key={p} type="button" className={`compare-platform-chip${diffPlatforms.includes(p) ? ' active' : ''}`}
+            style={diffPlatforms.includes(p) ? { borderColor: PLATFORM_META[p].accent, color: PLATFORM_META[p].accent } : undefined}
+            aria-pressed={diffPlatforms.includes(p)}
+            onClick={() => toggleDiffPlatform(p)}>
+            <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />{PLATFORM_META[p].name}
+            {hasSchemeChoice(p) ? null : <em className="compare-chip-note" title={schemesOf(p)[0].note}>标签</em>}
+          </button>
+        ))}</div>
+        <small>已选 {diffPlatforms.length} 个平台 · 每个平台一张独立卡片，各自独立选择分档方案</small>
       </div>
     </section>
+
     {error && <div className="warning">{error}</div>}
+
+    {/* ④ 做题难度对比卡片：默认 CF / ABC / 洛谷，上下排列，每个平台独立分档方案 */}
+    {rows.length > 0 && <section className="compare-cards">
+      <div className="compare-cards-head">
+        <div><small>DIFFICULTY COMPARISON · {spanLabel(span)}</small><h2>做题难度对比 · {activeDiffPlatforms.length} 张卡片</h2></div>
+        <small className="compare-cards-hint">横向柱状图 · 每档每成员一条，不堆叠；每个平台可单独选择分档方案</small>
+      </div>
+      {loading && <div className="loading-block">读取难度数据…</div>}
+      {!loading && difficultyReady && <div className="compare-card-stack">
+        {activeDiffPlatforms.map((p) => {
+          const rowsOf = (diffMatrix?.[p] || []).filter((b) => b.order < 9999);
+          const total = rowsOf.reduce((sum, b) => sum + b.total, 0);
+          const current = schemeKeyOf(p);
+          const options = schemesOf(p);
+          const active = schemeOf(p, current);
+          return <article className="panel compare-card" key={p}>
+            <div className="compare-card-head">
+              <div className="compare-card-title">
+                <strong><span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />{PLATFORM_META[p].name}{p === 'atcoder' ? ' / ABC' : ''} 做题难度对比</strong>
+                <span className="compare-card-meta">{total} 题 · {rowsOf.length} 档 · {active.label}</span>
+              </div>
+              {options.length > 1
+                ? <div className="segmented seg-inline compare-card-scheme">
+                    {options.map((item) => <button key={item.key} className={current === item.key ? 'active' : ''} title={item.note} onClick={() => setSchemes((prev) => ({ ...prev, [p]: item.key }))}>{item.label}</button>)}
+                  </div>
+                : <span className="compare-card-fixed" title={active.note}>{active.label}</span>}
+            </div>
+            <p className="compare-card-sub">{active.note} · 柱尾为数量与成员名（尾部空间不足时名字收进柱内，悬停可查完整信息）</p>
+            {rowsOf.length
+              ? <DifficultyBarChart buckets={rowsOf} users={rows} />
+              : <div className="empty">当前区间没有带难度数据的题目。</div>}
+            <div className="cmp-legend">
+              {rows.map((user, index) => <span key={user.user_id}><i style={{ background: seriesColor(index) }} />{user.user_name}</span>)}
+            </div>
+          </article>;
+        })}
+        {!activeDiffPlatforms.length && <div className="empty">请至少选择一个难度对比平台。</div>}
+      </div>}
+    </section>}
+
+    {/* ⑤ 成员指标比较（含逐日趋势与成员明细）：放在页面最下方 */}
     <section className="panel compare-chart-panel">
       <div className="panel-head">
-        <div><small>{activePlatforms.map((p) => PLATFORM_META[p].short).join(' / ')} · {start || '全部'} — {end || '至今'}</small><h2>成员指标比较 · {metricInfo?.label}</h2></div>
+        <div><small>{metricPlatforms.map((p) => PLATFORM_META[p].short).join(' / ') || '—'} · {spanLabel(span)}</small><h2>成员指标比较 · {metricInfo?.label}</h2></div>
         <div className="compare-metric-tabs">{METRIC_OPTIONS.map((item) => <button key={item.value} className={metric === item.value ? 'active' : ''} onClick={() => setMetric(item.value)}>{item.label}</button>)}</div>
       </div>
       <div className="compare-chart-tabs">{CHART_OPTIONS.map((item) => { const Icon = item.icon; return <button key={item.value} className={chartType === item.value ? 'active' : ''} onClick={() => setChartType(item.value)}><Icon size={13} />{item.label}</button>; })}</div>
       {loading && <div className="loading-block">读取平台数据…</div>}
       {!loading && rows.length === 0 && <div className="empty">选择至少一位成员后查看比较结果。</div>}
-      {!loading && rows.length > 0 && <MetricChart users={rows} platforms={activePlatforms} metric={metric} chartType={chartType} />}
+      {!loading && rows.length > 0 && <MetricChart users={rows} platforms={metricPlatforms} metric={metric} chartType={chartType} />}
       {!!rows.length && <div className="compare-summary-grid">{rows.map((user, index) => {
-        const isSingleAtCoder = activePlatforms.length === 1 && activePlatforms[0] === 'atcoder';
+        const isSingleAtCoder = metricPlatforms.length === 1 && metricPlatforms[0] === 'atcoder';
         const tone = isSingleAtCoder ? (user.rating?.tone ?? ratingTone('atcoder', user.rating?.rating)) : null;
         const uc = seriesColor(index);
         return <article key={user.user_id}>
@@ -343,13 +579,9 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
             <span>平均难度 <b>{user.avg_difficulty ?? '—'}</b></span>
             <span>最难题 <b>{user.max_difficulty ?? '—'}</b></span>
           </div>
-          <div className="compare-difficulty">{user.difficulty.length ? user.difficulty.map((item: DifficultyBucket) => <span key={item.label}>{item.label}<b>{item.count}</b></span>) : <small>暂无难度分布</small>}</div>
+          <div className="compare-difficulty">{(memberDifficulty.get(user.user_id) ?? []).length ? (memberDifficulty.get(user.user_id) ?? []).map((item: DifficultyBucket) => <span key={item.label}>{item.label}<b>{item.count}</b></span>) : <small>暂无难度分布</small>}</div>
         </article>;
       })}</div>}
-      {!!rows.length && data?.difficulty_matrix && <div className="compare-daily">
-        <div className="panel-head"><div><small>DIFFICULTY PROFILE</small><h2>做题难度对比</h2><p>{activePlatforms.length > 1 ? '按平台分列：同一条柱子对比不同平台的难度分布' : '按成员分列：同一条柱子对比成员的难度分布'} · 分档依据各平台官方难度</p></div></div>
-        <DifficultyChart matrix={data.difficulty_matrix} platforms={activePlatforms} users={rows} chartType={difficultyChartType} />
-      </div>}
       {!!rows.length && dailyPoints.length ? <div className="compare-daily">
         <div className="panel-head"><div><small>DAILY TREND</small><h2>逐日趋势</h2></div></div>
         <div className="daily-bars">
