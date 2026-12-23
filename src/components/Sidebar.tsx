@@ -74,7 +74,7 @@ export default function Sidebar({ page, onChange, users, groups, currentUserId, 
         </nav>
         <div className="sidebar-foot">
           <a href="#/admin" onClick={onClose} aria-label="打开独立管理后台"><ShieldCheck size={13} /> 管理后台（独立）</a>
-          {onChangeTheme && <ThemeSwitcher theme={theme || 'dark'} onChange={onChangeTheme} />}
+          {onChangeTheme && <ThemeSwitcher theme={theme || 'light'} onChange={onChangeTheme} />}
           <span className="foot-note"><BarChart3 size={12} /> {isTauri ? 'local-first · sqlite' : 'web multi-user · utc+8'}</span>
         </div>
       </aside>

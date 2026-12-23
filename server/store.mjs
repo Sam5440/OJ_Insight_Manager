@@ -22,7 +22,7 @@ export const DEFAULT_NOTIFY = { webhook_url: '', webhook_type: 'generic', weekly
 export const PROXY_MODES = ['direct', 'http', 'https', 'socks5'];
 export const DEFAULT_PROXY = { mode: 'direct', host: '', port: 0, username: '', password: '' };
 export const DEFAULT_PROXY_SETTINGS = { ...DEFAULT_PROXY, by_platform: {} };
-export const THEMES = ['dark', 'light', 'gray', 'shadcn'];
+export const THEMES = ['light', 'dark'];
 export const MAX_BACKUPS = 20;
 
 /** 把任意输入收敛为合法代理配置；字段缺失或非法时回落到直连 */
@@ -93,7 +93,7 @@ export class Store {
     if (!Array.isArray(d.settings.custom_ranges)) d.settings.custom_ranges = [];
     if (!d.settings.proxy) d.settings.proxy = { ...DEFAULT_PROXY_SETTINGS };
     else d.settings.proxy = { ...DEFAULT_PROXY_SETTINGS, ...d.settings.proxy };
-    if (!THEMES.includes(d.settings.theme)) d.settings.theme = 'dark';
+    if (!THEMES.includes(d.settings.theme)) d.settings.theme = 'light';
     if (!Array.isArray(d.ratings)) d.ratings = [];
     if (!Array.isArray(d.reports)) d.reports = [];
     if (!Array.isArray(d.shares)) d.shares = [];
@@ -1235,11 +1235,11 @@ export class Store {
   }
 
   themeSettings() {
-    return THEMES.includes(this.data.settings.theme) ? this.data.settings.theme : 'dark';
+    return THEMES.includes(this.data.settings.theme) ? this.data.settings.theme : 'light';
   }
 
   setThemeSettings(theme) {
-    this.data.settings.theme = THEMES.includes(theme) ? theme : 'dark';
+    this.data.settings.theme = THEMES.includes(theme) ? theme : 'light';
     this.persist();
     return this.themeSettings();
   }

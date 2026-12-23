@@ -1,28 +1,24 @@
 import { createElement, useEffect, useState } from 'react';
-import { Component, Moon, Sun, Sunset } from 'lucide-react';
+import { Moon, Sun } from 'lucide-react';
 import { api, isTauri } from './api';
 import type { ThemeName } from '../types';
 
 export const THEME_KEY = 'oj_theme';
+/** 默认主题：shadcn 亮色 */
+export const DEFAULT_THEME: ThemeName = 'light';
 export const THEME_EVENT = 'oj-theme-change';
-export const THEME_ORDER: ThemeName[] = ['dark', 'light', 'gray', 'shadcn'];
+export const THEME_ORDER: ThemeName[] = ['light', 'dark'];
 export const THEME_LABEL: Record<ThemeName, string> = {
-  dark: '深色',
-  light: '浅色',
-  gray: '灰色',
-  shadcn: 'shadcn',
+  light: '亮色',
+  dark: '暗色',
 };
 export const THEME_META_COLORS: Record<ThemeName, string> = {
-  dark: '#0a0e13',
-  light: '#f3f5f7',
-  gray: '#101317',
-  shadcn: '#09090b',
+  light: '#ffffff',
+  dark: '#09090b',
 };
 const THEME_ICONS: Record<ThemeName, typeof Moon> = {
-  dark: Moon,
   light: Sun,
-  gray: Sunset,
-  shadcn: Component,
+  dark: Moon,
 };
 
 /** 跨用户比较各图表共用的高区分度色板（亮暗底均可读） */
@@ -48,7 +44,7 @@ export function readSavedTheme(): ThemeName | null {
 }
 
 export function applyTheme(theme: ThemeName) {
-  const t: ThemeName = THEME_ORDER.includes(theme) ? theme : 'dark';
+  const t: ThemeName = THEME_ORDER.includes(theme) ? theme : DEFAULT_THEME;
   document.documentElement.dataset.theme = t;
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', THEME_META_COLORS[t]);
@@ -56,13 +52,13 @@ export function applyTheme(theme: ThemeName) {
 
 /** 渲染根组件前调用，避免 #/admin、#/share/* 首帧主题闪烁或错误 */
 export function initTheme() {
-  const initial = readSavedTheme() ?? 'dark';
+  const initial = readSavedTheme() ?? DEFAULT_THEME;
   applyTheme(initial);
   window.dispatchEvent(new CustomEvent<ThemeName>(THEME_EVENT, { detail: initial }));
 }
 
 export function setStoredTheme(theme: ThemeName) {
-  const t: ThemeName = THEME_ORDER.includes(theme) ? theme : 'dark';
+  const t: ThemeName = THEME_ORDER.includes(theme) ? theme : DEFAULT_THEME;
   try {
     localStorage.setItem(THEME_KEY, t);
   } catch { /* ignore storage errors */ }
@@ -76,7 +72,7 @@ export function setStoredTheme(theme: ThemeName) {
  * - 监听自定义事件与 storage 事件，跨页面/跨组件实时同步。
  */
 export function useTheme(): [ThemeName, (t: ThemeName) => void] {
-  const [theme, setThemeState] = useState<ThemeName>(() => readSavedTheme() ?? 'dark');
+  const [theme, setThemeState] = useState<ThemeName>(() => readSavedTheme() ?? DEFAULT_THEME);
 
   useEffect(() => {
     const onThemeEvent = (e: Event) => {
@@ -88,7 +84,7 @@ export function useTheme(): [ThemeName, (t: ThemeName) => void] {
     };
     const onStorage = (e: StorageEvent) => {
       if (e.key !== THEME_KEY) return;
-      const next = readSavedTheme() ?? 'dark';
+      const next = readSavedTheme() ?? DEFAULT_THEME;
       applyTheme(next);
       setThemeState(next);
     };
@@ -99,7 +95,7 @@ export function useTheme(): [ThemeName, (t: ThemeName) => void] {
       let alive = true;
       api.publicSettings().then((s) => {
         if (!alive || readSavedTheme() || !s.theme) return;
-        const next = THEME_ORDER.includes(s.theme as ThemeName) ? (s.theme as ThemeName) : 'dark';
+        const next = THEME_ORDER.includes(s.theme as ThemeName) ? (s.theme as ThemeName) : DEFAULT_THEME;
         applyTheme(next);
         setThemeState(next);
       }).catch(() => { /* ignore */ });
@@ -124,7 +120,7 @@ export function ThemeSwitcher({ theme, onChange, compact = false }: {
   onChange: (t: ThemeName) => void;
   compact?: boolean;
 }) {
-  const cur: ThemeName = THEME_ORDER.includes(theme) ? theme : 'dark';
+  const cur: ThemeName = THEME_ORDER.includes(theme) ? theme : DEFAULT_THEME;
   return createElement(
     'div',
     {

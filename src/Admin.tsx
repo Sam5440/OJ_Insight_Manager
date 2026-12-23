@@ -625,10 +625,8 @@ function NotifyForm({ settings, reload }: { settings: NotifySettings; reload: ()
 // ----------------------------------------------------------------- security
 
 const THEME_OPTIONS: Array<{ value: ThemeName; label: string }> = [
-  { value: 'dark', label: '深色' },
-  { value: 'light', label: '浅色' },
-  { value: 'gray', label: '灰色' },
-  { value: 'shadcn', label: 'shadcn' },
+  { value: 'light', label: '亮色（默认）' },
+  { value: 'dark', label: '暗色' },
 ];
 
 function SecurityTab({ overview, username, onLogout, reload }: { overview: AdminOverview; username: string; onLogout: () => void; reload: () => Promise<void> }) {
@@ -644,7 +642,7 @@ function SecurityTab({ overview, username, onLogout, reload }: { overview: Admin
       setOld(''); setNew(''); setRepeat('');
     } catch (e) { setMsg({ text: errText(e), ok: false }); }
   };
-  const [theme, setTheme] = useState<ThemeName>(overview.settings.theme || 'dark');
+  const [theme, setTheme] = useState<ThemeName>(overview.settings.theme || 'light');
   const saveTheme = async (t: ThemeName) => {
     setTheme(t);
     document.documentElement.dataset.theme = t;

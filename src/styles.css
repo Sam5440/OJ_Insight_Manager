@@ -6,7 +6,7 @@
    2. 每个数字都是榜单数字 —— 数值统一等宽字体 + 表格数字
    3. 以 hairline 分隔,不以盒子嵌套
    4. 热力图是唯一主角,其余保持安静
-   主题: dark(默认)/ light / gray / shadcn,由 html[data-theme] 切换
+   主题: 仅 shadcn/ui 两套 —— light(默认) / dark,由 html[data-theme] 切换
    ========================================================================== */
 
 /* ---- 字体:等宽数据字体(本地打包,离线可用) ---- */
@@ -39,85 +39,57 @@
   src: url('/fonts/jetbrains-mono-800.woff2') format('woff2');
 }
 
-/* ---- dark(默认)---- */
-:root {
-  color-scheme: dark;
-  --sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Code', 'Segoe UI Mono', Consolas, 'Liberation Mono', monospace;
+/* ==========================================================================
+   主题：仅 shadcn/ui 两套 —— light(默认) / dark
+   --------------------------------------------------------------------------
+   令牌取自 shadcn/ui「zinc」配色（:root 为亮色、.dark 为暗色）。
+   平台队色、热力图梯度、AC/警告语义色属于数据语义，两套主题各自给出可读值。
+   切换方式：html[data-theme='light' | 'dark']
+   ========================================================================== */
 
-  --bg: #0a0e13;
-  --bg-raise: #0d1218;
-  --panel: #0e141b;
-  --panel-2: #131a23;
-  --line: #1e2834;
-  --line-soft: #18212c;
-  --line-strong: #2a3644;
-  --ink: #e7edf3;
-  --ink-2: #b9c4cf;
-  --muted: #8794a2;
-  --faint: #5d6975;
-  --invert-bg: #e7edf3;
-  --invert-ink: #0a0e13;
-  --ok: #3fd97f;
-  --ok-dim: #2aa963;
-  --bad: #f07e82;
-  --warn: #e8c468;
-  --focus-ring: #a8c8e8;
-  --heat-0: #151c25;
-  --heat-1: #17402c;
-  --heat-2: #1c6a40;
-  --heat-3: #22a15c;
-  --heat-4: #41dc82;
-  --overlay: rgba(4, 8, 13, 0.62);
-  --shadow: 0 22px 60px rgba(2, 6, 12, 0.55);
-  --ok-bg: rgba(63, 217, 127, 0.07);
-  --warn-bg: rgba(232, 196, 104, 0.07);
-  --bad-bg: rgba(240, 126, 130, 0.07);
-  --chip-l: 68%;
-  --atc-gray: #9ca3af;
-  --atc-brown: #c28047;
-  --atc-green: #4ade80;
-  --atc-cyan: #22d3ee;
-  --atc-blue: #60a5fa;
-  --atc-yellow: #facc15;
-  --atc-orange: #fb923c;
-  --atc-red: #f87171;
-}
-
-/* ---- light ---- */
+/* ---- shadcn light（默认）---- */
+:root,
 [data-theme='light'] {
   color-scheme: light;
-  --bg: #f3f5f7;
-  --bg-raise: #edf0f3;
-  --panel: #ffffff;
-  --panel-2: #f5f7f9;
-  --line: #d9e0e7;
-  --line-soft: #e7ebef;
-  --line-strong: #c4ced8;
-  --ink: #1c2630;
-  --ink-2: #3a4653;
-  --muted: #4b5a69;
-  --faint: #6b7a8a;
-  --invert-bg: #1c2630;
-  --invert-ink: #f7fafc;
-  --ok: #1e8a4c;
-  --ok-dim: #227a45;
-  --bad: #c74a50;
-  --warn: #9a7a1f;
-  --focus-ring: #2e6fa8;
-  --heat-0: #e6eaee;
-  --heat-1: #bce3cc;
-  --heat-2: #7ccd9b;
-  --heat-3: #3cac67;
-  --heat-4: #1e7a42;
-  --overlay: rgba(28, 38, 48, 0.4);
-  --shadow: 0 22px 60px rgba(28, 38, 48, 0.24);
-  --ok-bg: rgba(30, 138, 76, 0.07);
-  --warn-bg: rgba(154, 122, 31, 0.08);
-  --bad-bg: rgba(199, 74, 80, 0.06);
-  --chip-l: 36%;
-  --atc-gray: #5b6470;
-  --atc-brown: #8a4b1f;
+
+  /* 字体：正文用 shadcn 的 sans 栈（Geist/Inter 不在包内时优雅回落到系统字体），
+     数据仍用本地打包的 JetBrains Mono */
+  --sans: 'Geist', 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Code', 'Segoe UI Mono', Consolas, 'Liberation Mono', monospace;
+
+  --bg: #ffffff;             /* background */
+  --bg-raise: #fafafa;       /* sidebar / zinc-50 */
+  --panel: #ffffff;          /* card */
+  --panel-2: #f4f4f5;        /* muted / accent zinc-100 */
+  --line: #e4e4e7;           /* border zinc-200 */
+  --line-soft: #f0f0f1;      /* hairline */
+  --line-strong: #d4d4d8;    /* zinc-300 */
+  --ink: #09090b;            /* foreground zinc-950 */
+  --ink-2: #27272a;          /* zinc-800 */
+  --muted: #52525b;          /* muted-foreground（zinc-600，正文对比度更稳） */
+  --faint: #a1a1aa;          /* zinc-400 */
+  --invert-bg: #18181b;      /* primary zinc-900 */
+  --invert-ink: #fafafa;     /* primary-foreground */
+  --ok: #16a34a;             /* green-600 */
+  --ok-dim: #15803d;
+  --bad: #dc2626;            /* destructive red-600 */
+  --warn: #ca8a04;           /* yellow-600 */
+  --focus-ring: #a1a1aa;     /* ring zinc-400 */
+  --heat-0: #f4f4f5;
+  --heat-1: #dcfce7;
+  --heat-2: #86efac;
+  --heat-3: #22c55e;
+  --heat-4: #15803d;
+  --overlay: rgba(9, 9, 11, 0.5);
+  --shadow: 0 1px 2px rgba(9, 9, 11, 0.06), 0 12px 32px rgba(9, 9, 11, 0.10);
+  --ok-bg: rgba(22, 163, 74, 0.08);
+  --warn-bg: rgba(202, 138, 4, 0.10);
+  --bad-bg: rgba(220, 38, 38, 0.07);
+  --chip-l: 38%;
+  --on-accent: #ffffff;      /* 有色底上的文字 */
+  --seg-active-shadow: 0 1px 2px rgba(9, 9, 11, 0.10);
+  --atc-gray: #52525b;
+  --atc-brown: #92400e;
   --atc-green: #15803d;
   --atc-cyan: #0e7490;
   --atc-blue: #1d4ed8;
@@ -126,84 +98,41 @@
   --atc-red: #dc2626;
 }
 
-/* ---- gray(石墨)---- */
-[data-theme='gray'] {
-  --bg: #101317;
-  --bg-raise: #0f1216;
-  --panel: #14181d;
-  --panel-2: #191e24;
-  --line: #262c33;
-  --line-soft: #1f242a;
-  --line-strong: #333b44;
-  --ink: #e4e8ec;
-  --ink-2: #b4bcc5;
-  --muted: #828c96;
-  --faint: #5a636c;
-  --invert-bg: #e4e8ec;
-  --invert-ink: #101317;
-  --ok: #62c98a;
-  --ok-dim: #4aa871;
-  --bad: #e68f93;
-  --warn: #ddbe6a;
-  --focus-ring: #9ab4cc;
-  --heat-0: #1c2127;
-  --heat-1: #343c45;
-  --heat-2: #4e5963;
-  --heat-3: #6d7a86;
-  --heat-4: #9aa8b4;
-  --overlay: rgba(6, 9, 12, 0.62);
-  --shadow: 0 22px 60px rgba(2, 6, 12, 0.55);
-  --ok-bg: rgba(154, 168, 180, 0.08);
-  --warn-bg: rgba(221, 190, 106, 0.07);
-  --bad-bg: rgba(230, 143, 147, 0.07);
-  --chip-l: 68%;
-  --atc-gray: #9ca3af;
-  --atc-brown: #c28047;
-  --atc-green: #4ade80;
-  --atc-cyan: #22d3ee;
-  --atc-blue: #60a5fa;
-  --atc-yellow: #facc15;
-  --atc-orange: #fb923c;
-  --atc-red: #f87171;
-}
-
-/* ---- shadcn(zinc dark)—— shadcn/ui 默认设计语言 ----
-   整套色彩即 shadcn「zinc」暗色令牌:背景 zinc-950、边框 zinc-800、主按钮反白、
-   语义色用 emerald/red/amber;组件语言(圆角 md/lg、平面卡片、tabs 式分段、
-   焦点环)见下方「shadcn 组件覆盖」。平台队色与热力图梯度属于数据语义,保留。 */
-[data-theme='shadcn'] {
+/* ---- shadcn dark ---- */
+[data-theme='dark'] {
   color-scheme: dark;
-  --sans: 'Geist', 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 
-  --bg: #09090b;            /* background zinc-950 */
-  --bg-raise: #09090b;      /* sidebar = background(shadcn Sidebar 无独立底色) */
-  --panel: #09090b;         /* card = background(卡片仅靠 hairline 分隔) */
-  --panel-2: #27272a;       /* muted / accent zinc-800 */
-  --line: #27272a;          /* border */
-  --line-soft: #1f1f23;     /* hairline(border 的弱化档) */
-  --line-strong: #3f3f46;   /* zinc-700 */
-  --ink: #fafafa;           /* foreground zinc-50 */
-  --ink-2: #d4d4d8;         /* zinc-300 */
-  --muted: #a1a1aa;         /* muted-foreground zinc-400 */
-  --faint: #71717a;         /* zinc-500 */
-  --invert-bg: #fafafa;     /* primary(暗色主按钮为白) */
-  --invert-ink: #18181b;    /* primary-foreground */
-  --ok: #34d399;            /* emerald-400 */
-  --ok-dim: #10b981;        /* emerald-500 */
-  --bad: #f87171;           /* red-400(destructive 文本档) */
-  --warn: #fbbf24;          /* amber-400 */
-  --focus-ring: #d4d4d8;    /* ring zinc-300 */
+  --bg: #09090b;             /* background zinc-950 */
+  --bg-raise: #09090b;       /* sidebar = background */
+  --panel: #09090b;          /* card = background，仅靠 hairline 分隔 */
+  --panel-2: #27272a;        /* muted / accent zinc-800 */
+  --line: #27272a;           /* border */
+  --line-soft: #1f1f23;      /* hairline */
+  --line-strong: #3f3f46;    /* zinc-700 */
+  --ink: #fafafa;            /* foreground zinc-50 */
+  --ink-2: #d4d4d8;          /* zinc-300 */
+  --muted: #a1a1aa;          /* muted-foreground zinc-400 */
+  --faint: #71717a;          /* zinc-500 */
+  --invert-bg: #fafafa;      /* primary（暗色主按钮为白） */
+  --invert-ink: #18181b;     /* primary-foreground */
+  --ok: #34d399;             /* emerald-400 */
+  --ok-dim: #10b981;
+  --bad: #f87171;            /* red-400 */
+  --warn: #fbbf24;           /* amber-400 */
+  --focus-ring: #d4d4d8;     /* ring zinc-300 */
   --heat-0: #18181b;
   --heat-1: #14532d;
   --heat-2: #166534;
   --heat-3: #22c55e;
   --heat-4: #4ade80;
   --overlay: rgba(0, 0, 0, 0.6);
-  --shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 16px 40px rgba(0, 0, 0, 0.5);
   --ok-bg: rgba(52, 211, 153, 0.08);
   --warn-bg: rgba(251, 191, 36, 0.08);
   --bad-bg: rgba(248, 113, 113, 0.08);
   --chip-l: 68%;
+  --on-accent: #ffffff;
+  --seg-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
   --atc-gray: #a1a1aa;
   --atc-brown: #c28047;
   --atc-green: #34d399;
@@ -212,60 +141,6 @@
   --atc-yellow: #fbbf24;
   --atc-orange: #fb923c;
   --atc-red: #f87171;
-}
-
-/* ---- shadcn 组件覆盖:除数据语义色外,全部按 shadcn/ui 组件语言呈现 ---- */
-/* 眉题小字:shadcn 卡片式 uppercase + 宽字距,弃用 mono 终端风 */
-[data-theme='shadcn'] .topbar small,
-[data-theme='shadcn'] .panel-head small,
-[data-theme='shadcn'] .section-title small,
-[data-theme='shadcn'] .trend-card-head small,
-[data-theme='shadcn'] .drawer-head small,
-[data-theme='shadcn'] .admin-topbar small {
-  font-family: var(--sans); text-transform: uppercase; letter-spacing: 0.14em; font-weight: 500;
-}
-[data-theme='shadcn'] .nav-title { font-family: var(--sans); text-transform: uppercase; letter-spacing: 0.1em; font-size: 9.5px; }
-[data-theme='shadcn'] .topbar h1 { letter-spacing: -0.02em; }
-
-/* 侧栏:shadcn Sidebar(条目 rounded-md,active 即 accent,无平台色左描边) */
-[data-theme='shadcn'] .sidebar nav button { border-radius: 6px; }
-[data-theme='shadcn'] .sidebar nav button:hover { background: var(--panel-2); color: var(--ink); }
-[data-theme='shadcn'] .sidebar nav button.active { background: var(--panel-2); box-shadow: none; }
-[data-theme='shadcn'] .sidebar nav button.active::before { display: none; }
-[data-theme='shadcn'] .sidebar-foot a, [data-theme='shadcn'] .theme-seg, [data-theme='shadcn'] .user-switcher { border-radius: 6px; }
-
-/* 按钮:rounded-md,ghost/outline 悬停为 accent 填充 */
-[data-theme='shadcn'] .primary, [data-theme='shadcn'] .btn-ghost, [data-theme='shadcn'] .icon-btn,
-[data-theme='shadcn'] .year-control > button,
-[data-theme='shadcn'] .compare-platform-chip, [data-theme='shadcn'] .compare-member,
-[data-theme='shadcn'] .compare-chart-tabs, [data-theme='shadcn'] .compare-metric-tabs button { border-radius: 6px; }
-[data-theme='shadcn'] .btn-ghost:hover, [data-theme='shadcn'] .icon-btn:hover, [data-theme='shadcn'] .year-control > button:hover {
-  background: var(--panel-2); border-color: var(--line); color: var(--ink);
-}
-[data-theme='shadcn'] .primary:hover { filter: opacity(0.9); }
-
-/* 卡片:rounded-lg 平面卡片(1px hairline,无阴影) */
-[data-theme='shadcn'] .panel, [data-theme='shadcn'] .stats-grid, [data-theme='shadcn'] .sum-card,
-[data-theme='shadcn'] .sync-banner, [data-theme='shadcn'] .warning, [data-theme='shadcn'] .toast,
-[data-theme='shadcn'] .aggregate-note, [data-theme='shadcn'] .danger-zone,
-[data-theme='shadcn'] .ui-select-content { border-radius: 8px; }
-[data-theme='shadcn'] .sum-card-head { border-radius: 6px; }
-
-/* 分段控件 → shadcn Tabs:无外框,muted 底,active 为背景色浮起 */
-[data-theme='shadcn'] .segmented { background: var(--panel-2); border-color: transparent; }
-[data-theme='shadcn'] .segmented button { border-radius: 6px; }
-[data-theme='shadcn'] .segmented button.active { background: var(--bg); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
-
-/* 表单:transparent 底 + rounded-md,焦点为 ring 色 1px 描边加柔环 */
-[data-theme='shadcn'] select,
-[data-theme='shadcn'] input:not([type='checkbox']):not([type='radio']),
-[data-theme='shadcn'] .ui-select-trigger { background: transparent; border-radius: 6px; }
-[data-theme='shadcn'] select:focus,
-[data-theme='shadcn'] input:not([type='checkbox']):not([type='radio']):focus,
-[data-theme='shadcn'] .ui-select-trigger:focus-visible {
-  border-color: var(--focus-ring);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 28%, transparent);
-  outline: none;
 }
 
 /* ==========================================================================
@@ -397,9 +272,9 @@ a { color: inherit; text-decoration: none; }
   display: flex; gap: 6px; align-items: center; justify-content: center;
 }
 
-/* 主题切换:四段式 */
+/* 主题切换:亮色 / 暗色 两段式 */
 .theme-seg {
-  display: grid; grid-template-columns: repeat(4, 1fr);
+  display: grid; grid-template-columns: repeat(2, 1fr);
   border: 1px solid var(--line-soft); border-radius: 7px; overflow: hidden;
   background: var(--panel);
 }
@@ -591,7 +466,7 @@ select:focus-visible, input:not([type='checkbox']):not([type='radio']):focus-vis
 .compare-member.active .compare-check {
   background: var(--member-color, var(--ok));
   border-color: var(--member-color, var(--ok));
-  color: #ffffff;
+  color: var(--on-accent);
 }
 .compare-metric-tabs { display: flex; gap: 5px; flex-wrap: wrap; }
 .compare-metric-tabs button {
@@ -949,9 +824,12 @@ select:focus-visible, input:not([type='checkbox']):not([type='radio']):focus-vis
   font-weight: 800; font-size: 14px; color: var(--faint);
   text-align: left;
 }
-.leader-rank.r1 { color: #e8c468; }
-.leader-rank.r2 { color: #c6cdd6; }
-.leader-rank.r3 { color: #cd9268; }
+.leader-rank.r1 { color: #b45309; }   /* 金 */
+.leader-rank.r2 { color: #64748b; }   /* 银 */
+.leader-rank.r3 { color: #9a3412; }   /* 铜 */
+[data-theme='dark'] .leader-rank.r1 { color: #e8c468; }
+[data-theme='dark'] .leader-rank.r2 { color: #c6cdd6; }
+[data-theme='dark'] .leader-rank.r3 { color: #cd9268; }
 .leader-row strong { font-size: 12.5px; font-weight: 600; }
 .leader-row small { color: var(--faint); font-size: 10.5px; }
 .leader-move { font-style: normal; font-size: 10px; font-weight: 700; font-family: var(--mono); }
@@ -1178,13 +1056,13 @@ select:focus-visible, input:not([type='checkbox']):not([type='radio']):focus-vis
 .export-btn { justify-content: center; }
 .export-preview { min-height: 450px; display: flex; align-items: center; justify-content: center; background: var(--panel-2); }
 .mock-export {
-  width: 82%; border: 1px solid #1e2834; background: #0a0e13;
+  width: 82%; border: 1px solid #27272a; background: #09090b;
   padding: 28px; box-shadow: var(--shadow);
   border-radius: 10px;
 }
 .mock-export > div:first-child { display: flex; align-items: baseline; justify-content: space-between; }
-.mock-export strong { font-size: 16px; color: #e7edf3; }
-.mock-export small, .mock-export > span { color: #5d6975; font-size: 9.5px; font-family: var(--mono); }
+.mock-export strong { font-size: 16px; color: #fafafa; }
+.mock-export small, .mock-export > span { color: #71717a; font-size: 9.5px; font-family: var(--mono); }
 .mock-grid { display: grid; grid-template-columns: repeat(32, 1fr); gap: 3px; margin: 24px 0; }
 .mock-grid i { aspect-ratio: 1; border-radius: 3px; }
 
@@ -1880,6 +1758,63 @@ select, input, textarea { max-width: 100%; }
   .custom-range { width: 100%; }
   .insight-filter-line.scope-line { grid-template-columns: 1fr 1fr; }
   .insight-filter-line.scope-line > label:nth-child(3) { grid-column: 1 / -1; }
+}
+
+/* ==========================================================================
+   shadcn/ui 组件语言（两套主题共用）
+   ========================================================================== */
+
+/* 眉题小字：uppercase + 宽字距，弃用 mono 终端风 */
+.topbar small,
+.panel-head small,
+.section-title small,
+.trend-card-head small,
+.drawer-head small,
+.admin-topbar small {
+  font-family: var(--sans); text-transform: uppercase; letter-spacing: 0.14em; font-weight: 500;
+}
+.nav-title { font-family: var(--sans); text-transform: uppercase; letter-spacing: 0.1em; font-size: 9.5px; }
+.topbar h1 { letter-spacing: -0.02em; }
+
+/* 侧栏：shadcn Sidebar（条目 rounded-md，active 即 accent，无平台色左描边） */
+.sidebar nav button { border-radius: 6px; }
+.sidebar nav button:hover { background: var(--panel-2); color: var(--ink); }
+.sidebar nav button.active { background: var(--panel-2); box-shadow: none; }
+.sidebar nav button.active::before { display: none; }
+.sidebar-foot a, .theme-seg, .user-switcher { border-radius: 6px; }
+
+/* 按钮：rounded-md，ghost/outline 悬停为 accent 填充 */
+.primary, .btn-ghost, .icon-btn,
+.year-control > button,
+.compare-platform-chip, .compare-member,
+.compare-chart-tabs, .compare-metric-tabs button { border-radius: 6px; }
+.btn-ghost:hover, .icon-btn:hover, .year-control > button:hover {
+  background: var(--panel-2); border-color: var(--line); color: var(--ink);
+}
+.primary:hover { filter: opacity(0.9); }
+
+/* 卡片：rounded-lg 平面卡片（1px hairline，无阴影） */
+.panel, .stats-grid, .sum-card,
+.sync-banner, .warning, .toast,
+.aggregate-note, .danger-zone,
+.ui-select-content { border-radius: 8px; }
+.sum-card-head { border-radius: 6px; }
+
+/* 分段控件 → shadcn Tabs：无外框，muted 底，active 为背景色浮起 */
+.segmented { background: var(--panel-2); border-color: transparent; }
+.segmented button { border-radius: 6px; }
+.segmented button.active { background: var(--bg); color: var(--ink); box-shadow: var(--seg-active-shadow); }
+
+/* 表单：transparent 底 + rounded-md，焦点为 ring 色 1px 描边加柔环 */
+select,
+input:not([type='checkbox']):not([type='radio']),
+.ui-select-trigger { background: transparent; border-radius: 6px; }
+select:focus,
+input:not([type='checkbox']):not([type='radio']):focus,
+.ui-select-trigger:focus-visible {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 28%, transparent);
+  outline: none;
 }
 
 /* ==========================================================================
