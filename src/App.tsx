@@ -649,7 +649,7 @@ const INSIGHT_TABS: Array<{ value: InsightTab; label: string }> = [
 
 /**
  * 进度总览
- * 筛选器顺序固定：① 周期进度（默认本周）② 区间进度（默认本学期）③ 范围与口径。
+ * 筛选器顺序固定：① 周期进度 ② 区间进度（默认本学期，全局默认区间） ③ 范围与口径。
  * 三个视图共用同一份筛选：用户卡片 / 排行榜 / 最近提交。
  */
 function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[] }) {
@@ -658,7 +658,7 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
   const bootPeriod = PERIODS.find((p) => p.value === boot.get('period'))?.value ?? null;
   const bootRange = rangeFromQuery(boot);
   const [tab, setTab] = useState<InsightTab>('cards');
-  const [base, setBase] = useState<InsightBase>(bootPeriod ? 'period' : bootRange ? 'range' : 'period');
+  const [base, setBase] = useState<InsightBase>(bootPeriod ? 'period' : 'range');
   const [period, setPeriod] = useState<CardPeriod>(bootPeriod ?? 'week');
   const [anchor, setAnchor] = useState(() => (isDayStr(boot.get('anchor')) ? String(boot.get('anchor')) : today()));
   const [rangeSel, setRangeSel] = useState<InsightRange>(() => {

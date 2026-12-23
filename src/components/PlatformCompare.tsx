@@ -331,11 +331,13 @@ const tagNeedPx = (value: number, name: string) => 16 + String(value).length * 6
  * 数量与成员名默认贴在柱条内部右端（反色）；柱条太短放不下时才落到柱子外侧。
  * 单击柱条：高亮该成员的全部柱条、其余变灰，并弹出「查看详细」入口。
  */
-function DifficultyBarChart({ buckets, users, scale, order, onDetail }: {
+function DifficultyBarChart({ buckets, users, scale, order, showZero, onDetail }: {
   buckets: BucketRow[];
   users: PlatformCompareUser[];
   scale: BarScale;
   order: BarOrder;
+  /** 是否显示该档 0 题的成员（可选，默认关闭） */
+  showZero: boolean;
   onDetail: (user: PlatformCompareUser, bucket: BucketRow) => void;
 }) {
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -374,10 +376,12 @@ function DifficultyBarChart({ buckets, users, scale, order, onDetail }: {
     </div>
     <div className="hcmp-body">
       {buckets.map((bucket, gi) => {
-        // 每个难度档都展示全部已选成员：0 题的成员同样保留一行，避免名单与数据缺失。
-        const bars = [...users].sort((a, b) => order === 'count'
-          ? Number(bucket.byUser[b.user_id] || 0) - Number(bucket.byUser[a.user_id] || 0) || byName(a, b)
-          : byName(a, b));
+        // 默认只画该档有数据的成员；勾选「显示零题成员」后保留全部已选成员（含 0 题）
+        const bars = users
+          .filter((user) => showZero || Number(bucket.byUser[user.user_id] || 0) > 0)
+          .sort((a, b) => order === 'count'
+            ? Number(bucket.byUser[b.user_id] || 0) - Number(bucket.byUser[a.user_id] || 0) || byName(a, b)
+            : byName(a, b));
         return <div className="hcmp-group" key={`${bucket.order}\u0000${bucket.label}`}>
           <span className="hcmp-label" title={bucket.label}>{bucket.label}</span>
           <div className="hcmp-lines" ref={gi === 0 ? trackRef : undefined}>
@@ -570,13 +574,14 @@ function BucketDrawer({ target, start, end, step, onClose }: {
 
 export default function PlatformCompare({ users, groups }: { users: UserLite[]; groups: GroupInfo[] }) {
   const presets = useMemo(insightPresets, []);
-  const [base, setBase] = useState<RangeBase>('period');
+  // 默认落在「区间进度 · 本学期进度」，成员默认全选
+  const [base, setBase] = useState<RangeBase>('range');
   const [period, setPeriod] = useState<CardPeriod>('week');
   const [anchor, setAnchor] = useState(() => today());
   const [rangeSel, setRangeSel] = useState<InsightRange>(() => ({ key: presets[0].key, start: presets[0].start, end: presets[0].end }));
   const [platforms, setPlatforms] = useState<Platform[]>(['codeforces']);
   const [group, setGroup] = useState('');
-  const [selected, setSelected] = useState<string[]>(users.slice(0, Math.min(4, users.length)).map((user) => user.id));
+  const [selected, setSelected] = useState<string[]>(users.map((user) => user.id));
   const [metric, setMetric] = useState<CompareMetric>('unique_ac');
   const [chartType, setChartType] = useState<CompareChart>('grouped');
   const [diffPlatforms, setDiffPlatforms] = useState<Platform[]>(DEFAULT_DIFFICULTY_PLATFORMS);
@@ -590,6 +595,8 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
   const [barScale, setBarScale] = useState<BarScale>('linear');
   /** 每档内成员排序：按名字（默认）/ 按数量 */
   const [barOrder, setBarOrder] = useState<BarOrder>('name');
+  /** 是否显示该档 0 题的成员：默认不显示 */
+  const [showZero, setShowZero] = useState(false);
   const [data, setData] = useState<PlatformCompareData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -600,9 +607,10 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
   const start = span?.start ?? null;
   const end = span?.end ?? null;
 
+  // 成员列表变化时保留仍然存在的选择；首次加载（初始为空）时全选
   useEffect(() => setSelected((prev) => {
     const kept = prev.filter((id) => users.some((user) => user.id === id));
-    return kept.length ? kept : users.slice(0, Math.min(4, users.length)).map((user) => user.id);
+    return kept.length ? kept : users.map((user) => user.id);
   }), [users]);
 
   // 一次请求同时覆盖指标与难度：并集平台，前端各自筛选
@@ -785,7 +793,14 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
               <button className={barOrder === 'count' ? 'active' : ''} title="每档内按数量从多到少排序，一眼看出该档领先者" onClick={() => setBarOrder('count')}>按数量从多到少</button>
             </div>
           </div>
-          <small className="compare-cards-hint">默认：官方分档 + 按名字排序 + 普通长度</small>
+          <div className="ccc-row">
+            <strong>零题成员</strong>
+            <div className="segmented seg-inline">
+              <button className={!showZero ? 'active' : ''} title="该难度档没有做题的成员不显示，图表更紧凑" onClick={() => setShowZero(false)}>不显示</button>
+              <button className={showZero ? 'active' : ''} title="该难度档 0 题的成员也保留一行（数量为 0），可核对全部成员" onClick={() => setShowZero(true)}>显示</button>
+            </div>
+          </div>
+          <small className="compare-cards-hint">默认：官方分档 + 按名字排序 + 普通长度 + 不显示零题成员</small>
         </div>
       </section>}
     </div>
@@ -814,7 +829,7 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
             <p className="compare-card-sub">{active.note} · 数量与成员名贴在柱条右侧内部（柱条放不下时才移到柱外）· 单击柱条高亮该成员并弹出「查看详细」</p>
             {rowsOf.length
               ? <DifficultyBarChart
-                  buckets={rowsOf} users={rows} scale={barScale} order={barOrder}
+                  buckets={rowsOf} users={rows} scale={barScale} order={barOrder} showZero={showZero}
                   onDetail={(user, bucket) => setDetail({ user, platform: p, bucket })}
                 />
               : <div className="empty">当前区间没有带难度数据的题目。</div>}
