@@ -23,7 +23,17 @@ export const PROXY_MODES = ['direct', 'http', 'https', 'socks5'];
 export const DEFAULT_PROXY = { mode: 'direct', host: '', port: 0, username: '', password: '' };
 export const DEFAULT_PROXY_SETTINGS = { ...DEFAULT_PROXY, by_platform: {} };
 export const THEMES = ['light', 'dark'];
+export const DIFFICULTY_SCHEMES = ['native', 'clist'];
+export const DEFAULT_DIFFICULTY = { scheme: 'clist' };
+const CLIST_PLATFORMS = new Set(['codeforces', 'atcoder', 'nowcoder']);
+const CLIST_UNRESOLVED_TTL_SECONDS = 7 * 86400;
 export const MAX_BACKUPS = 20;
+
+function maskSecret(value) {
+  const s = String(value || '').trim();
+  if (!s) return '';
+  return s.length <= 4 ? '••••' : `••••${s.slice(-4)}`;
+}
 /** 支持保留非 AC 尝试记录的平台：可逐条还原每一次提交 */
 const ATTEMPT_PLATFORMS = new Set(['codeforces', 'atcoder', 'nowcoder']);
 
@@ -96,6 +106,13 @@ export class Store {
     if (!d.settings.proxy) d.settings.proxy = { ...DEFAULT_PROXY_SETTINGS };
     else d.settings.proxy = { ...DEFAULT_PROXY_SETTINGS, ...d.settings.proxy };
     if (!THEMES.includes(d.settings.theme)) d.settings.theme = 'light';
+    if (!d.settings.difficulty || !DIFFICULTY_SCHEMES.includes(d.settings.difficulty.scheme)) {
+      d.settings.difficulty = { ...DEFAULT_DIFFICULTY };
+    }
+    if (!d.settings.clist || typeof d.settings.clist !== 'object') {
+      d.settings.clist = { api_key: '', last_error: null, last_error_at: null, last_success_at: null };
+    }
+    if (!d.clistRatings || typeof d.clistRatings !== 'object' || Array.isArray(d.clistRatings)) d.clistRatings = {};
     if (!Array.isArray(d.ratings)) d.ratings = [];
     if (!Array.isArray(d.reports)) d.reports = [];
     if (!Array.isArray(d.shares)) d.shares = [];
@@ -614,7 +631,8 @@ export class Store {
           a.epoch_second - b.epoch_second ||
           (a.platform < b.platform ? -1 : a.platform > b.platform ? 1 : 0) ||
           (a.submission_id < b.submission_id ? -1 : a.submission_id > b.submission_id ? 1 : 0)
-      );
+      )
+      .map((row) => this._withDifficulty(row));
   }
 
   submissionById(userId, platform, submissionId, adminView = false) {
@@ -627,7 +645,7 @@ export class Store {
       s.userId === userId && s.platform === platform && String(s.submission_id) === String(submissionId)
     );
     if (!row) throw new Error('提交记录不存在');
-    return { ...row };
+    return { ...this._withDifficulty(row) };
   }
 
   recordsWithUser(userId, startDay, endDay, adminView = false, platform = null) {
@@ -651,7 +669,7 @@ export class Store {
       .slice()
       .sort((a, b) => b.epoch_second - a.epoch_second)
       .slice(0, limit)
-      .map((r) => ({ ...r, userName: names.get(r.userId) || r.userId }));
+      .map((r) => ({ ...this._withDifficulty(r), userName: names.get(r.userId) || r.userId }));
   }
 
   // ---------------------------------------------------------------- 周期卡片
@@ -990,7 +1008,43 @@ export class Store {
     return this.data.submissions
       .filter((s) => s.userId === userId && s.platform === platform && s.epoch_second >= startTs && s.epoch_second <= endTs)
       .sort((a, b) => b.epoch_second - a.epoch_second)
-      .slice(0, limitN);
+      .slice(0, limitN)
+      .map((row) => this._withDifficulty(row));
+  }
+
+  _clistEntry(platform, problemKey) {
+    if (!CLIST_PLATFORMS.has(platform)) return null;
+    const entry = this.data.clistRatings?.[`${platform}:${problemKey}`];
+    const rating = Number(entry?.rating);
+    return Number.isFinite(rating) && rating > 0 ? rating : null;
+  }
+
+  /** AtCoder Problems 网页端非负换算（Clist Rating 未命中时的回退显示，不改变原生存储） */
+  _clipAtCoderDifficulty(raw) {
+    const x = Number(raw);
+    if (!Number.isFinite(x)) return null;
+    const value = x >= 400 ? x : 400 / Math.exp((400 - x) / 400);
+    return String(Math.round(value));
+  }
+
+  /**
+   * 按当前全局难度方案解析一条记录的 difficulty 显示值：
+   * - native（方案 A）：平台原生存储值（AtCoder 可能为负数）
+   * - clist（方案 B，默认）：clist.by 题目 Rating；未收录时回落平台可用值
+   *   （AtCoder 做非负换算，CF 保留官方 rating，其余为 null）。
+   */
+  _effectiveDifficulty(row, scheme = this.difficultySettings().scheme) {
+    const native = row?.difficulty ?? null;
+    if (scheme !== 'clist') return native;
+    if (!row?.platform || !CLIST_PLATFORMS.has(row.platform)) return native;
+    const clist = this._clistEntry(row.platform, row.problem_key);
+    if (clist != null) return String(clist);
+    if (row.platform === 'atcoder' && native != null) return this._clipAtCoderDifficulty(native) ?? native;
+    return native;
+  }
+
+  _withDifficulty(row) {
+    return { ...row, difficulty: this._effectiveDifficulty(row) };
   }
 
   _difficultyForPlatform(userId, platform, start, end, step = 400) {
@@ -1013,8 +1067,9 @@ export class Store {
       seen.add(r.problem_key);
       const day = dayUtc8(r.epoch_second);
       if (day < s || day > e) continue;
-      if (r.difficulty == null) continue;
-      const [order, label] = this._bucketLabel(platform, r.difficulty, step);
+      const effective = this._effectiveDifficulty(r);
+      if (effective == null) continue;
+      const [order, label] = this._bucketLabel(platform, effective, step);
       const key = `${order}\0${label}`;
       bucket.set(key, (bucket.get(key) || 0) + 1);
     }
@@ -1031,13 +1086,13 @@ export class Store {
    * 跨用户比较用 100 以便前端再聚合成 400 / 200 / 100 三套方案。
    */
   _bucketLabel(platform, diff, step = 400) {
-    if (platform === 'codeforces' || platform === 'atcoder') {
-      const x = Number(diff);
-      if (!Number.isNaN(x)) {
-        const size = Number(step) > 0 ? Number(step) : 400;
-        const lo = Math.floor((platform === 'atcoder' ? Math.max(0, x) : x) / size) * size;
-        return [lo, `${lo}–${lo + size - 1}`];
-      }
+    const text = String(diff ?? '').trim();
+    const x = Number(text);
+    if (text !== '' && Number.isFinite(x)) {
+      const size = Number(step) > 0 ? Number(step) : 400;
+      // 方案 A 下 AtCoder 原值可能为负；分档与前端 bucketOf 一致，从 0 档起算。
+      const lo = Math.floor(Math.max(0, x) / size) * size;
+      return [lo, `${lo}–${lo + size - 1}`];
     }
     return [9999, String(diff)];
   }
@@ -1185,6 +1240,7 @@ export class Store {
         ...this.data.submissions
           .filter((s) => s.userId === userId && s.platform === p && s.epoch_second >= start && s.epoch_second <= end)
           .sort((a, b) => b.epoch_second - a.epoch_second)
+          .map((row) => this._withDifficulty(row))
       );
       aggregates.push(
         ...this.data.dailyAggregates
@@ -1215,6 +1271,140 @@ export class Store {
     };
     this.persist();
     return this.summarySettings();
+  }
+
+  // 难度分数方案与 Clist Rating（Codeforces Better! / AtCoder Better! 同源）
+
+  difficultySettings() {
+    const scheme = this.data.settings.difficulty?.scheme;
+    return { scheme: DIFFICULTY_SCHEMES.includes(scheme) ? scheme : DEFAULT_DIFFICULTY.scheme };
+  }
+
+  setDifficultySettings(input) {
+    const scheme = String(input?.scheme || '');
+    if (!DIFFICULTY_SCHEMES.includes(scheme)) throw new Error('难度方案只能是 native（方案 A）或 clist（方案 B）');
+    this.data.settings.difficulty = { scheme };
+    this.persist();
+    return this.difficultySettings();
+  }
+
+  clistKey() {
+    const stored = String(this.data.settings.clist?.api_key || '').trim();
+    if (stored) return stored;
+    return String(process.env.CLIST_API_KEY || '').trim();
+  }
+
+  clistRuntime() {
+    const c = this.data.settings.clist || {};
+    return {
+      last_error: c.last_error || null,
+      last_error_at: c.last_error_at ?? null,
+      last_success_at: c.last_success_at ?? null,
+    };
+  }
+
+  clistConfig() {
+    const stored = String(this.data.settings.clist?.api_key || '').trim();
+    const env = String(process.env.CLIST_API_KEY || '').trim();
+    const runtime = this.clistRuntime();
+    return {
+      api_key_set: !!(stored || env),
+      api_key_hint: maskSecret(stored || env),
+      source: stored ? 'settings' : (env ? 'env' : 'none'),
+      ...runtime,
+    };
+  }
+
+  setClistSettings(input) {
+    const cur = this.data.settings.clist || (this.data.settings.clist = { api_key: '', last_error: null, last_error_at: null, last_success_at: null });
+    const before = String(cur.api_key || '');
+    if (input?.clear_api_key) cur.api_key = '';
+    else if (typeof input?.api_key === 'string' && input.api_key.trim()) cur.api_key = input.api_key.trim();
+    if (String(cur.api_key || '') !== before) {
+      cur.last_error = null;
+      cur.last_error_at = null;
+      cur.last_success_at = null;
+    }
+    this.persist();
+    return this.clistConfig();
+  }
+
+  setClistRuntime(patch, persistNow = true) {
+    const cur = this.data.settings.clist || (this.data.settings.clist = { api_key: '', last_error: null, last_error_at: null, last_success_at: null });
+    for (const key of ['last_error', 'last_error_at', 'last_success_at']) {
+      if (patch && key in patch) cur[key] = patch[key];
+    }
+    if (persistNow) this.persist();
+  }
+
+  setClistRating(platform, problemKey, entry, persistNow = true) {
+    if (!this.data.clistRatings) this.data.clistRatings = {};
+    this.data.clistRatings[`${platform}:${problemKey}`] = entry;
+    if (persistNow) this.persist();
+  }
+
+  /** 待向 clist.by 查询的题目（按最近提交优先）；已评分的永久跳过，未命中的默认 7 天后再试 */
+  clistPendingProblems({ force = false } = {}) {
+    const ratings = this.data.clistRatings || {};
+    const now = nowEpoch();
+    const seen = new Map();
+    const rows = [...this.data.submissions, ...(this.data.attempts || [])];
+    for (const row of rows) {
+      if (!CLIST_PLATFORMS.has(row.platform)) continue;
+      const key = `${row.platform}:${row.problem_key}`;
+      if (seen.has(key)) continue;
+      const cached = ratings[key];
+      if (cached) {
+        const rated = Number(cached.rating);
+        if (Number.isFinite(rated) && rated > 0) { seen.set(key, null); continue; }
+        const age = now - Number(cached.checked_at || 0);
+        if (!force && age < CLIST_UNRESOLVED_TTL_SECONDS) { seen.set(key, null); continue; }
+      }
+      seen.set(key, {
+        platform: row.platform,
+        problemKey: row.problem_key,
+        problemId: row.problem_id || row.problem_key,
+        problemName: row.problem_name || row.problem_id || row.problem_key,
+        problemUrl: row.problem_url || '',
+        _epoch: row.epoch_second || 0,
+      });
+    }
+    return [...seen.values()]
+      .filter(Boolean)
+      .sort((a, b) => b._epoch - a._epoch)
+      .map(({ _epoch, ...job }) => job);
+  }
+
+  clistStatus() {
+    const ratings = this.data.clistRatings || {};
+    const entries = Object.values(ratings);
+    const rated = entries.filter((e) => Number.isFinite(Number(e.rating)) && Number(e.rating) > 0).length;
+    const seen = new Set();
+    let total = 0;
+    let covered = 0;
+    for (const row of [...this.data.submissions, ...(this.data.attempts || [])]) {
+      if (!CLIST_PLATFORMS.has(row.platform)) continue;
+      const key = `${row.platform}:${row.problem_key}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      total += 1;
+      const entry = ratings[key];
+      const value = Number(entry?.rating);
+      if (Number.isFinite(value) && value > 0) covered += 1;
+    }
+    const runtime = this.clistRuntime();
+    return {
+      supported_platforms: [...CLIST_PLATFORMS],
+      scheme: this.difficultySettings().scheme,
+      api_key_set: !!this.clistKey(),
+      cached: entries.length,
+      rated,
+      unresolved: entries.length - rated,
+      total_problems: total,
+      covered_problems: covered,
+      pending_problems: Math.max(0, total - covered),
+      ...runtime,
+    };
   }
 
   setScheduleSettings(schedule) {
@@ -1378,7 +1568,7 @@ export class Store {
       if (end != null && row.epoch_second > end) continue;
       out.push(row);
     }
-    return out;
+    return out.map((row) => this._withDifficulty(row));
   }
 
   _recordMatchesQuery(row, query) {
@@ -1605,6 +1795,7 @@ export class Store {
       const attemptRows = ATTEMPT_PLATFORMS.has(platform)
         ? (this.data.attempts || []).filter((s) => s.userId === userId && s.platform === platform &&
           (!startDay || dayUtc8(s.epoch_second) >= startDay) && (!endDay || dayUtc8(s.epoch_second) <= endDay))
+          .map((row) => this._withDifficulty(row))
         : [];
       allRows.push(
         ...accepted.map((s) => ({ ...s, record_kind: 'accepted' })),
@@ -1717,6 +1908,7 @@ export class Store {
         const attemptRows = ATTEMPT_PLATFORMS.has(p)
           ? (this.data.attempts || []).filter((s) => s.userId === u.id && s.platform === p &&
             (!startDay || dayUtc8(s.epoch_second) >= startDay) && (!endDay || dayUtc8(s.epoch_second) <= endDay))
+            .map((row) => this._withDifficulty(row))
           : [];
         const gradable = buckets.filter((b) => b.order < 9999);
         const gradedCount = gradable.reduce((sum, b) => sum + b.count, 0);
@@ -1818,13 +2010,18 @@ export class Store {
       (!startDay || dayUtc8(ts) >= startDay) && (!endDay || dayUtc8(ts) <= endDay));
     // 该平台的逐题难度（取任意一次出现过难度的记录）
     const diffOf = new Map();
+    const rememberDifficulty = (row) => {
+      const effective = this._effectiveDifficulty(row);
+      if (effective == null) return;
+      if (!diffOf.has(row.problem_key)) diffOf.set(row.problem_key, effective);
+    };
     for (const s of this.data.submissions) {
-      if (s.userId !== userId || s.platform !== platform || s.difficulty == null) continue;
-      if (!diffOf.has(s.problem_key)) diffOf.set(s.problem_key, s.difficulty);
+      if (s.userId !== userId || s.platform !== platform) continue;
+      rememberDifficulty(s);
     }
     for (const a of (this.data.attempts || [])) {
-      if (a.userId !== userId || a.platform !== platform || a.difficulty == null) continue;
-      if (!diffOf.has(a.problem_key)) diffOf.set(a.problem_key, a.difficulty);
+      if (a.userId !== userId || a.platform !== platform) continue;
+      rememberDifficulty(a);
     }
 
     // 目标档下限 + 方案步长：前端把 100 分细档聚合成 400 / 200 / 100 档后回传档位下限，
@@ -1839,7 +2036,7 @@ export class Store {
       return bucketOrder >= target && bucketOrder < target + width;
     };
     // 逐条记录判定：优先用题目首次出现的难度，回落到记录自带的难度
-    const pick = (row) => inBucket(diffOf.get(row.problem_key) ?? row.difficulty);
+    const pick = (row) => inBucket(diffOf.get(row.problem_key) ?? this._effectiveDifficulty(row));
     // 首次 AC 落在本区间、且题目难度属于目标档的题目
     const firstKeys = new Set(inRangeFirst.filter(([key]) => inBucket(diffOf.get(key))).map(([key]) => key));
 
@@ -1851,7 +2048,7 @@ export class Store {
         .filter((s) => s.userId === userId && s.platform === platform &&
           (!startDay || dayUtc8(s.epoch_second) >= startDay) && (!endDay || dayUtc8(s.epoch_second) <= endDay) &&
           pick(s))
-        .map((s) => ({ ...s, record_kind: 'attempt' }))
+        .map((s) => ({ ...this._withDifficulty(s), record_kind: 'attempt' }))
       : [];
 
     const items = [...accepted, ...attemptRows].sort((a, b) => b.epoch_second - a.epoch_second);
@@ -1976,7 +2173,7 @@ export class Store {
       .sort((a, b) => b.epoch_second - a.epoch_second)
       .slice(0, Math.min(Math.max(1, Number(limit) || 100), 500))
       .map((r) => ({
-        ...r,
+        ...this._withDifficulty(r),
         userName: names.get(r.userId) || r.userId,
         groupName: users.get(r.userId)?.groupId ? groups.get(users.get(r.userId).groupId) || '未分组' : '未分组',
       }));
@@ -2125,6 +2322,13 @@ export class Store {
     if (!this.data.settings.notify) this.data.settings.notify = { ...DEFAULT_NOTIFY };
     if (!Array.isArray(this.data.settings.custom_ranges)) this.data.settings.custom_ranges = [];
     if (!THEMES.includes(this.data.settings.theme)) this.data.settings.theme = 'dark';
+    if (!this.data.settings.difficulty || !DIFFICULTY_SCHEMES.includes(this.data.settings.difficulty.scheme)) {
+      this.data.settings.difficulty = { ...DEFAULT_DIFFICULTY };
+    }
+    if (!this.data.settings.clist || typeof this.data.settings.clist !== 'object') {
+      this.data.settings.clist = { api_key: '', last_error: null, last_error_at: null, last_success_at: null };
+    }
+    if (!this.data.clistRatings || typeof this.data.clistRatings !== 'object' || Array.isArray(this.data.clistRatings)) this.data.clistRatings = {};
     this.persist();
     return this.listBackups().length;
   }

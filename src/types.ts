@@ -153,11 +153,56 @@ export interface ProxySettings extends ProxyEntry {
   by_platform: Partial<Record<Platform, ProxyEntry>>;
 }
 
+/** 全局难度分数方案：native = 方案 A（平台原生），clist = 方案 B（Clist Rating，默认） */
+export type DifficultyScheme = 'native' | 'clist';
+
+export interface ClistSettingsConfig {
+  api_key_set: boolean;
+  api_key_hint: string;
+  source?: 'settings' | 'env' | 'none';
+  last_error?: string | null;
+  last_error_at?: number | null;
+  last_success_at?: number | null;
+}
+
+export interface ClistStatus extends ClistSettingsConfig {
+  supported_platforms?: Platform[];
+  scheme?: DifficultyScheme;
+  cached?: number;
+  rated?: number;
+  unresolved?: number;
+  total_problems?: number;
+  covered_problems?: number;
+  pending_problems?: number;
+  running?: boolean;
+  queued?: number;
+  processed?: number;
+  session_total?: number;
+  current?: { platform: Platform; problem_key: string; problem_name: string } | null;
+  error?: string | null;
+}
+
+export interface PublicSettings {
+  summaryDefaultPeriod: CardPeriod;
+  theme?: ThemeName;
+  difficulty_scheme?: DifficultyScheme;
+  clist_configured?: boolean;
+}
+
 export interface AdminOverview {
   username: string;
   groups: GroupInfo[];
   users: AdminUser[];
-  settings: { schedule: ScheduleSettings; summary: { defaultPeriod: CardPeriod }; notify: NotifySettings; theme: ThemeName; proxy?: ProxySettings };
+  settings: {
+    schedule: ScheduleSettings;
+    summary: { defaultPeriod: CardPeriod };
+    notify: NotifySettings;
+    theme: ThemeName;
+    proxy?: ProxySettings;
+    difficulty?: { scheme: DifficultyScheme };
+    clist?: ClistSettingsConfig;
+  };
+  clist?: ClistStatus;
   idle: IdleUser[];
   backups_count: number;
 }

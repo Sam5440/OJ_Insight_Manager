@@ -54,6 +54,8 @@ import type {
   AdminOverview,
   BackupInfo,
   CardPeriod,
+  ClistStatus,
+  DifficultyScheme,
   NotifySettings,
   Platform,
   ProxyEntry,
@@ -305,7 +307,7 @@ function Panel({
           {overview ? <GroupsTab overview={overview} reload={reload} /> : <Skeleton className="h-64 w-full" />}
         </TabsContent>
         <TabsContent value="schedule">
-          {overview ? <ScheduleTab settings={overview.settings} reload={reload} onGoMonitor={() => switchTab('monitor')} /> : <Skeleton className="h-80 w-full" />}
+          {overview ? <ScheduleTab settings={overview.settings} clist={overview.clist} reload={reload} onGoMonitor={() => switchTab('monitor')} /> : <Skeleton className="h-80 w-full" />}
         </TabsContent>
         <TabsContent value="monitor">
           <MonitorBoard />
@@ -865,10 +867,12 @@ function slotPreview(schedule: ScheduleSettings, count = 4) {
 
 function ScheduleTab({
   settings,
+  clist,
   reload,
   onGoMonitor,
 }: {
   settings: AdminOverview['settings'];
+  clist?: ClistStatus;
   reload: () => Promise<void>;
   onGoMonitor: () => void;
 }) {
@@ -876,6 +880,12 @@ function ScheduleTab({
   const confirm = useConfirm();
   const [form, setForm] = useState<ScheduleSettings>(settings.schedule);
   const [defaultPeriod, setDefaultPeriod] = useState<CardPeriod>(settings.summary?.defaultPeriod || 'week');
+  const [difficultyScheme, setDifficultyScheme] = useState<DifficultyScheme>(settings.difficulty?.scheme || 'clist');
+  const [schemeBusy, setSchemeBusy] = useState(false);
+  const [schemeFeedback, setSchemeFeedback] = useState<{ text: string; ok: boolean } | null>(null);
+  const [clistKey, setClistKey] = useState('');
+  const [clistBusy, setClistBusy] = useState(false);
+  const [clistFeedback, setClistFeedback] = useState<{ text: string; ok: boolean } | null>(null);
   const [proxy, setProxy] = useState<ProxySettings>(() => ({ ...emptyProxy(), ...(settings.proxy || {}) }));
   const [ovPlatform, setOvPlatform] = useState<Platform | ''>('');
   const [busy, setBusy] = useState(false);
@@ -935,11 +945,98 @@ function ScheduleTab({
     return () => clearInterval(timer);
   }, [pollHealth]);
 
+  // 补全队列运行时定期刷新状态（仅在当前标签页可见时轮询）
+  useEffect(() => {
+    if (!clist?.running) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) void reload();
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [clist?.running, reload]);
+
+  const clistConfigured = !!(settings.clist?.api_key_set ?? clist?.api_key_set);
+  const clistKeyHint = settings.clist?.api_key_hint || clist?.api_key_hint || '';
+  const clistSource = settings.clist?.source || clist?.source || 'none';
+  const clistError = clist?.error || clist?.last_error || settings.clist?.last_error || null;
+
+  const saveScheme = async (next: DifficultyScheme) => {
+    setDifficultyScheme(next);
+    setSchemeBusy(true);
+    setSchemeFeedback(null);
+    try {
+      await adminApi.saveSettings({ difficulty: { scheme: next } });
+      setSchemeFeedback({ text: t('common.saved'), ok: true });
+      showToast(t('common.saved'), { tone: 'success' });
+      await reload();
+    } catch (e) {
+      setSchemeFeedback({ text: errText(e), ok: false });
+    } finally {
+      setSchemeBusy(false);
+    }
+  };
+
+  const saveClistKey = async () => {
+    if (!clistKey.trim()) return;
+    setClistBusy(true);
+    setClistFeedback(null);
+    try {
+      await adminApi.saveSettings({ clist: { api_key: clistKey.trim() } });
+      setClistKey('');
+      setClistFeedback({ text: t('common.saved'), ok: true });
+      showToast(t('common.saved'), { tone: 'success' });
+      await reload();
+    } catch (e) {
+      setClistFeedback({ text: errText(e), ok: false });
+    } finally {
+      setClistBusy(false);
+    }
+  };
+
+  const clearClistKey = async () => {
+    const ok = await confirm({
+      title: t('admin.diff.clistClearConfirmTitle'),
+      description: t('admin.diff.clistClearConfirmDesc'),
+      confirmLabel: t('admin.diff.clistClear'),
+      destructive: true,
+    });
+    if (!ok) return;
+    setClistBusy(true);
+    setClistFeedback(null);
+    try {
+      await adminApi.saveSettings({ clist: { clear_api_key: true } });
+      setClistFeedback({ text: t('common.saved'), ok: true });
+      showToast(t('common.saved'), { tone: 'success' });
+      await reload();
+    } catch (e) {
+      setClistFeedback({ text: errText(e), ok: false });
+    } finally {
+      setClistBusy(false);
+    }
+  };
+
+  const refreshClist = async () => {
+    setClistBusy(true);
+    setClistFeedback(null);
+    try {
+      const status = await adminApi.clistRefresh(true);
+      showToast(t('admin.diff.clistQueue', {
+        n: status.queued ?? status.session_total ?? 0,
+        done: status.processed ?? 0,
+        total: status.session_total ?? 0,
+      }), { tone: 'info' });
+      await reload();
+    } catch (e) {
+      setClistFeedback({ text: errText(e), ok: false });
+    } finally {
+      setClistBusy(false);
+    }
+  };
+
   const saveAll = async () => {
     setBusy(true);
     setFeedback(null);
     try {
-      await adminApi.saveSettings({ schedule: form, summary: { defaultPeriod }, proxy });
+      await adminApi.saveSettings({ schedule: form, summary: { defaultPeriod }, proxy, difficulty: { scheme: difficultyScheme } });
       setFeedback({ text: t('common.saved'), ok: true });
       showToast(t('common.saved'), { tone: 'success' });
       await reload();
@@ -1133,6 +1230,101 @@ function ScheduleTab({
               {feedback.text}
             </InlineNotice>
           )}
+        </div>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitleGroup eyebrow="DIFFICULTY SCORE" title={t('admin.diff.title')} description={t('admin.diff.desc')} />
+        </CardHeader>
+        <div className="flex flex-col gap-3">
+          <Field label={t('admin.diff.scheme')}>
+            <Segmented
+              size="sm"
+              value={difficultyScheme}
+              onValueChange={(v) => void saveScheme(v as DifficultyScheme)}
+              options={[
+                { value: 'native', label: t('admin.diff.schemeA') },
+                { value: 'clist', label: t('admin.diff.schemeB') },
+              ]}
+            />
+          </Field>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {difficultyScheme === 'clist' ? t('admin.diff.schemeBNote') : t('admin.diff.schemeANote')}
+          </p>
+          {difficultyScheme === 'clist' && !clistConfigured && (
+            <InlineNotice tone="warning">{t('admin.diff.clistNotConfigured')}</InlineNotice>
+          )}
+          {difficultyScheme === 'native' && (
+            <p className="text-xs text-subtle">{t('admin.diff.clistSchemeANoKey')}</p>
+          )}
+          {schemeBusy && <Skeleton className="h-8 w-28" />}
+          {schemeFeedback && <InlineNotice tone={schemeFeedback.ok ? 'success' : 'error'}>{schemeFeedback.text}</InlineNotice>}
+        </div>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitleGroup eyebrow="CLIST API" title={t('admin.diff.clistTitle')} description={t('admin.diff.clistDesc')} />
+          <Badge variant={clistConfigured ? 'ok' : 'warn'}>
+            {clistConfigured
+              ? t(clistSource === 'env' ? 'admin.diff.clistKeyEnv' : 'admin.diff.clistKeySet', { hint: clistKeyHint })
+              : t('admin.diff.clistKeyUnset')}
+          </Badge>
+        </CardHeader>
+        <div className="flex flex-col gap-3">
+          <Field label={t('admin.diff.clistKey')} hint={t('admin.diff.clistKeyHelp')}>
+            <PasswordInput
+              value={clistKey}
+              placeholder={t('admin.diff.clistKeyPlaceholder')}
+              autoComplete="off"
+              onChange={(e) => setClistKey(e.target.value)}
+            />
+          </Field>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="default" size="sm" loading={clistBusy} disabled={!clistKey.trim()} onClick={() => void saveClistKey()}>
+              <SaveIcon size={14} trigger="parent" />
+              <span>{t('admin.diff.clistSave')}</span>
+            </Button>
+            {clistConfigured && clistSource !== 'env' && (
+              <Button variant="ghost" size="sm" disabled={clistBusy} onClick={() => void clearClistKey()}>
+                {t('admin.diff.clistClear')}
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              loading={clistBusy || !!clist?.running}
+              disabled={!clistConfigured || difficultyScheme !== 'clist'}
+              onClick={() => void refreshClist()}
+            >
+              <RefreshIcon size={14} trigger="parent" />
+              <span>{clist?.running ? t('admin.diff.clistRunning') : t('admin.diff.clistRefresh')}</span>
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <span className="font-mono tabular-nums">
+              {t('admin.diff.clistStatus', {
+                rated: Number(clist?.rated || 0).toLocaleString(locale),
+                covered: Number(clist?.covered_problems || 0).toLocaleString(locale),
+                total: Number(clist?.total_problems || 0).toLocaleString(locale),
+                cached: Number(clist?.cached || 0).toLocaleString(locale),
+              })}
+            </span>
+            {(clist?.running || (clist?.session_total || 0) > 0) && (
+              <Badge variant="outline" className="font-mono tabular-nums">
+                {t('admin.diff.clistQueue', {
+                  n: Number(clist?.queued || 0),
+                  done: Number(clist?.processed || 0),
+                  total: Number(clist?.session_total || 0),
+                })}
+              </Badge>
+            )}
+          </div>
+          {clistError && (
+            <InlineNotice tone="error">{t('admin.diff.clistError', { msg: clistError })}</InlineNotice>
+          )}
+          {clistFeedback && <InlineNotice tone={clistFeedback.ok ? 'success' : 'error'}>{clistFeedback.text}</InlineNotice>}
         </div>
       </Card>
 

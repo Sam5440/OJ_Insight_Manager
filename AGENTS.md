@@ -70,8 +70,12 @@ platformStats{}     "userId:platform" -> { activity_only:'0'|'1', solved_count?,
 difficultyStats[]   { userId, platform, label, count, order }    // 有显式值时优先于推导
 syncState{}         "userId:platform" -> { account, status, message,
                       last_attempt, last_success, cursor_epoch }
+clistRatings{}      "platform:problem_key" -> { rating:number|null, checked_at, platform,
+                      problem_key, problem_name, problem_url, matched_url }  // 全成员共享的 Clist Rating 缓存
 settings{}          { schedule:{enabled,startHour,intervalHours,userStaggerMinutes},
-                      summary:{defaultPeriod:'week'|'month'|'year'|'total'} }
+                      summary:{defaultPeriod:'week'|'month'|'year'|'total'},
+                      difficulty:{scheme:'native'|'clist'},   // 方案 A / 方案 B（默认 clist）
+                      clist:{api_key,last_error,last_error_at,last_success_at} }
 auth                { username, salt, hash }   // scrypt(password, salt)
 ```
 
@@ -86,6 +90,7 @@ auth                { username, salt, hash }   // scrypt(password, salt)
 
 ```
 GET  /api/health | storage_info | users | public_settings | check_updates
+     // public_settings 额外返回 difficulty_scheme（native|clist）与 clist_configured
 GET  /api/statuses?userId=
 GET  /api/cards?period=week|month|year|total[&anchor=YYYY-MM-DD]   // 周期卡片；anchor 回溯历史周/月/年
 GET  /api/cards?start=YYYY-MM-DD&end=YYYY-MM-DD                     // 自定义区间卡片（对照=紧邻的前一等长区间）
@@ -108,7 +113,8 @@ PUT  /api/admin/groups {id|null,name}      DELETE /api/admin/groups/:id
 PUT  /api/admin/users  {id|null,name,groupId}   DELETE /api/admin/users/:id   // 删除级联清数据
 PUT  /api/admin/users/:id/accounts {platform,account,secret}
 POST /api/admin/clear {userId, platform|null}
-PUT  /api/admin/settings {schedule?, summary?:{defaultPeriod}}
+PUT  /api/admin/settings {schedule?, summary?:{defaultPeriod}, proxy?, theme?, difficulty?:{scheme}, clist?:{api_key?|clear_api_key?}}
+POST /api/admin/clist_refresh {force?}   // 手动重跑缺失的 Clist 题目评分补全（需方案 B + API Key；运行中 409）
 POST /api/admin/password {oldPassword,newPassword}     POST /api/admin/sync {userId,platform|null,full}
 POST /api/admin/sync_all {full}     // 一键刷新全部用户：入队后立即返回 {enqueued, skipped}；一轮未完成时 409；剩余数见 /api/health 的 scheduler.sync_all_remaining
 POST /api/admin/logout
@@ -119,12 +125,13 @@ POST /api/admin/logout
 ## 核心机制与硬性约定
 
 ### 1. 共享限流计时器（gate.mjs）
-对 OJ 的**每一次**出站请求必须走 `gate.acquire(url)` → fetch → `gate.release(url, info)`（`sync.mjs` 的 getText/postJson 已封装）。全局只有一个 `setInterval(120ms)` tick 按各平台 `MIN_GAP` 放行队列（CF≥2100ms、AtCoder/kenkoooo≥1100ms、洛谷≥600ms、牛客≥300ms、QOJ≥400ms、LC≥200ms）。不要在 provider 里绕过它直连 fetch；`polite_sleep` 仅作为翻页间的额外礼让保留。release 会写请求日志（环形 200 条），供监控页展示。
+对 OJ 的**每一次**出站请求必须走 `gate.acquire(url)` → fetch → `gate.release(url, info)`（`sync.mjs` 的 getText/postJson 已封装）。全局只有一个 `setInterval(120ms)` tick 按各平台 `MIN_GAP` 放行队列（CF≥2100ms、AtCoder/kenkoooo≥1100ms、洛谷≥600ms、牛客≥300ms、QOJ≥400ms、LC≥200ms、clist.by≥6500ms）。不要在 provider 里绕过它直连 fetch；`polite_sleep` 仅作为翻页间的额外礼让保留。release 会写请求日志（环形 200 条），供监控页展示。
 
 ### 2. 时间基准全部是 UTC+8
 `util.mjs` 的 `dayUtc8 / dayStartEpoch / dayEndEpoch / todayUtc8` 是唯一起点。任何"周/月/年"区间先换算成日期串再比较。卡片周期定义见 `store.cards()`：周从周一开始；`prev` 区间紧邻 `cur`。
 
 ### 3. 统计口径
+- **难度分数双方案（全局，`settings.difficulty.scheme`，后台「同步与代理」可切换）**：方案 B = `clist`（默认，参考 Codeforces Better! / AtCoder Better!）通过 `server/clist.mjs` 的 `ClistBackfill` 队列向 clist.by `/api/v4/problem/` 按题目 URL 精确匹配评分（`gate` 固定 6.5s 间隔 ≈ 10 次/分钟；需在后台填 API Key 或环境变量 `CLIST_API_KEY`），按 `clistRatings` 全成员共享缓存；未收录/未配置时回退平台可用值（CF 官方 rating、AtCoder 用 kenkoooo 原值做 `400/e^((400-d)/400)` 非负换算、其余 null）。方案 A = `native` 原样返回存储值（AtCoder 可为负数）。**原始 difficulty 始终存储在 submissions/attempts 中，不随方案切换改写**；所有对外读取路径统一走 `store._effectiveDifficulty()`，切换后即时生效。洛谷/LeetCode 仅有聚合 difficultyStats，仍沿用原生标签。
 - 卡片（`store.cards`）：提交类平台统计**唯一 AC 题数**（按 `problem_key` 去重，`_countUniqueInRange`）；`activity_only` 平台（洛谷/LeetCode）回退为 dailyCounts 活动量并在 cell 上标 `approx:true`（前端渲染黄色 ＊）。
 - 曲线（`store.userTrend`）：逐日逐平台同样去重；approx 平台用活动量。返回 `points[].by[platform] = {n, n_first, approx}`。
 - 生涯解题数：优先 `platform_stats.solved_count`，否则 distinct problem_key。

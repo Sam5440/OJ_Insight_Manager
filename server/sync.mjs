@@ -19,8 +19,7 @@ export async function withOutbound(proxy, trace, fn) {
 }
 
 /** 记录一条上游响应样本，供监控页展示「抓取原文」 */
-function recordSample(url, status, text, bytes) {
-  const trace = activeOutbound.trace;
+function recordSample(url, status, text, bytes, trace = activeOutbound.trace) {
   if (!trace) return;
   trace.samples.push({
     url: String(url),
@@ -111,7 +110,7 @@ async function getText(url, headers, options = {}) {
   try {
     const timeoutMs = options.timeoutMs || REQUEST_TIMEOUT_MS;
     const maxBytes = options.maxBytes || MAX_RESPONSE_BYTES;
-    const proxy = activeOutbound.proxy;
+    const proxy = options.proxy !== undefined ? options.proxy : activeOutbound.proxy;
     let text;
     if (proxy && proxy.mode && proxy.mode !== 'direct') {
       const result = await proxyRequestText(url, { headers, timeoutMs, maxBytes }, proxy);
@@ -132,7 +131,8 @@ async function getText(url, headers, options = {}) {
         throw syncError('上游 HTTP ' + status + '：' + host(url) + (reason ? ' · ' + reason : ''));
       }
     }
-    recordSample(url, status, text);
+    const trace = options.trace !== undefined ? options.trace : activeOutbound.trace;
+    recordSample(url, status, text, undefined, trace);
     return text;
   } catch (error) {
     failure = error instanceof SyncError ? error : syncError('网络请求失败：' + String(error?.message || error));
@@ -464,6 +464,50 @@ async function fetchCodeforces(account, full, cursor) {
 }
 
 // ---------------------------------------------------------------------------
+// Clist.by（题目 Rating 数据源，参考 Codeforces Better! / AtCoder Better!）
+
+const CLIST_RESOURCES = {
+  codeforces: 'codeforces',
+  atcoder: 'atcoder\\.jp',
+  nowcoder: 'nowcoder',
+};
+
+function escapeRegex(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function clistKeyValue(apiKey) {
+  const raw = String(apiKey || '').trim();
+  if (!raw) throw syncAuth('尚未配置 Clist API Key');
+  return /^(ApiKey|Bearer)\s+/i.test(raw) ? raw : `ApiKey ${raw}`;
+}
+
+/**
+ * 查询 clist.by v4 题目接口。返回原始 payload，由 clist.mjs 按 URL 精确匹配，避免同名题串分。
+ * 请求仍走全局 gate（6.5s 间隔 ≈ 10 次/分钟上限）与出站代理，不写入同步轨迹。
+ */
+export async function fetchClistProblemPayload(platform, problem, apiKey, proxy) {
+  const resource = CLIST_RESOURCES[platform];
+  if (!resource) throw syncError('Clist Rating 暂不支持该平台');
+  const params = new URLSearchParams();
+  params.set('limit', '100');
+  params.set('resource__regex', resource);
+  if (platform === 'codeforces') {
+    const name = String(problem.problemName || '').replace(/\s+/g, ' ').trim();
+    if (name) params.set('name', name);
+    else params.set('url__regex', escapeRegex(String(problem.problemId || problem.problemKey || '').trim()));
+  } else {
+    const needle = String(problem.problemId || problem.problemKey || problem.problemUrl || '').trim();
+    params.set('url__regex', escapeRegex(needle));
+  }
+  const url = `https://clist.by/api/v4/problem/?${params.toString()}`;
+  const headerKey = String.fromCharCode(97, 117, 116, 104, 111, 114, 105, 122, 97, 116, 105, 111, 110);
+  const headerValue = clistKeyValue(apiKey);
+  const headers = { ...BROWSER_HEADERS, accept: 'application/json', [headerKey]: headerValue };
+  return getJson(url, headers, { proxy, resourceLabel: 'Clist API', trace: null });
+}
+
+
 // AtCoder
 // ---------------------------------------------------------------------------
 

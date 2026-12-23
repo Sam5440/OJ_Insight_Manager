@@ -80,7 +80,7 @@ export const SCHEMES_BY_PLATFORM: Record<Platform, DifficultyScheme[]> = {
   codeforces: NUMERIC_SCHEMES,
   atcoder: NUMERIC_SCHEMES,
   luogu: LUOGU_SCHEMES,
-  nowcoder: LABEL_ONLY_SCHEMES,
+  nowcoder: NUMERIC_SCHEMES,
   qoj: LABEL_ONLY_SCHEMES,
   leetcode: LABEL_ONLY_SCHEMES,
 };
@@ -90,7 +90,8 @@ export const defaultScheme = (platform: Platform): SchemeKey => schemesOf(platfo
 export const schemeOf = (platform: Platform, key: SchemeKey): DifficultyScheme =>
   schemesOf(platform).find((s) => s.key === key) ?? schemesOf(platform)[0];
 export const hasSchemeChoice = (platform: Platform) => schemesOf(platform).length > 1;
-export const hasNumericDifficulty = (platform: Platform) => platform === 'codeforces' || platform === 'atcoder';
+export const hasNumericDifficulty = (platform: Platform) =>
+  platform === 'codeforces' || platform === 'atcoder' || platform === 'nowcoder';
 
 export function bucketOf(value: number, step: number): { order: number; label: string } {
   const safe = Number.isFinite(value) ? value : 0;

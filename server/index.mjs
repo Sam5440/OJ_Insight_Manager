@@ -7,6 +7,7 @@ import { Store } from './store.mjs';
 import { Auth, bearerToken } from './auth.mjs';
 import { Scheduler } from './scheduler.mjs';
 import { Monitor, monitor, monitorSnapshot } from './monitor.mjs';
+import { ClistBackfill } from './clist.mjs';
 import { fetchPlatform, fetchRatingHistory, fetchSubmissionCode, withOutbound, SyncError } from './sync.mjs';
 import { describeProxy } from './proxy.mjs';
 import { gate } from './gate.mjs';
@@ -27,6 +28,7 @@ const OPEN_BROWSER = args.includes('--open') || process.env.OJ_OPEN === '1';
 
 const store = new Store({ rootDir: process.env.OJ_DATA_ROOT || path.join(__dirname, 'data-root') });
 const auth = new Auth(store);
+const clistBackfill = new ClistBackfill(store);
 
 async function syncOne(userId, platform, full, tag = '') {
   if (!PLATFORMS.includes(platform)) throw new Error('不支持的平台');
@@ -57,6 +59,7 @@ async function syncOne(userId, platform, full, tag = '') {
       monitor.note(userId, platform, `上游返回：提交 ${remote.submissions.length} 条 · 聚合 ${remote.aggregates.length} 条 · 尝试 ${(remote.attempts || []).length} 条`);
       monitor.stage(userId, platform, '写入本地数据', 70);
       const { inserted, updated } = store.applyRemote(remote, userId);
+      clistBackfill.kick();
       store.logEvent(platform, `sync completed inserted=${inserted} updated=${updated}`, account.secret, tag);
       monitor.note(userId, platform, `写入完成：新增 ${inserted} · 更新 ${updated}`);
       // Rating 历史独立抓取：失败只记日志，不阻塞主同步
@@ -109,6 +112,7 @@ async function syncOne(userId, platform, full, tag = '') {
 
 const scheduler = new Scheduler(store, (userId, platform, full, tag) => syncOne(userId, platform, full, tag));
 scheduler.start();
+clistBackfill.kick();
 
 const NO_STORE = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 
@@ -318,7 +322,12 @@ async function handlePublic(req, res, urlPath, query, body) {
         return fail(res, 400, e.message);
       }
     case 'GET /api/public_settings':
-      return ok(res, { summaryDefaultPeriod: store.summarySettings().defaultPeriod, theme: store.themeSettings() });
+      return ok(res, {
+        summaryDefaultPeriod: store.summarySettings().defaultPeriod,
+        theme: store.themeSettings(),
+        difficulty_scheme: store.difficultySettings().scheme,
+        clist_configured: !!store.clistKey(),
+      });
     case 'GET /api/cards':
       try {
         // 传 start/end 时为自定义区间统计；否则按 period（可带 anchor 回溯历史周/月/年）
@@ -408,7 +417,16 @@ async function handleAdmin(req, res, urlPath, query, body) {
         username: store.data.auth.username,
         groups: store.listGroups(),
         users: store.listUsers().map((u) => store.adminUser(u)),
-        settings: { schedule: store.scheduleSettings(), summary: store.summarySettings(), notify: store.notifySettings(), theme: store.themeSettings(), proxy: store.proxySettings() },
+        settings: {
+          schedule: store.scheduleSettings(),
+          summary: store.summarySettings(),
+          notify: store.notifySettings(),
+          theme: store.themeSettings(),
+          proxy: store.proxySettings(),
+          difficulty: store.difficultySettings(),
+          clist: store.clistConfig(),
+        },
+        clist: clistBackfill.status(),
         idle: store.idleUsers(),
         backups_count: store.listBackups().length,
       });
@@ -453,7 +471,19 @@ async function handleAdmin(req, res, urlPath, query, body) {
       if (body.notify) out.notify = store.setNotifySettings(body.notify);
       if (body.theme) out.theme = store.setThemeSettings(body.theme);
       if (body.proxy) out.proxy = store.setProxySettings(body.proxy);
+      if (body.difficulty) out.difficulty = store.setDifficultySettings(body.difficulty);
+      if (body.clist) out.clist = store.setClistSettings(body.clist);
+      if (body.difficulty || body.clist) {
+        if (store.difficultySettings().scheme === 'clist' && store.clistKey()) clistBackfill.kick();
+        else clistBackfill.stop();
+      }
       return ok(res, out);
+    }
+    if (req.method === 'POST' && urlPath === '/api/admin/clist_refresh') {
+      if (!store.clistKey()) return fail(res, 400, '请先配置 Clist API Key');
+      if (store.difficultySettings().scheme !== 'clist') return fail(res, 400, '当前不是方案 B（Clist Rating）');
+      if (clistBackfill.status().running) return fail(res, 409, 'Clist 补全队列正在运行中');
+      return ok(res, clistBackfill.kick({ force: body.force !== false }));
     }
     if (req.method === 'POST' && urlPath === '/api/admin/custom_ranges') {
       return ok(res, store.saveCustomRange(body));

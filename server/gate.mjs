@@ -15,6 +15,8 @@ const MIN_GAP = {
   'leetcode.com': 200,
   'leetcode.cn': 200,
   'api.github.com': 300,
+  // clist.by 标准配额 10 次/分钟；留出间隔避免触发 429
+  'clist.by': 6500,
 };
 const DEFAULT_GAP = 500;
 const TICK_MS = 120;

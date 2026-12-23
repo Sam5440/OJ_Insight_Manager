@@ -17,6 +17,7 @@ import type {
   Platform, RatingData, RecordItem, ShareInfo, ShareView, Snapshot, SummaryCards, SummaryItem, SyncResult, SyncStatus, BucketActivity,
   TeamFeedItem, ThemeName, TrendData, UpdateInfo, UserLite, WeeklyReport,
   CustomRange, PlatformCompareData, UserPlatformData, SubmissionCode, ProxySettings,
+  PublicSettings, DifficultyScheme, ClistStatus,
 } from '../types';
 import { groupLocalSubmissions, type SubmissionLike } from './submissions';
 import { toDay } from './date';
@@ -216,7 +217,7 @@ export const api = isTauri
           return { day: d, count: map[d] || 0, by: {} };
         });
         return { userId, userName: '本地账号', days: n, start: points[0].day, end: points[n - 1].day, points };
-      },      publicSettings: async (): Promise<{ summaryDefaultPeriod: CardPeriod; theme?: ThemeName }> => ({ summaryDefaultPeriod: 'week' }),
+      },      publicSettings: async (): Promise<PublicSettings> => ({ summaryDefaultPeriod: 'week', difficulty_scheme: 'native', clist_configured: false }),
       monitor: async (): Promise<MonitorData> => ({
         generatedAt: Date.now(),
         schedule: { enabled: false, startHour: 0, intervalHours: 4, userStaggerMinutes: 10 },
@@ -339,9 +340,9 @@ export const api = isTauri
       },
       cardsRange: (start: string, end: string) =>
         req<SummaryCards>('GET', `/api/cards?${new URLSearchParams({ start, end })}`),
-      publicSettings: (): Promise<{ summaryDefaultPeriod: CardPeriod; theme?: ThemeName }> =>
-        req<{ summaryDefaultPeriod: CardPeriod; theme?: ThemeName }>('GET', '/api/public_settings')
-          .catch(() => ({ summaryDefaultPeriod: 'week' as CardPeriod })),
+      publicSettings: (): Promise<PublicSettings> =>
+        req<PublicSettings>('GET', '/api/public_settings')
+          .catch(() => ({ summaryDefaultPeriod: 'week' as CardPeriod, difficulty_scheme: 'clist' as DifficultyScheme })),
       userTrend: (userId: string, days: 30 | 180) =>
         req<TrendData>('GET', `/api/user_trend?${new URLSearchParams({ userId, days: String(days) })}`),
       monitor: () => req<MonitorData>('GET', '/api/monitor'),
@@ -390,7 +391,11 @@ export const adminApi = {
     notify?: Partial<NotifySettings>;
     theme?: ThemeName;
     proxy?: Partial<ProxySettings>;
-  }) => adminReq<{ schedule?: unknown; summary?: unknown; notify?: unknown; theme?: unknown; proxy?: ProxySettings }>('PUT', '/api/admin/settings', payload),
+    difficulty?: { scheme: DifficultyScheme };
+    clist?: { api_key?: string; clear_api_key?: boolean };
+  }) => adminReq<{ schedule?: unknown; summary?: unknown; notify?: unknown; theme?: unknown; proxy?: ProxySettings; difficulty?: { scheme: DifficultyScheme }; clist?: unknown }>('PUT', '/api/admin/settings', payload),
+  clistRefresh: (force = true) =>
+    adminReq<ClistStatus>('POST', '/api/admin/clist_refresh', { force }),
   listCustomRanges: () => adminReq<CustomRange[]>('GET', '/api/admin/custom_ranges'),
   saveCustomRange: (payload: Omit<CustomRange, 'created_at' | 'updated_at' | 'id'> & { id?: string | null }) =>
     adminReq<CustomRange>('POST', '/api/admin/custom_ranges', payload),
