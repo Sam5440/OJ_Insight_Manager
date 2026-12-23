@@ -20,7 +20,9 @@ import type {
   PublicSettings, DifficultyScheme, ClistStatus,
 } from '../types';
 import { groupLocalSubmissions, type SubmissionLike } from './submissions';
-import { toDay } from './date';
+import { toDay, today as todayUtc8 } from './date';
+import { PLATFORM_ORDER } from './platforms';
+import { addDays as addDaysUtil } from './range';
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -40,12 +42,13 @@ async function safeFetch(input: string, init: RequestInit): Promise<Response> {
   }
 }
 
-async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function req<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   // 公开接口也附带管理员 token：已登录管理员可以看到 adminOnly 用户的完整数据
   const adminToken = localStorage.getItem('oj_admin_token');
   const res = await safeFetch(path, {
     method,
     cache: 'no-store',
+    signal,
     headers: {
       ...(adminToken ? { authorization: `Bearer ${adminToken}` } : {}),
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
@@ -93,7 +96,9 @@ async function adminReq<T>(method: string, path: string, body?: unknown): Promis
 
 const LOCAL_USER: UserLite = { id: 'local', name: '本地账号', groupId: null };
 
-const LOCAL_PLATFORMS: Platform[] = ['codeforces', 'atcoder', 'luogu', 'nowcoder', 'qoj', 'leetcode'];
+const LOCAL_PLATFORMS: Platform[] = [...PLATFORM_ORDER];
+let publicSettingsCache: { value: PublicSettings; at: number } | null = null;
+let publicSettingsInFlight: Promise<PublicSettings> | null = null;
 
 /** 桌面本地模式：按区间统计提交条数（无逐题去重表，沿用原桌面口径） */
 function localRangeCards(
@@ -124,7 +129,7 @@ function localRangeCards(
   };
 }
 
-const localAddDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+const localAddDays = addDaysUtil;
 
 export const api = isTauri
   ? {
@@ -144,8 +149,8 @@ export const api = isTauri
         const rows = await invoke<SubmissionLike[]>('get_all_submissions');
         const width = span && span > 0 ? span : 100;
         const items = rows.filter((r) => r.platform === platform &&
-          (!startDay || new Date(r.epoch_second * 1000).toISOString().slice(0, 10) >= startDay) &&
-          (!endDay || new Date(r.epoch_second * 1000).toISOString().slice(0, 10) <= endDay) &&
+          (!startDay || toDay(r.epoch_second) >= startDay) &&
+          (!endDay || toDay(r.epoch_second) <= endDay) &&
           (order === null || order === undefined || (r.difficulty != null &&
             Math.floor(Number(r.difficulty) / 100) * 100 >= order &&
             Math.floor(Number(r.difficulty) / 100) * 100 < order + width)));
@@ -159,7 +164,7 @@ export const api = isTauri
         };
       },
       records: (_userId: string | null, startDay?: string | null, endDay?: string | null, platform?: Platform | null): Promise<(SubmissionLike & { userName: string })[]> =>
-        invoke<SubmissionLike[]>('get_all_submissions').then((rows) => rows.filter((r) => (!platform || r.platform === platform) && (!startDay || new Date(r.epoch_second * 1000).toISOString().slice(0, 10) >= startDay) && (!endDay || new Date(r.epoch_second * 1000).toISOString().slice(0, 10) <= endDay)).map((r) => ({ ...r, userName: '本地账号' }))),
+        invoke<SubmissionLike[]>('get_all_submissions').then((rows) => rows.filter((r) => (!platform || r.platform === platform) && (!startDay || toDay(r.epoch_second) >= startDay) && (!endDay || toDay(r.epoch_second) <= endDay)).map((r) => ({ ...r, userName: '本地账号' }))),
       summary: (limit: number, startDay?: string | null, endDay?: string | null) =>
         invoke<SubmissionLike[]>('get_all_submissions').then((rows) =>
           rows
@@ -173,7 +178,7 @@ export const api = isTauri
         ),
       cards: async (period: CardPeriod, anchor?: string): Promise<SummaryCards> => {
         const rows = await invoke<SubmissionLike[]>('get_all_submissions');
-        const today = new Date((Math.floor(Date.now() / 1000) + 8 * 3600) * 1000).toISOString().slice(0, 10);
+        const today = todayUtc8();
         const base = anchor && /^\d{4}-\d{2}-\d{2}$/.test(anchor) ? anchor : today;
         let cur: [string, string] | null = null;
         let prev: [string, string] | null = null;
@@ -222,7 +227,7 @@ export const api = isTauri
           n = Math.max(1, Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000) + 1);
         } else {
           n = days;
-          end = new Date((Math.floor(Date.now() / 1000) + 8 * 3600) * 1000).toISOString().slice(0, 10);
+          end = todayUtc8();
           start = localAddDays(end, -(n - 1));
         }
         const map: Record<string, number> = {};
@@ -241,7 +246,7 @@ export const api = isTauri
         generatedAt: Date.now(),
         schedule: { enabled: false, startHour: 0, intervalHours: 4, userStaggerMinutes: 10 },
         hosts: [],
-        platforms: ['codeforces', 'atcoder', 'luogu', 'nowcoder', 'qoj', 'leetcode'].map((p) => ({ platform: p as Platform, entries: [] })),
+        platforms: LOCAL_PLATFORMS.map((p) => ({ platform: p, entries: [] })),
         logs: [],
       }),
       checkForUpdates: () => invoke<UpdateInfo>('check_for_updates'),
@@ -311,7 +316,7 @@ export const api = isTauri
         const token = localStorage.getItem('oj_admin_token');
         if (!token) return { admin: false as const, username: '' };
         try {
-          const res = await fetch('/api/admin/verify', { headers: { authorization: `Bearer ${token}` } });
+          const res = await fetch('/api/admin/verify', { cache: 'no-store', headers: { authorization: `Bearer ${token}` } });
           if (!res.ok) {
             // 仅在明确未授权时清除本地凭据；网络波动不清理
             if (res.status === 401) localStorage.removeItem('oj_admin_token');
@@ -364,17 +369,29 @@ export const api = isTauri
       },
       cardsRange: (start: string, end: string) =>
         req<SummaryCards>('GET', `/api/cards?${new URLSearchParams({ start, end })}`),
-      publicSettings: (): Promise<PublicSettings> =>
-        req<PublicSettings>('GET', '/api/public_settings')
-          .catch(() => ({ summaryDefaultPeriod: 'week' as CardPeriod, difficulty_scheme: 'clist' as DifficultyScheme })),
+      publicSettings: (): Promise<PublicSettings> => {
+        const now = Date.now();
+        if (publicSettingsCache && now - publicSettingsCache.at < 30_000) {
+          return Promise.resolve(publicSettingsCache.value);
+        }
+        if (publicSettingsInFlight) return publicSettingsInFlight;
+        publicSettingsInFlight = req<PublicSettings>('GET', '/api/public_settings')
+          .then((data) => {
+            publicSettingsCache = { value: data, at: Date.now() };
+            return data;
+          })
+          .catch(() => ({ summaryDefaultPeriod: 'week' as CardPeriod, difficulty_scheme: 'clist' as DifficultyScheme }))
+          .finally(() => { publicSettingsInFlight = null; });
+        return publicSettingsInFlight;
+      },
       userTrend: (userId: string, days: 30 | 180, startDay?: string | null, endDay?: string | null) =>
         req<TrendData>('GET', `/api/user_trend?${new URLSearchParams({ userId, days: String(days), ...(startDay ? { start: startDay } : {}), ...(endDay ? { end: endDay } : {}) })}`),
       monitor: () => req<MonitorData>('GET', '/api/monitor'),
       checkForUpdates: () => req<UpdateInfo>('GET', '/api/check_updates'),
       customRanges: () => req<CustomRange[]>('GET', '/api/custom_ranges'),
   userPlatforms: (userId: string, platforms: Platform[], start: string | null, end: string | null, options: { limit?: number; offset?: number; problemKey?: string; q?: string; grouped?: boolean } = {}) => req<UserPlatformData>('GET', '/api/user_platforms?' + new URLSearchParams({ userId, ...(platforms.length ? { platforms: platforms.join(',') } : {}), ...(start ? { start } : {}), ...(end ? { end } : {}), ...(options.limit !== undefined ? { limit: String(options.limit) } : {}), ...(options.offset !== undefined ? { offset: String(options.offset) } : {}), ...(options.problemKey ? { problemKey: options.problemKey } : {}), ...(options.q ? { q: options.q } : {}), ...(options.grouped ? { grouped: 'true' } : {}) })),
-      platformCompare: (platforms: Platform[], userIds: string[], start: string | null, end: string | null) => req<PlatformCompareData>('GET', '/api/platform_compare?' + new URLSearchParams({ platforms: platforms.join(','), userIds: userIds.join(','), ...(start ? { start } : {}), ...(end ? { end } : {}) })),
-      submissionCode: (userId: string, platform: Platform, submissionId: string) => req<SubmissionCode>('GET', '/api/submission_code?' + new URLSearchParams({ userId, platform, submissionId })),
+      platformCompare: (platforms: Platform[], userIds: string[], start: string | null, end: string | null, signal?: AbortSignal) => req<PlatformCompareData>('GET', '/api/platform_compare?' + new URLSearchParams({ platforms: platforms.join(','), userIds: userIds.join(','), ...(start ? { start } : {}), ...(end ? { end } : {}) }), undefined, signal),
+      submissionCode: (userId: string, platform: Platform, submissionId: string, signal?: AbortSignal) => req<SubmissionCode>('GET', '/api/submission_code?' + new URLSearchParams({ userId, platform, submissionId }), undefined, signal),
       leaderboard: (period: CardPeriod, groupId: string | null, mode: CountMode = 'period', options: { anchor?: string; startDay?: string; endDay?: string } = {}) =>
         req<LeaderboardData>('GET', `/api/leaderboard?${new URLSearchParams({ period, ...(groupId ? { groupId } : {}), ...(mode !== 'period' ? { mode } : {}), ...(options.anchor ? { anchor: options.anchor } : {}), ...(options.startDay ? { start: options.startDay } : {}), ...(options.endDay ? { end: options.endDay } : {}) })}`),
       teamFeed: (limit = 100, userId: string | null = null, groupId: string | null = null, startDay: string | null = null, endDay: string | null = null) =>

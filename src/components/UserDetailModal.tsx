@@ -56,7 +56,7 @@ export default function UserDetailModal({
   const [trendError, setTrendError] = useState('');
   const [recordError, setRecordError] = useState('');
   const [loadingRecords, setLoadingRecords] = useState(true);
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [headerScrolled, setHeaderScrolled] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [flashDay, setFlashDay] = useState<string | null>(null);
   const dayRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -186,9 +186,9 @@ export default function UserDetailModal({
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent
         size="xl"
-        className="md:h-[75vh] md:w-[75vw] md:max-w-[75vw]"
+        className="sm:h-[88dvh] sm:w-[94vw] sm:max-w-[94vw] lg:h-[75vh] lg:w-[75vw] lg:max-w-[75vw]"
       >
-        <DialogHeader scrolled>
+        <DialogHeader scrolled={headerScrolled}>
           <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
             USER INSIGHT · {start} — {end}
           </span>
@@ -205,16 +205,17 @@ export default function UserDetailModal({
           </div>
         )}
 
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:overflow-hidden">
+        <div
+          className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:overflow-hidden"
+          onScroll={(e) => setHeaderScrolled(e.currentTarget.scrollTop > 4)}
+        >
           {/* Left: Trend Chart */}
-          <div className="flex min-w-0 flex-col gap-3 rounded-[var(--radius-md)] border border-border-soft bg-surface/50 p-4 lg:overflow-y-auto">
+          <div className="flex min-w-0 flex-col gap-3 rounded-[var(--radius-md)] border border-border-soft bg-surface/50 p-3 sm:p-4 lg:overflow-y-auto">
             {data ? (
               <TrendChart
                 points={data.points}
                 mode={mode}
-                hoverIdx={hoverIdx}
                 selectedDay={selectedDay}
-                onHover={setHoverIdx}
                 onSelect={jumpToDay}
               />
             ) : !trendError ? (
@@ -230,7 +231,7 @@ export default function UserDetailModal({
                     target="_blank"
                     rel="noreferrer"
                     data-kubai-trigger=""
-                    className="inline-flex items-center gap-1.5 rounded-[var(--radius-xs)] border border-border bg-card px-2 py-1 text-xs font-medium text-foreground hover:bg-secondary transition-colors"
+                    className="inline-flex min-h-8 items-center gap-1.5 rounded-[var(--radius-xs)] border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-secondary transition-colors touch-target"
                   >
                     <span className="oj-dot" style={{ background: PLATFORM_META[p.platform].accent }} />
                     <span>{getPlatformName(p.platform, locale)}</span>
@@ -288,7 +289,10 @@ export default function UserDetailModal({
 
             {recordError && <InlineNotice tone="error">{t('ud.recordError', { msg: recordError })}</InlineNotice>}
 
-            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
+            <div
+              className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1"
+              onScroll={(e) => setHeaderScrolled(e.currentTarget.scrollTop > 4)}
+            >
               {loadingRecords && (
                 <div className="flex flex-col gap-2">
                   <Skeleton className="h-14 w-full" />
@@ -338,19 +342,16 @@ export default function UserDetailModal({
 function TrendChart({
   points,
   mode,
-  hoverIdx,
   selectedDay,
-  onHover,
   onSelect,
 }: {
   points: TrendPoint[];
   mode: CountMode;
-  hoverIdx: number | null;
   selectedDay: string | null;
-  onHover: (i: number | null) => void;
   onSelect: (day: string) => void;
 }) {
   const { t, locale, formatNumber, formatWeekdayShort } = useI18n();
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const W = 640;
   const H = 264;
   const pad = { l: 36, r: 16, t: 24, b: 28 };
@@ -360,26 +361,41 @@ function TrendChart({
     sub !== undefined && sub !== v ? `${formatNumber(v)} (${formatNumber(sub)})` : formatNumber(v);
   const wd = (d: string) => formatWeekdayShort(new Date(`${d}T00:00:00Z`).getUTCDay());
 
-  const max = Math.max(1, ...points.map(pointMain));
-  const iw = W - pad.l - pad.r;
-  const ih = H - pad.t - pad.b;
-  const step = iw / Math.max(1, points.length);
+  const { max, iw, ih, step, line, area, ticks, dotEvery } = useMemo(() => {
+    let m = 1;
+    for (const p of points) {
+      const v = mode === 'period' ? p.count : (p.count_first ?? p.count);
+      if (v > m) m = v;
+    }
+    const innerW = W - pad.l - pad.r;
+    const innerH = H - pad.t - pad.b;
+    const st = innerW / Math.max(1, points.length);
+    const px = (i: number) => pad.l + st * (i + 0.5);
+    const py = (v: number) => pad.t + (1 - v / m) * innerH;
+    const ln = points.map((p, i) => {
+      const v = mode === 'period' ? p.count : (p.count_first ?? p.count);
+      return `${i ? 'L' : 'M'}${px(i).toFixed(1)},${py(v).toFixed(1)}`;
+    }).join(' ');
+    const ar = points.length
+      ? `${ln} L${px(points.length - 1).toFixed(1)},${(pad.t + innerH).toFixed(1)} L${px(0).toFixed(1)},${(pad.t + innerH).toFixed(1)} Z`
+      : '';
+    const tk = points.length ? [0, Math.floor(points.length / 2), points.length - 1] : [];
+    const de = points.length > 90 ? 5 : points.length > 40 ? 2 : 1;
+    return { max: m, iw: innerW, ih: innerH, step: st, line: ln, area: ar, ticks: tk, dotEvery: de };
+  }, [points, mode]);
+
   const x = (i: number) => pad.l + step * (i + 0.5);
   const y = (v: number) => pad.t + (1 - v / max) * ih;
-  const line = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(pointMain(p)).toFixed(1)}`).join(' ');
-  const area = `${line} L${x(points.length - 1).toFixed(1)},${(pad.t + ih).toFixed(1)} L${x(0).toFixed(1)},${(pad.t + ih).toFixed(1)} Z`;
-  const ticks = [0, Math.floor(points.length / 2), points.length - 1];
-  const dotEvery = points.length > 90 ? 5 : points.length > 40 ? 2 : 1;
   const hp = hoverIdx != null ? points[hoverIdx] : null;
   const tipMain = hp ? pointMain(hp) : 0;
   const tipSub = hp ? pointSub(hp) : undefined;
 
   return (
-    <div className="relative select-none" onMouseLeave={() => onHover(null)}>
+    <div className="relative select-none" onMouseLeave={() => setHoverIdx(null)}>
       {hp && (
         <div
-          className="pointer-events-none absolute top-0 z-10 flex min-w-[160px] -translate-x-1/2 flex-col gap-1 rounded-[var(--radius-md)] border border-border bg-popover p-2 text-xs text-popover-foreground shadow-[var(--shadow-md)]"
-          style={{ left: `${Math.min(78, Math.max(22, ((hoverIdx! + 0.5) / points.length) * 100))}%` }}
+          className="pointer-events-none absolute top-0 z-10 flex w-[min(190px,90%)] -translate-x-1/2 flex-col gap-1 rounded-[var(--radius-md)] border border-border bg-popover p-2 text-xs text-popover-foreground shadow-[var(--shadow-md)]"
+          style={{ left: `${Math.min(72, Math.max(28, ((hoverIdx! + 0.5) / Math.max(1, points.length)) * 100))}%` }}
         >
           <div className="font-mono text-[0.6875rem] font-semibold text-foreground">{hp.day} {wd(hp.day)}</div>
           <div className="font-mono tabular-nums text-foreground">{cnt(tipMain, tipSub)} {t('common.problemsUnit')}</div>
@@ -404,67 +420,70 @@ function TrendChart({
         </div>
       )}
 
-      <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full">
-        <line x1={pad.l} y1={pad.t + ih} x2={W - pad.r} y2={pad.t + ih} stroke="var(--line)" strokeWidth="1" />
-        <line x1={pad.l} y1={pad.t} x2={pad.l} y2={pad.t + ih} stroke="var(--line)" strokeWidth="1" />
-        {[0, 0.5].map((f) => (
-          <line key={f} x1={pad.l} y1={pad.t + f * ih} x2={W - pad.r} y2={pad.t + f * ih} stroke="var(--line-soft)" strokeWidth="1" strokeDasharray="3 3" />
-        ))}
-        <text x={4} y={pad.t + 8} fill="var(--faint)" fontSize="11" fontFamily="var(--font-mono)">{max}</text>
-        <text x={4} y={pad.t + ih / 2 + 4} fill="var(--faint)" fontSize="11" fontFamily="var(--font-mono)">{Math.round(max / 2)}</text>
-        <text x={4} y={pad.t + ih} fill="var(--faint)" fontSize="11" fontFamily="var(--font-mono)">0</text>
-        <path d={area} fill="color-mix(in srgb, var(--ok) 14%, transparent)" />
-        <path d={line} fill="none" stroke="var(--ok)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+      <div className="overflow-x-auto pb-1">
+        <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full min-w-[440px]">
+          <line x1={pad.l} y1={pad.t + ih} x2={W - pad.r} y2={pad.t + ih} stroke="var(--line)" strokeWidth="1" />
+          <line x1={pad.l} y1={pad.t} x2={pad.l} y2={pad.t + ih} stroke="var(--line)" strokeWidth="1" />
+          {[0, 0.5].map((f) => (
+            <line key={f} x1={pad.l} y1={pad.t + f * ih} x2={W - pad.r} y2={pad.t + f * ih} stroke="var(--line-soft)" strokeWidth="1" strokeDasharray="3 3" />
+          ))}
+          <text x={4} y={pad.t + 8} fill="var(--faint)" fontSize="11" fontFamily="var(--font-mono)">{max}</text>
+          <text x={4} y={pad.t + ih / 2 + 4} fill="var(--faint)" fontSize="11" fontFamily="var(--font-mono)">{Math.round(max / 2)}</text>
+          <text x={4} y={pad.t + ih} fill="var(--faint)" fontSize="11" fontFamily="var(--font-mono)">0</text>
+          {area && <path d={area} fill="color-mix(in srgb, var(--ok) 14%, transparent)" />}
+          {line && <path d={line} fill="none" stroke="var(--ok)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />}
 
-        {points.map((p, i) => (
-          <rect
-            key={p.day}
-            x={pad.l + step * i}
-            y={pad.t}
-            width={step}
-            height={ih}
-            tabIndex={0}
-            role="button"
-            aria-label={`${p.day}: ${pointMain(p)}`}
-            fill={p.day === selectedDay ? 'color-mix(in srgb, var(--ok) 16%, transparent)' : 'transparent'}
-            onMouseEnter={() => onHover(i)}
-            onFocus={() => onHover(i)}
-            onClick={() => onSelect(p.day)}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(p.day); } }}
-            style={{ cursor: 'pointer', outline: 'none' }}
-          />
-        ))}
-        {points.map((p, i) =>
-          i % dotEvery === 0 || p.day === selectedDay ? (
-            <circle
+          {points.map((p, i) => (
+            <rect
               key={p.day}
-              cx={x(i)}
-              cy={y(pointMain(p))}
-              r={p.day === selectedDay ? 4 : 2.2}
-              fill={p.day === selectedDay ? 'var(--ok)' : 'var(--panel)'}
-              stroke="var(--ok)"
-              strokeWidth={1.5}
-              style={{ pointerEvents: 'none' }}
+              x={pad.l + step * i}
+              y={pad.t}
+              width={step}
+              height={ih}
+              tabIndex={0}
+              role="button"
+              aria-label={`${p.day}: ${pointMain(p)}`}
+              fill={p.day === selectedDay ? 'color-mix(in srgb, var(--ok) 16%, transparent)' : 'transparent'}
+              onMouseEnter={() => setHoverIdx(i)}
+              onFocus={() => setHoverIdx(i)}
+              onBlur={() => setHoverIdx((cur) => (cur === i ? null : cur))}
+              onClick={() => onSelect(p.day)}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(p.day); } }}
+              style={{ cursor: 'pointer', outline: 'none' }}
             />
-          ) : null,
-        )}
-        {hoverIdx != null && (
-          <line x1={x(hoverIdx)} y1={pad.t} x2={x(hoverIdx)} y2={pad.t + ih} stroke="var(--line-strong)" strokeWidth="1" style={{ pointerEvents: 'none' }} />
-        )}
-        {ticks.map((i) => (
-          <text
-            key={i}
-            x={Math.min(W - 20, Math.max(pad.l, x(i)))}
-            y={H - 8}
-            fill="var(--faint)"
-            fontSize="11"
-            fontFamily="var(--font-mono)"
-            textAnchor={i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle'}
-          >
-            {points[i]?.day.slice(5)}
-          </text>
-        ))}
-      </svg>
+          ))}
+          {points.map((p, i) =>
+            i % dotEvery === 0 || p.day === selectedDay ? (
+              <circle
+                key={p.day}
+                cx={x(i)}
+                cy={y(pointMain(p))}
+                r={p.day === selectedDay ? 4 : 2.2}
+                fill={p.day === selectedDay ? 'var(--ok)' : 'var(--panel)'}
+                stroke="var(--ok)"
+                strokeWidth={1.5}
+                style={{ pointerEvents: 'none' }}
+              />
+            ) : null,
+          )}
+          {hoverIdx != null && (
+            <line x1={x(hoverIdx)} y1={pad.t} x2={x(hoverIdx)} y2={pad.t + ih} stroke="var(--line-strong)" strokeWidth="1" style={{ pointerEvents: 'none' }} />
+          )}
+          {ticks.map((i) => (
+            <text
+              key={i}
+              x={Math.min(W - 20, Math.max(pad.l, x(i)))}
+              y={H - 8}
+              fill="var(--faint)"
+              fontSize="11"
+              fontFamily="var(--font-mono)"
+              textAnchor={i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle'}
+            >
+              {points[i]?.day.slice(5)}
+            </text>
+          ))}
+        </svg>
+      </div>
     </div>
   );
 }

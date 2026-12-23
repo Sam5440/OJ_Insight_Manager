@@ -46,6 +46,37 @@ interface I18nContextValue {
 
 const I18nContext = createContext<I18nContextValue | null>(null);
 
+const numFormatCache = new Map<string, Intl.NumberFormat>();
+const dtFormatCache = new Map<string, Intl.DateTimeFormat>();
+const timeFormatCache = new Map<string, Intl.DateTimeFormat>();
+const monthShortEnFmt = new Intl.DateTimeFormat('en-US', { month: 'short', timeZone: 'UTC' });
+
+function getNumFmt(locale: Locale) {
+  let fmt = numFormatCache.get(locale);
+  if (!fmt) { fmt = new Intl.NumberFormat(locale); numFormatCache.set(locale, fmt); }
+  return fmt;
+}
+function getDtFmt(locale: Locale) {
+  let fmt = dtFormatCache.get(locale);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale, {
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+    });
+    dtFormatCache.set(locale, fmt);
+  }
+  return fmt;
+}
+function getTimeFmt(locale: Locale) {
+  let fmt = timeFormatCache.get(locale);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale, {
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    });
+    timeFormatCache.set(locale, fmt);
+  }
+  return fmt;
+}
+
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>(() => readSavedLocale());
 
@@ -86,33 +117,18 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     locale,
     setLocale,
     t,
-    formatNumber: (n: number) => new Intl.NumberFormat(locale).format(n),
+    formatNumber: (n: number) => getNumFmt(locale).format(n),
     formatDateTime: (ts, isMs = false) => {
       if (!ts) return translate(locale, 'common.never');
-      const d = new Date(isMs ? ts : ts * 1000);
-      return new Intl.DateTimeFormat(locale, {
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      }).format(d);
+      return getDtFmt(locale).format(new Date(isMs ? ts : ts * 1000));
     },
     formatTime: (ts, isMs = false) => {
       if (!ts) return '—';
-      const d = new Date(isMs ? ts : ts * 1000);
-      return new Intl.DateTimeFormat(locale, {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hour12: false,
-      }).format(d);
+      return getTimeFmt(locale).format(new Date(isMs ? ts : ts * 1000));
     },
     formatMonthShort: (month1To12: number) => {
       if (locale === 'zh-CN') return `${month1To12}月`;
-      return new Intl.DateTimeFormat('en-US', { month: 'short', timeZone: 'UTC' })
-        .format(new Date(Date.UTC(2026, month1To12 - 1, 1)));
+      return monthShortEnFmt.format(new Date(Date.UTC(2026, month1To12 - 1, 1)));
     },
     formatWeekdayShort: (day0To6: number) => {
       if (locale === 'zh-CN') return ['日', '一', '二', '三', '四', '五', '六'][day0To6] ?? '';
@@ -130,11 +146,11 @@ export function useI18n(): I18nContextValue {
       locale: DEFAULT_LOCALE,
       setLocale: setStoredLocale,
       t: (k, v) => translate(DEFAULT_LOCALE, k, v),
-      formatNumber: (n) => new Intl.NumberFormat(DEFAULT_LOCALE).format(n),
+      formatNumber: (n) => getNumFmt(DEFAULT_LOCALE).format(n),
       formatDateTime: (ts, isMs = false) =>
-        ts ? new Intl.DateTimeFormat(DEFAULT_LOCALE, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(isMs ? ts : ts * 1000)) : '从未',
+        ts ? getDtFmt(DEFAULT_LOCALE).format(new Date(isMs ? ts : ts * 1000)) : '从未',
       formatTime: (ts, isMs = false) =>
-        ts ? new Intl.DateTimeFormat(DEFAULT_LOCALE, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date(isMs ? ts : ts * 1000)) : '—',
+        ts ? getTimeFmt(DEFAULT_LOCALE).format(new Date(isMs ? ts : ts * 1000)) : '—',
       formatMonthShort: (m) => `${m}月`,
       formatWeekdayShort: (d) => ['日', '一', '二', '三', '四', '五', '六'][d] ?? '',
     };

@@ -90,7 +90,12 @@
     -webkit-text-size-adjust: 100%;
     text-autospace: normal;
     text-spacing-trim: trim-start;
-    scrollbar-gutter: stable;
+  }
+
+  @media (min-width: 1024px) {
+    html {
+      scrollbar-gutter: stable;
+    }
   }
 
   body {
@@ -184,11 +189,6 @@
   }
 
   /* Touch-safe pointer rules (vibedesign No.023) */
-  @media (hover: none) {
-    .hover-only {
-      display: none;
-    }
-  }
 
   /* Respect reduced motion globally */
   @media (prefers-reduced-motion: reduce) {
@@ -204,46 +204,6 @@
 /* ==========================================================================
    Motion & Component Animations (vibedesign No.011 / No.015 / No.027)
    ========================================================================== */
-@keyframes ui-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-@keyframes ui-fade-out {
-  from { opacity: 1; }
-  to { opacity: 0; }
-}
-@keyframes ui-pop-in {
-  from { opacity: 0; transform: scale(0.96) translateY(4px); }
-  to { opacity: 1; transform: scale(1) translateY(0); }
-}
-@keyframes ui-pop-out {
-  from { opacity: 1; transform: scale(1) translateY(0); }
-  to { opacity: 0; transform: scale(0.97) translateY(2px); }
-}
-@keyframes ui-sheet-in-right {
-  from { transform: translateX(100%); }
-  to { transform: translateX(0); }
-}
-@keyframes ui-sheet-out-right {
-  from { transform: translateX(0); }
-  to { transform: translateX(100%); }
-}
-@keyframes ui-sheet-in-left {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(0); }
-}
-@keyframes ui-sheet-out-left {
-  from { transform: translateX(0); }
-  to { transform: translateX(-100%); }
-}
-@keyframes ui-sheet-in-bottom {
-  from { transform: translateY(100%); }
-  to { transform: translateY(0); }
-}
-@keyframes ui-sheet-out-bottom {
-  from { transform: translateY(0); }
-  to { transform: translateY(100%); }
-}
 @keyframes ui-skeleton-shimmer {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
@@ -285,21 +245,21 @@
   -webkit-mask-image: linear-gradient(to right, transparent, black 12px, black calc(100% - 12px), transparent);
 }
 
-/* Hover-only utility guard for touch devices (vibedesign No.023) */
-@media (hover: hover) and (pointer: fine) {
-  .hover-surface:hover {
-    background-color: var(--panel-2);
-  }
-  .hover-border:hover {
-    border-color: var(--line-strong);
-  }
-}
-
 /* Mobile touch-target floor (≥ 40–44px on coarse pointers) */
 @media (pointer: coarse) {
   .touch-target {
     min-height: 44px;
     min-width: 44px;
+  }
+}
+
+/* Toast bottom offset lifts only when MobileBottomNav is present (< 1024px) */
+:root {
+  --toast-bottom-offset: max(16px, var(--safe-bottom));
+}
+@media (max-width: 1023px) {
+  body:has(.mobile-bottom-nav) {
+    --toast-bottom-offset: calc(var(--bottom-nav-h) + var(--safe-bottom) + 16px);
   }
 }
 
@@ -335,7 +295,6 @@
   aside,
   .mobile-topbar,
   .mobile-bottom-nav,
-  .topbar-actions,
   .no-print {
     display: none !important;
   }

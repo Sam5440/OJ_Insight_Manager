@@ -1,5 +1,6 @@
 import { type ReactNode } from 'react';
 import { Toast as BaseToast } from '@base-ui/react/toast';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { AlertTriangleIcon, CheckIcon, InfoIcon, XIcon } from './icons';
 
@@ -32,14 +33,15 @@ export function showToast(
 
 function ToastList() {
   const { toasts } = BaseToast.useToastManager<{ tone?: ToastTone }>();
+  const { t } = useI18n();
   return (
     <BaseToast.Portal>
       <BaseToast.Viewport
         className={cn(
           'fixed z-[var(--z-toast)] flex flex-col gap-2 outline-none pointer-events-none',
-          // Desktop bottom-right, Mobile above bottom nav bar (vibedesign No.026)
-          'bottom-4 right-4 w-[min(380px,calc(100vw-32px))]',
-          'max-md:bottom-[calc(var(--bottom-nav-h)+var(--safe-bottom)+16px)] max-md:left-4 max-md:right-4 max-md:w-auto',
+          // Respect MobileBottomNav (< 1024px) via CSS var; stays low on Admin/Share pages
+          'bottom-[var(--toast-bottom-offset)] right-[max(16px,var(--safe-right))] w-[min(380px,calc(100vw-32px))]',
+          'max-md:left-[max(16px,var(--safe-left))] max-md:w-auto',
         )}
       >
         {toasts.map((toast) => {
@@ -87,8 +89,8 @@ function ToastList() {
                 )}
               </BaseToast.Content>
               <BaseToast.Close
-                aria-label="Close notification"
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--radius-xs)] text-subtle hover:bg-secondary hover:text-foreground cursor-pointer transition-colors"
+                aria-label={t('common.close')}
+                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--radius-xs)] text-subtle hover:bg-secondary hover:text-foreground cursor-pointer transition-colors touch-target"
               >
                 <XIcon size={13} trigger="none" />
               </BaseToast.Close>

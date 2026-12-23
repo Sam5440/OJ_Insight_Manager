@@ -43,7 +43,7 @@ export const PasswordInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttribut
           data-kubai-trigger=""
           onClick={() => setShown((v) => !v)}
           aria-label={t(shown ? 'common.hidePassword' : 'common.showPassword')}
-          className="absolute right-1 inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-xs)] text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
+          className="absolute right-1 inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-xs)] text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors touch-target"
         >
           {shown ? <EyeOffIcon size={14} trigger="parent" /> : <EyeIcon size={14} trigger="parent" />}
         </button>

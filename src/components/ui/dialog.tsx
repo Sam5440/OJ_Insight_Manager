@@ -39,12 +39,12 @@ export function DialogContent({
           'data-[starting-style]:opacity-0 data-[ending-style]:opacity-0',
         )}
       />
-      <BaseDialog.Viewport className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center p-4 max-sm:items-end max-sm:p-0">
+      <BaseDialog.Viewport className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center p-4 pl-[max(16px,var(--safe-left))] pr-[max(16px,var(--safe-right))] max-sm:items-end max-sm:p-0">
         <BaseDialog.Popup
           className={cn(
-            'relative flex max-h-[calc(100dvh-32px)] w-full flex-col overflow-hidden',
+            'relative flex max-h-[calc(100dvh-24px)] w-full flex-col overflow-hidden',
             'rounded-[var(--radius-2xl)] border border-border bg-card text-card-foreground shadow-[var(--shadow)]',
-            'max-sm:max-h-[92dvh] max-sm:rounded-b-none max-sm:border-b-0',
+            'max-sm:w-full max-sm:max-w-none max-sm:max-h-[92dvh] max-sm:rounded-b-none max-sm:border-b-0 max-sm:pb-[var(--safe-bottom)]',
             'transition-[opacity,transform] duration-[var(--dur-base)] ease-[var(--ease-out)]',
             'data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.97] data-[starting-style]:translate-y-2',
             'data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.98] data-[ending-style]:ease-[var(--ease-in)]',
@@ -83,7 +83,7 @@ export function DialogHeader({
   return (
     <div
       className={cn(
-        'flex shrink-0 flex-col gap-1 p-4 pr-12 transition-[border-color] duration-[var(--dur-fast)]',
+        'flex shrink-0 flex-col gap-1 p-4 pr-14 transition-[border-color] duration-[var(--dur-fast)]',
         scrolled ? 'border-b border-border' : 'border-b border-transparent',
         className,
       )}

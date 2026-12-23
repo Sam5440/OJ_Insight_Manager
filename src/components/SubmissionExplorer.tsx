@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
   Card,
@@ -26,6 +26,7 @@ import { errText } from '@/lib/errors';
 import { preferredRecordUrl } from '@/lib/submissions';
 import { useI18n } from '@/lib/i18n';
 import { getPlatformName, PLATFORM_ORDER } from '@/lib/platforms';
+import { PageHeader } from './PageChrome';
 import ProgressRangeControls, { type TimeFilterControls } from './ProgressRangeControls';
 import { ProblemGroupCard, type TimelineItem } from './RecordsSurface';
 import type { Platform, ProblemSubmissionGroup, SubmissionCode, UserLite } from '@/types';
@@ -66,6 +67,9 @@ export default function SubmissionExplorer({
   const [codePageUrl, setCodePageUrl] = useState('');
   const [codeLoading, setCodeLoading] = useState(false);
   const [headerScrolled, setHeaderScrolled] = useState(false);
+  const codeAbortRef = useRef<AbortController | null>(null);
+  const attemptSeqRef = useRef<Record<string, number>>({});
+  const loadMoreSeqRef = useRef(0);
 
   useEffect(() => setSelectedUser(userId), [userId]);
 
@@ -105,16 +109,19 @@ export default function SubmissionExplorer({
     return () => { alive = false; };
   }, [selectedUser, platform, start, end, query, refreshKey]);
 
-  const userOptions = users.map((u) => ({
+  const userOptions = useMemo(() => users.map((u) => ({
     value: u.id,
     label: u.adminOnly ? `${u.name} (${t('common.adminOnly')})` : u.name,
-  }));
-  const platformOptions = [
+  })), [users, t]);
+  const platformOptions = useMemo(() => [
     { value: '', label: t('feed.allPlatforms') },
     ...PLATFORM_ORDER.map((p) => ({ value: p, label: getPlatformName(p, locale) })),
-  ];
+  ], [t, locale]);
 
   const openCode = async (platformId: Platform, submissionId: string, pageUrl: string) => {
+    codeAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    codeAbortRef.current = ctrl;
     setCodeOpen(true);
     setCode(null);
     setCodeError('');
@@ -122,11 +129,14 @@ export default function SubmissionExplorer({
     setCodeLoading(true);
     setHeaderScrolled(false);
     try {
-      setCode(await api.submissionCode(selectedUser, platformId, submissionId));
+      const res = await api.submissionCode(selectedUser, platformId, submissionId, ctrl.signal);
+      if (ctrl.signal.aborted) return;
+      setCode(res);
     } catch (e) {
+      if (ctrl.signal.aborted) return;
       setCodeError(errText(e));
     } finally {
-      setCodeLoading(false);
+      if (!ctrl.signal.aborted) setCodeLoading(false);
     }
   };
 
@@ -148,6 +158,8 @@ export default function SubmissionExplorer({
       setAttempts((curr) => ({ ...curr, [key]: group.submissions as TimelineItem[] }));
       return;
     }
+    const seq = (attemptSeqRef.current[key] || 0) + 1;
+    attemptSeqRef.current[key] = seq;
     setLoadingGroup(key);
     try {
       if (!group.platform) {
@@ -159,15 +171,20 @@ export default function SubmissionExplorer({
         limit: 5000,
         offset: 0,
       });
+      if (attemptSeqRef.current[key] !== seq) return;
       setAttempts((curr) => ({ ...curr, [key]: data.records || [] }));
     } catch (reason) {
+      if (attemptSeqRef.current[key] !== seq) return;
       setAttemptErrors((curr) => ({ ...curr, [key]: errText(reason) }));
     } finally {
-      setLoadingGroup((curr) => (curr === key ? null : curr));
+      if (attemptSeqRef.current[key] === seq) {
+        setLoadingGroup((curr) => (curr === key ? null : curr));
+      }
     }
   };
 
   const loadMore = async () => {
+    const seq = ++loadMoreSeqRef.current;
     setLoadingMore(true);
     try {
       const page = await api.userPlatforms(selectedUser, platform ? [platform as Platform] : [], start || null, end || null, {
@@ -176,33 +193,31 @@ export default function SubmissionExplorer({
         offset,
         q: query || undefined,
       });
+      if (loadMoreSeqRef.current !== seq) return;
       setGroups((curr) => [...curr, ...(page.problem_groups || [])]);
       setTotal(page.total || 0);
       setOffset((page.offset || offset) + (page.problem_groups?.length || 0));
     } catch (reason) {
+      if (loadMoreSeqRef.current !== seq) return;
       setError(errText(reason));
     } finally {
-      setLoadingMore(false);
+      if (loadMoreSeqRef.current === seq) setLoadingMore(false);
     }
   };
 
   return (
     <div className="flex flex-col gap-4 min-w-0">
-      <header className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
-        <div className="flex min-w-0 flex-col gap-1 sm:flex-1 sm:basis-[220px]">
-          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
-            {t('sub.eyebrow')}
-          </span>
-          <h1 className="text-2xl font-bold leading-tight text-foreground">{t('sub.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('sub.desc')}</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="default" size="sm" loading={loading} onClick={() => setRefreshKey((v) => v + 1)}>
+      <PageHeader
+        eyebrow={t('sub.eyebrow')}
+        title={t('sub.title')}
+        description={t('sub.desc')}
+        actions={
+          <Button variant="outline" size="sm" loading={loading} onClick={() => setRefreshKey((v) => v + 1)}>
             <RefreshIcon size={14} trigger="parent" />
             <span>{t('common.refresh')}</span>
           </Button>
-        </div>
-      </header>
+        }
+      />
 
       <Card>
         <ProgressRangeControls {...time} onInvalid={(msg) => showToast(msg, { tone: 'warning' })} />
@@ -216,7 +231,7 @@ export default function SubmissionExplorer({
           <Field label={t('sub.filterPlatform')}>
             <Select ariaLabel={t('sub.filterPlatform')} value={platform} onValueChange={setPlatform} options={platformOptions} />
           </Field>
-          <Field label={t('sub.searchLabel')} className={users.length > 1 ? '' : 'sm:col-span-2'}>
+          <Field label={t('sub.searchLabel')} className={users.length > 1 ? 'sm:col-span-2 lg:col-span-1' : 'sm:col-span-1 lg:col-span-2'}>
             <div className="relative flex items-center">
               <SearchIcon size={14} className="pointer-events-none absolute left-3 text-subtle" trigger="none" />
               <Input
@@ -231,7 +246,7 @@ export default function SubmissionExplorer({
 
         {error && <InlineNotice tone="error">{error}</InlineNotice>}
 
-        <div className="flex items-center justify-between text-xs text-subtle">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-subtle">
           <span className="font-mono tabular-nums">
             {loading ? t('common.loading') : t('sub.foundCount', { n: formatNumber(total) })}
           </span>
@@ -267,8 +282,8 @@ export default function SubmissionExplorer({
                 ) : null;
                 if (!canFetchCode || !platformId) return openSubmission;
                 return (
-                  <span className="flex items-center gap-1">
-                    <Button variant="ghost" size="xs" onClick={() => void openCode(platformId, String(row.submission_id), pageUrl)}>
+                  <span className="flex flex-wrap items-center gap-1">
+                    <Button variant="ghost" size="xs" className="touch-target" onClick={() => void openCode(platformId, String(row.submission_id), pageUrl)}>
                       <CodeIcon size={13} trigger="parent" />
                       <span>{t('sub.viewCode')}</span>
                     </Button>
@@ -303,7 +318,16 @@ export default function SubmissionExplorer({
       </Card>
 
       {/* Accessible Base UI Dialog for Source Code Viewer */}
-      <Dialog open={codeOpen} onOpenChange={(next) => { setCodeOpen(next); if (!next) { setCode(null); setCodeError(''); setCodePageUrl(''); } }}>
+      <Dialog open={codeOpen} onOpenChange={(next) => {
+        setCodeOpen(next);
+        if (!next) {
+          codeAbortRef.current?.abort();
+          setCode(null);
+          setCodeError('');
+          setCodePageUrl('');
+          setCodeLoading(false);
+        }
+      }}>
         <DialogContent size="lg">
           <DialogHeader scrolled={headerScrolled}>
             <span className="font-mono text-[0.6875rem] uppercase tracking-wider text-subtle">

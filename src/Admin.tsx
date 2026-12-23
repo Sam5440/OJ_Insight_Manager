@@ -42,11 +42,13 @@ import {
   UsersRoundIcon,
 } from '@/components/ui';
 import MonitorBoard from './components/MonitorBoard';
+import { PlatformDot } from './components/AnalyticsPrimitives';
+import { PageHeader, ThemeLangControls } from './components/PageChrome';
 import { BrandMark } from './components/Sidebar';
 import { adminApi, api } from './lib/api';
 import { errText } from './lib/errors';
 import { LanguageSwitcher, useI18n } from './lib/i18n';
-import { getPlatformHint, getPlatformName, getPlatformSecretHint, PLATFORM_META, PLATFORM_ORDER } from './lib/platforms';
+import { getPlatformHint, getPlatformName, getPlatformSecretHint, PLATFORM_ORDER } from './lib/platforms';
 import { getPeriodLabel, PERIODS } from './lib/range';
 import { ThemeSwitcher, useTheme } from './lib/theme';
 import { cn } from './lib/utils';
@@ -245,34 +247,32 @@ function Panel({
   useEffect(() => { void reload(); }, [reload]);
 
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-[1440px] flex-col gap-6 p-4 sm:p-6">
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
-        <div className="flex flex-col gap-1">
-          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
-            {t('admin.eyebrow')}
-          </span>
-          <h1 className="text-2xl font-bold leading-tight text-foreground">{t('admin.title')}</h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <LanguageSwitcher compact />
-          <ThemeSwitcher theme={theme} onChange={onChangeTheme} compact />
-          <Button variant="outline" size="sm" nativeButton={false} render={<a href="#/" />}>
-            <ArrowLeftIcon size={14} trigger="parent" />
-            <span>{t('admin.backApp')}</span>
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={async () => {
-              await adminApi.logout().catch(() => {});
-              onLogout();
-            }}
-          >
-            <LogOutIcon size={14} trigger="parent" />
-            <span>{t('admin.logout')}</span>
-          </Button>
-        </div>
-      </header>
+    <div className="mx-auto flex min-h-dvh w-full max-w-[1440px] flex-col gap-5 p-4 pl-[max(16px,var(--safe-left))] pr-[max(16px,var(--safe-right))] pt-[max(16px,var(--safe-top))] pb-[max(24px,var(--safe-bottom))] sm:gap-6 sm:p-6">
+      <PageHeader
+        className="border-b border-border pb-4"
+        eyebrow={t('admin.eyebrow')}
+        title={t('admin.title')}
+        actions={
+          <>
+            <ThemeLangControls theme={theme} onChangeTheme={onChangeTheme} compact />
+            <Button variant="outline" size="sm" nativeButton={false} render={<a href="#/" />}>
+              <ArrowLeftIcon size={14} trigger="parent" />
+              <span>{t('admin.backApp')}</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={async () => {
+                await adminApi.logout().catch(() => {});
+                onLogout();
+              }}
+            >
+              <LogOutIcon size={14} trigger="parent" />
+              <span>{t('admin.logout')}</span>
+            </Button>
+          </>
+        }
+      />
 
       <Tabs value={tab} onValueChange={(v) => switchTab(v as Tab)}>
         <TabsList>
@@ -298,22 +298,26 @@ function Panel({
           </TabsTrigger>
         </TabsList>
 
-        {error && <InlineNotice tone="error">{error}</InlineNotice>}
+        {error && (
+          <InlineNotice tone="error" action={<Button variant="outline" size="xs" onClick={() => void reload()}>{t('common.retry')}</Button>}>
+            {error}
+          </InlineNotice>
+        )}
 
         <TabsContent value="users">
-          {overview ? <UsersTab overview={overview} reload={reload} /> : <Skeleton className="h-96 w-full" />}
+          {overview ? <UsersTab overview={overview} reload={reload} /> : error ? null : <Skeleton className="h-96 w-full" />}
         </TabsContent>
         <TabsContent value="groups">
-          {overview ? <GroupsTab overview={overview} reload={reload} /> : <Skeleton className="h-64 w-full" />}
+          {overview ? <GroupsTab overview={overview} reload={reload} /> : error ? null : <Skeleton className="h-64 w-full" />}
         </TabsContent>
         <TabsContent value="schedule">
-          {overview ? <ScheduleTab settings={overview.settings} clist={overview.clist} reload={reload} onGoMonitor={() => switchTab('monitor')} /> : <Skeleton className="h-80 w-full" />}
+          {overview ? <ScheduleTab settings={overview.settings} clist={overview.clist} reload={reload} onGoMonitor={() => switchTab('monitor')} /> : error ? null : <Skeleton className="h-80 w-full" />}
         </TabsContent>
         <TabsContent value="monitor">
           <MonitorBoard />
         </TabsContent>
         <TabsContent value="security">
-          {overview ? <SecurityTab overview={overview} username={overview.username} onLogout={onLogout} reload={reload} /> : <Skeleton className="h-80 w-full" />}
+          {overview ? <SecurityTab overview={overview} username={overview.username} onLogout={onLogout} reload={reload} onChangeTheme={onChangeTheme} /> : error ? null : <Skeleton className="h-80 w-full" />}
         </TabsContent>
       </Tabs>
 
@@ -543,8 +547,10 @@ function UserEditor({
     setSaving(true);
     try {
       if (profileDirty) await adminApi.upsertUser(user.id, name.trim(), groupId || null, adminOnly);
-      for (const p of dirtyPlatforms) {
-        await adminApi.saveAccount(user.id, p, bindings[p].account, bindings[p].secret);
+      if (dirtyPlatforms.length) {
+        await Promise.all(
+          dirtyPlatforms.map((p) => adminApi.saveAccount(user.id, p, bindings[p].account, bindings[p].secret)),
+        );
       }
       syncJsonFromBindings(bindings);
       showToast(t('common.saved'), { tone: 'success' });
@@ -649,7 +655,20 @@ function UserEditor({
             <RefreshIcon size={14} trigger="parent" />
             <span>{t('admin.users.syncNow')}</span>
           </Button>
-          <Button variant="outline" size="sm" disabled={syncing} onClick={() => void doSync(true)}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={syncing}
+            onClick={async () => {
+              const ok = await confirm({
+                title: t('data.rebuildConfirmTitle', { platform: user.name }),
+                description: t('data.rebuildConfirmDesc'),
+                confirmLabel: t('data.fullRebuild'),
+                destructive: true,
+              });
+              if (ok) void doSync(true);
+            }}
+          >
             {t('data.fullRebuild')}
           </Button>
         </div>
@@ -661,12 +680,13 @@ function UserEditor({
         </Field>
         <Field label={t('cmp.groupFilter')}>
           <Select
+            ariaLabel={t('cmp.groupFilter')}
             value={groupId}
             onValueChange={setGroupId}
             options={[{ value: '', label: t('common.ungrouped') }, ...overview.groups.map((g) => ({ value: g.id, label: g.name }))]}
           />
         </Field>
-        <div className="flex h-9 items-center">
+        <div className="flex h-9 items-center sm:col-span-2 lg:col-span-1">
           <Checkbox checked={adminOnly} onCheckedChange={setAdminOnly} label={t('admin.users.adminOnlyLabel')} />
         </div>
       </div>
@@ -674,27 +694,38 @@ function UserEditor({
       <div className="flex flex-col divide-y divide-border-soft">
         {PLATFORM_ORDER.map((p) => {
           const dirty = isDirty(p);
+          const needsSecret = p === 'qoj';
           return (
-            <div key={p} className={cn('grid grid-cols-1 gap-2 py-3 md:grid-cols-[140px_minmax(0,1fr)_minmax(0,1fr)_auto] md:items-center', dirty && 'bg-[var(--warn-bg)]/40 -mx-2 px-2 rounded-[var(--radius-sm)]')}>
+            <div
+              key={p}
+              className={cn(
+                'grid grid-cols-1 gap-2 py-3 md:items-center',
+                needsSecret
+                  ? 'md:grid-cols-[132px_minmax(0,1fr)_minmax(0,1fr)_auto]'
+                  : 'md:grid-cols-[132px_minmax(0,1fr)_auto]',
+                dirty && 'bg-[var(--warn-bg)]/40 -mx-2 px-2 rounded-[var(--radius-sm)]',
+              )}
+            >
               <span className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
-                <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />
+                <PlatformDot platform={p} />
                 <span>{getPlatformName(p, locale)}</span>
               </span>
               <Input
                 value={bindings[p].account}
                 placeholder={getPlatformHint(p, locale)}
                 aria-label={`${getPlatformName(p, locale)} account`}
-                onChange={(e) => setBindings({ ...bindings, [p]: { ...bindings[p], account: e.target.value } })}
+                onChange={(e) => setBindings((prev) => ({ ...prev, [p]: { ...prev[p], account: e.target.value } }))}
                 onKeyDown={(e) => { if (e.key === 'Enter') void saveBinding(p); }}
               />
-              {p === 'qoj' ? (
+              {needsSecret && (
                 <PasswordInput
                   value={bindings[p].secret}
                   placeholder={getPlatformSecretHint(p, locale)}
                   aria-label="QOJ Cookie"
-                  onChange={(e) => setBindings({ ...bindings, [p]: { ...bindings[p], secret: e.target.value } })}
+                  onChange={(e) => setBindings((prev) => ({ ...prev, [p]: { ...prev[p], secret: e.target.value } }))}
+                  onKeyDown={(e) => { if (e.key === 'Enter') void saveBinding(p); }}
                 />
-              ) : <div className="hidden md:block" />}
+              )}
               <Button variant={dirty ? 'default' : 'ghost'} size="xs" onClick={() => void saveBinding(p)}>
                 {t('common.save')}
               </Button>
@@ -775,8 +806,8 @@ function GroupsTab({ overview, reload }: { overview: AdminOverview; reload: () =
       <CardHeader>
         <CardTitleGroup eyebrow="GROUPS" title={t('admin.tab.groups')} />
       </CardHeader>
-      <form onSubmit={add} className="flex max-w-md items-center gap-2">
-        <Input placeholder={t('admin.groups.namePlaceholder')} value={name} onChange={(e) => setName(e.target.value)} />
+      <form onSubmit={add} className="flex flex-wrap max-w-md items-center gap-2">
+        <Input className="min-w-[160px] flex-1" placeholder={t('admin.groups.namePlaceholder')} value={name} onChange={(e) => setName(e.target.value)} />
         <Button type="submit" variant="default" size="sm" loading={busy} disabled={!name.trim()}>
           <PlusIcon size={14} trigger="parent" />
           <span>{t('admin.groups.new')}</span>
@@ -785,23 +816,28 @@ function GroupsTab({ overview, reload }: { overview: AdminOverview; reload: () =
       <div className="flex flex-col divide-y divide-border-soft">
         {overview.groups.map((g) => {
           const count = overview.users.filter((u) => u.groupId === g.id).length;
+          const draft = edits[g.id] ?? g.name;
+          const trimmed = draft.trim();
+          const dirty = trimmed !== g.name;
           return (
             <div key={g.id} className="flex flex-wrap items-center gap-3 py-3">
               <Input
-                value={edits[g.id] ?? g.name}
-                onChange={(e) => setEdits({ ...edits, [g.id]: e.target.value })}
-                className="max-w-xs"
+                value={draft}
+                onChange={(e) => setEdits((prev) => ({ ...prev, [g.id]: e.target.value }))}
+                className="min-w-[160px] flex-1 sm:max-w-xs"
               />
               <Badge variant="neutral" className="font-mono tabular-nums">
                 {count} {t('common.usersUnit')}
               </Badge>
               <div className="ml-auto flex gap-2">
                 <Button
-                  variant="secondary"
+                  variant={dirty ? 'default' : 'secondary'}
                   size="xs"
+                  disabled={!dirty || !trimmed}
                   onClick={async () => {
                     try {
-                      await adminApi.upsertGroup(g.id, (edits[g.id] ?? g.name).trim());
+                      await adminApi.upsertGroup(g.id, trimmed);
+                      setEdits((prev) => { const next = { ...prev }; delete next[g.id]; return next; });
                       showToast(t('common.saved'), { tone: 'success' });
                       await reload();
                     } catch (err) {
@@ -941,9 +977,14 @@ function ScheduleTab({
 
   useEffect(() => {
     void pollHealth();
+  }, [pollHealth]);
+
+  // Poll health only when a bulk sync is actually in progress
+  useEffect(() => {
+    if (syncAllRemaining <= 0) return;
     const timer = setInterval(() => void pollHealth(), 3000);
     return () => clearInterval(timer);
-  }, [pollHealth]);
+  }, [syncAllRemaining, pollHealth]);
 
   // 补全队列运行时定期刷新状态（仅在当前标签页可见时轮询）
   useEffect(() => {
@@ -1165,13 +1206,13 @@ function ScheduleTab({
                 className={hasOv ? 'border-dashed' : undefined}
                 onClick={() => setOvPlatform(p)}
               >
-                <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />
+                <PlatformDot platform={p} />
                 <span>{getPlatformName(p, locale)}</span>
               </Button>
             );
           })}
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
           <Field label={t('admin.schedule.proxyMode')}>
             <Select
               value={activeMode}
@@ -1484,11 +1525,13 @@ function SecurityTab({
   username,
   onLogout,
   reload,
+  onChangeTheme,
 }: {
   overview: AdminOverview;
   username: string;
   onLogout: () => void;
   reload: () => Promise<void>;
+  onChangeTheme: (next: ThemeName) => void;
 }) {
   const { t } = useI18n();
   const [oldPassword, setOld] = useState('');
@@ -1516,8 +1559,7 @@ function SecurityTab({
   const saveTheme = async (next: ThemeName) => {
     setThemeVal(next);
     setThemeMsg(null);
-    document.documentElement.dataset.theme = next;
-    document.documentElement.classList.toggle('dark', next === 'dark');
+    onChangeTheme(next);
     try {
       await adminApi.saveSettings({ theme: next });
       setThemeMsg({ text: t('common.saved'), ok: true });
@@ -1584,16 +1626,20 @@ function BackupPanel() {
   const { t, locale } = useI18n();
   const confirm = useConfirm();
   const [backups, setBackups] = useState<BackupInfo[] | null>(null);
+  const [loadError, setLoadError] = useState('');
   const [max, setMax] = useState(20);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
+      setLoadError('');
       const r = await adminApi.listBackups();
       setBackups(r.backups);
       setMax(r.max);
     } catch (e) {
-      showToast(errText(e), { tone: 'error' });
+      const msg = errText(e);
+      setLoadError(msg);
+      showToast(msg, { tone: 'error' });
     }
   }, []);
 
@@ -1633,16 +1679,21 @@ function BackupPanel() {
         </div>
       </CardHeader>
 
+      {loadError && (
+        <InlineNotice tone="error" action={<Button variant="outline" size="xs" onClick={() => void load()}>{t('common.retry')}</Button>}>
+          {loadError}
+        </InlineNotice>
+      )}
       {!backups ? (
-        <Skeleton className="h-24 w-full" />
+        loadError ? null : <Skeleton className="h-24 w-full" />
       ) : !backups.length ? (
         <EmptyState icon="database" size="sm" title={t('common.noData')} />
       ) : (
         <div className="flex flex-col divide-y divide-border-soft">
           {backups.map((b) => (
-            <div key={b.name} className="flex flex-wrap items-center gap-3 py-2 text-xs">
-              <ArchiveIcon size={13} trigger="none" className="text-subtle" />
-              <code className="min-w-0 flex-1 truncate font-mono text-foreground">{b.name}</code>
+            <div key={b.name} className="flex flex-wrap items-center gap-2 sm:gap-3 py-2.5 text-xs">
+              <ArchiveIcon size={13} trigger="none" className="shrink-0 text-subtle" />
+              <code className="min-w-0 flex-1 basis-[180px] truncate font-mono text-foreground">{b.name}</code>
               <span className="font-mono text-subtle tabular-nums">
                 {fmtSize(b.size)} · {b.createdAt ? new Date(b.createdAt * 1000).toLocaleString(locale, { hour12: false }) : ''}
               </span>
@@ -1687,6 +1738,7 @@ function BackupPanel() {
                   if (!ok) return;
                   try {
                     await adminApi.deleteBackup(b.name);
+                    showToast(t('common.saved'), { tone: 'success' });
                     await load();
                   } catch (e) {
                     showToast(errText(e), { tone: 'error' });
@@ -1707,6 +1759,7 @@ function SharePanel({ overview }: { overview: AdminOverview }) {
   const { t, locale } = useI18n();
   const confirm = useConfirm();
   const [shares, setShares] = useState<ShareInfo[] | null>(null);
+  const [loadError, setLoadError] = useState('');
   const [scope, setScope] = useState<'user' | 'group'>('user');
   const [targetId, setTargetId] = useState('');
   const [expiresDays, setExpiresDays] = useState('30');
@@ -1714,8 +1767,14 @@ function SharePanel({ overview }: { overview: AdminOverview }) {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    try { setShares(await adminApi.listShares()); }
-    catch (e) { showToast(errText(e), { tone: 'error' }); }
+    try {
+      setLoadError('');
+      setShares(await adminApi.listShares());
+    } catch (e) {
+      const msg = errText(e);
+      setLoadError(msg);
+      showToast(msg, { tone: 'error' });
+    }
   }, []);
 
   useEffect(() => { void load(); }, [load]);
@@ -1753,7 +1812,7 @@ function SharePanel({ overview }: { overview: AdminOverview }) {
         <CardTitleGroup eyebrow="PUBLIC SHARES" title={t('admin.security.shareTitle')} />
       </CardHeader>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 items-end">
+      <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 items-end">
         <Field label={t('admin.security.shareScope')}>
           <Select
             value={scope}
@@ -1785,28 +1844,33 @@ function SharePanel({ overview }: { overview: AdminOverview }) {
         <Field label={t('admin.security.shareNote')}>
           <Input value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>
-        <Button variant="default" size="md" loading={busy} disabled={!targetId} onClick={() => void create()}>
+        <Button variant="default" size="md" loading={busy} disabled={!targetId} onClick={() => void create()} className="sm:col-span-2 md:col-span-2 lg:col-span-1">
           <PlusIcon size={14} trigger="parent" />
           <span>{t('admin.security.shareCreate')}</span>
         </Button>
       </div>
 
+      {loadError && (
+        <InlineNotice tone="error" action={<Button variant="outline" size="xs" onClick={() => void load()}>{t('common.retry')}</Button>}>
+          {loadError}
+        </InlineNotice>
+      )}
       {!shares ? (
-        <Skeleton className="h-24 w-full" />
+        loadError ? null : <Skeleton className="h-24 w-full" />
       ) : !shares.length ? (
         <EmptyState icon="inbox" size="sm" title={t('common.noData')} />
       ) : (
         <div className="flex flex-col divide-y divide-border-soft">
           {shares.map((s) => (
-            <div key={s.token} className="flex flex-wrap items-center gap-3 py-2 text-xs">
-              <Link2Icon size={13} trigger="none" className="text-subtle" />
+            <div key={s.token} className="flex flex-wrap items-center gap-2 sm:gap-3 py-2.5 text-xs">
+              <Link2Icon size={13} trigger="none" className="shrink-0 text-subtle" />
               <strong className="font-semibold text-foreground">{nameOf(s)}</strong>
               <Badge variant="neutral">{s.scope}</Badge>
               <span className="font-mono text-subtle">
                 {s.expires_at ? new Date(s.expires_at * 1000).toLocaleDateString(locale) : '∞'}
                 {s.note ? ` · ${s.note}` : ''}
               </span>
-              <code className="min-w-0 flex-1 truncate font-mono text-[0.6875rem] text-subtle">{linkOf(s)}</code>
+              <code className="min-w-0 flex-1 basis-[180px] truncate font-mono text-[0.6875rem] text-subtle">{linkOf(s)}</code>
               <Button
                 variant="secondary"
                 size="xs"
@@ -1833,6 +1897,7 @@ function SharePanel({ overview }: { overview: AdminOverview }) {
                   if (!ok) return;
                   try {
                     await adminApi.deleteShare(s.token);
+                    showToast(t('common.saved'), { tone: 'success' });
                     await load();
                   } catch (e) {
                     showToast(errText(e), { tone: 'error' });

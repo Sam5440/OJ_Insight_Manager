@@ -46,18 +46,19 @@ import {
   CountValue,
   DifficultyDistribution,
   LeaderboardList,
+  PlatformDot,
   PlatformSummaryList,
   UserChip,
   countCellValue,
   useCountMode,
 } from './components/AnalyticsPrimitives';
-import { PlatformBadge, ProblemTitle } from './components/SubmissionPrimitives';
+import { PageHeader, RecordListRow, ThemeLangControls } from './components/PageChrome';
 import { adminApi, api, isTauri } from './lib/api';
 import { exportHeatmap, exportSubmissionsCsv } from './lib/export';
 import { errText } from './lib/errors';
 import { preferredRecordUrl } from './lib/submissions';
 import { today } from './lib/date';
-import { LanguageSwitcher, useI18n } from './lib/i18n';
+import { useI18n } from './lib/i18n';
 import {
   customDays,
   insightPresets,
@@ -80,7 +81,7 @@ import {
   PLATFORM_ORDER,
   ratingTone,
 } from './lib/platforms';
-import { ThemeSwitcher, useTheme } from './lib/theme';
+import { useTheme } from './lib/theme';
 import { cn } from './lib/utils';
 import type {
   CardPeriod,
@@ -206,11 +207,14 @@ export default function App() {
   const [syncProgress, setSyncProgress] = useState<{ done: number; total: number; added: number; failed: number } | null>(null);
   const [dayDetail, setDayDetail] = useState<DayDetail | null>(null);
   const [dayLoading, setDayLoading] = useState(false);
+  const [dayError, setDayError] = useState<string | null>(null);
   const [navOpen, setNavOpen] = useState(false);
   const [isAdmin, setIsAdmin] = useState(isTauri);
+  const [adminChecked, setAdminChecked] = useState(isTauri);
   const [page, setPage] = useState<Page>(pageFromHash);
   const [theme, setTheme] = useTheme();
   const snapSeq = useRef(0);
+  const statusSeq = useRef(0);
   const bootHasTimeQuery = useMemo(() => {
     const q = hashParts().query;
     return !!PERIODS.find((p) => p.value === q.get('period')) || !!rangeFromQuery(q);
@@ -256,8 +260,11 @@ export default function App() {
 
   // Single centralized admin check
   useEffect(() => {
-    if (isTauri) { setIsAdmin(true); return; }
-    api.verifyAdmin().then((r) => setIsAdmin(r.admin)).catch(() => setIsAdmin(false));
+    if (isTauri) { setIsAdmin(true); setAdminChecked(true); return; }
+    api.verifyAdmin()
+      .then((r) => setIsAdmin(r.admin))
+      .catch(() => setIsAdmin(false))
+      .finally(() => setAdminChecked(true));
   }, []);
 
   useEffect(() => {
@@ -292,7 +299,7 @@ export default function App() {
     }).catch(() => { /* ignore */ });
   }, [bootHasTimeQuery]);
 
-  useEffect(() => { setDayDetail(null); }, [page, currentUserId]);
+  useEffect(() => { setDayDetail(null); setDayError(null); }, [page, currentUserId]);
 
   useEffect(() => {
     if (isStandaloneHash(window.location.hash)) return;
@@ -300,15 +307,17 @@ export default function App() {
     replaceHash(want);
   }, [page, hashQuery]);
 
-  const currentUser = users.find((u) => u.id === currentUserId) || null;
+  const currentUser = useMemo(() => users.find((u) => u.id === currentUserId) || null, [users, currentUserId]);
   const selectedPlatform: Platform | null = PLATFORM_ORDER.includes(page as Platform) ? (page as Platform) : null;
+  const pageNeedsSnapshot = page === 'overview' || selectedPlatform !== null;
+  const pageNeedsStatuses = pageNeedsSnapshot || page === 'data' || page === 'settings' || page === 'export';
 
-  const changePage = (p: Page) => {
+  const changePage = useCallback((p: Page) => {
     setPage(p);
     const want = `${hashFromPage(p)}?${hashQuery}`;
     if (window.location.hash !== want) window.location.hash = want;
     setNavOpen(false);
-  };
+  }, [hashQuery]);
   const accountMap = useMemo(() => {
     const map: Record<string, string> = {};
     for (const s of statuses) map[s.platform] = s.account;
@@ -332,31 +341,49 @@ export default function App() {
     }).catch((e) => notify(errText(e), 'error'));
   }, [notify]);
 
-  useEffect(() => { loadUsers(); }, [loadUsers, isAdmin]);
+  useEffect(() => {
+    if (!adminChecked) return;
+    loadUsers();
+  }, [loadUsers, adminChecked, isAdmin]);
   useEffect(() => { if (currentUserId) localStorage.setItem('oj_current_user', currentUserId); }, [currentUserId]);
 
   const loadStatuses = useCallback(async () => {
-    if (!currentUserId) return;
-    try { setStatuses(await api.getStatuses(currentUserId)); }
-    catch (e) { notify(errText(e), 'error'); }
+    if (!currentUserId) return false;
+    const seq = ++statusSeq.current;
+    try {
+      const next = await api.getStatuses(currentUserId);
+      if (seq === statusSeq.current) setStatuses(next);
+      return true;
+    } catch (e) {
+      if (seq === statusSeq.current) notify(errText(e), 'error');
+      return false;
+    }
   }, [currentUserId, notify]);
 
   const loadSnapshot = useCallback(async () => {
-    if (!currentUserId) return;
+    if (!currentUserId) return false;
     const seq = ++snapSeq.current;
     setLoading(true);
     try {
       const data = await api.snapshot(currentUserId, selectedPlatform, range.start, range.end, metric);
       if (seq === snapSeq.current) setSnapshot(data);
+      return true;
     } catch (e) {
       if (seq === snapSeq.current) notify(errText(e), 'error');
+      return false;
     } finally {
       if (seq === snapSeq.current) setLoading(false);
     }
   }, [currentUserId, selectedPlatform, range.start, range.end, metric, notify]);
 
-  useEffect(() => { void loadStatuses(); }, [loadStatuses]);
-  useEffect(() => { void loadSnapshot(); }, [loadSnapshot]);
+  useEffect(() => {
+    if (!pageNeedsStatuses) return;
+    void loadStatuses();
+  }, [loadStatuses, pageNeedsStatuses]);
+  useEffect(() => {
+    if (!pageNeedsSnapshot) return;
+    void loadSnapshot();
+  }, [loadSnapshot, pageNeedsSnapshot]);
 
   const syncOne = async (platform: Platform, full = false) => {
     if (!currentUserId) return;
@@ -411,11 +438,15 @@ export default function App() {
   const openDay = async (day: string) => {
     if (!currentUserId) return;
     setDayLoading(true);
+    setDayError(null);
     setDayDetail({ day, items: [], aggregates: [] });
     try {
       setDayDetail(await api.dayDetail(day, currentUserId, selectedPlatform));
     } catch (e) {
-      notify(errText(e), 'error');
+      const msg = errText(e);
+      setDayError(msg);
+      setDayDetail(null);
+      notify(msg, 'error');
     } finally {
       setDayLoading(false);
     }
@@ -443,21 +474,25 @@ export default function App() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Enhanced mobile sticky header: menu + current page title + lang & theme */}
-        <header className="mobile-topbar sticky top-0 z-[var(--z-topbar)] flex h-14 items-center justify-between gap-2 border-b border-border bg-background/90 px-4 pt-[var(--safe-top)] backdrop-blur-md lg:hidden">
+        <header className="mobile-topbar sticky top-0 z-[var(--z-topbar)] flex min-h-[calc(var(--topbar-mobile-h)+var(--safe-top))] items-center justify-between gap-2 border-b border-border bg-background/92 px-3 pl-[max(12px,var(--safe-left))] pr-[max(12px,var(--safe-right))] pt-[var(--safe-top)] backdrop-blur-md lg:hidden">
           <div className="flex min-w-0 items-center gap-2">
             <Button variant="ghost" size="icon-sm" onClick={() => setNavOpen(true)} aria-label={t('common.openNav')}>
               <MenuIcon size={18} trigger="parent" />
             </Button>
             <strong className="truncate text-sm font-semibold text-foreground">{pageTitle}</strong>
+            {currentUser && (page === 'overview' || selectedPlatform !== null || page === 'report' || page === 'export') && (
+              <UserChip id={currentUser.id} className="hidden min-[420px]:inline-flex max-w-[96px] shrink-0">
+                {currentUser.name}
+              </UserChip>
+            )}
           </div>
-          <div className="flex items-center gap-2">
-            <LanguageSwitcher compact />
-            <ThemeSwitcher theme={theme} onChange={setTheme} compact />
-          </div>
+          <ThemeLangControls theme={theme} onChangeTheme={setTheme} compact />
         </header>
 
-        <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-6 p-4 pb-[calc(var(--bottom-nav-h)+var(--safe-bottom)+32px)] lg:p-6 lg:pb-12 min-w-0">
-          {!isAdmin && (page === 'export' || page === 'data' || page === 'settings' || page === 'report') ? (
+        <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-5 p-4 pl-[max(16px,var(--safe-left))] pr-[max(16px,var(--safe-right))] pb-[calc(var(--bottom-nav-h)+var(--safe-bottom)+32px)] lg:gap-6 lg:p-6 lg:pb-12 min-w-0">
+          {!adminChecked && (page === 'export' || page === 'data' || page === 'settings' || page === 'report') ? (
+            <Skeleton className="h-64 w-full rounded-[var(--radius-lg)]" />
+          ) : !isAdmin && (page === 'export' || page === 'data' || page === 'settings' || page === 'report') ? (
             <AdminRequired />
           ) : page === 'insights' ? (
             <InsightsPage groups={groups} users={users} isAdmin={isAdmin} time={timeControls} />
@@ -479,7 +514,10 @@ export default function App() {
               syncing={syncing}
               onSync={syncOne}
               onSyncAll={syncAll}
-              onReload={async () => { await Promise.all([loadSnapshot(), loadStatuses()]); }}
+              onReload={async () => {
+                const [ok1, ok2] = await Promise.all([loadSnapshot(), loadStatuses()]);
+                return ok1 && ok2;
+              }}
               notify={notify}
             />
           ) : page === 'export' ? (
@@ -506,8 +544,13 @@ export default function App() {
         </main>
       </div>
 
-      <MobileBottomNav page={page} onChange={changePage} />
-      <DayDrawer detail={dayDetail} loading={dayLoading} onClose={() => setDayDetail(null)} />
+      <MobileBottomNav page={page} onChange={changePage} activeLabel={pageTitle} />
+      <DayDrawer
+        detail={dayDetail}
+        loading={dayLoading}
+        error={dayError}
+        onClose={() => { setDayDetail(null); setDayError(null); }}
+      />
     </div>
   );
 }
@@ -681,34 +724,39 @@ function InsightsPage({ groups, users, isAdmin, time }: { groups: GroupInfo[]; u
   };
 
   const statsRange = cards?.ranges.cur ?? null;
-  const mainTotal = shownCards
-    ? shownCards.cards.reduce((sum, c) => sum + PLATFORM_ORDER.reduce((acc, p) => acc + countCellValue(c.cells[p], mode, 'cur'), 0), 0)
-    : 0;
-  const subTotal = shownCards && mode === 'both' ? shownCards.cards.reduce((sum, c) => sum + c.totalCur, 0) : undefined;
-  const activeUsers = shownCards ? shownCards.cards.filter((c) => PLATFORM_ORDER.some((p) => (c.cells[p]?.cur ?? 0) > 0)).length : 0;
-  const dayCount = statsRange ? customDays(statsRange[0], statsRange[1]) : null;
+  const { mainTotal, subTotal, activeUsers, dayCount } = useMemo(() => {
+    const main = shownCards
+      ? shownCards.cards.reduce((sum, c) => sum + PLATFORM_ORDER.reduce((acc, p) => acc + countCellValue(c.cells[p], mode, 'cur'), 0), 0)
+      : 0;
+    const sub = shownCards && mode === 'both' ? shownCards.cards.reduce((sum, c) => sum + c.totalCur, 0) : undefined;
+    const active = shownCards ? shownCards.cards.filter((c) => PLATFORM_ORDER.some((p) => (c.cells[p]?.cur ?? 0) > 0)).length : 0;
+    const dc = statsRange ? customDays(statsRange[0], statsRange[1]) : null;
+    return { mainTotal: main, subTotal: sub, activeUsers: active, dayCount: dc };
+  }, [shownCards, mode, statsRange]);
   const savedHit = savedRanges.find((r) => r.start_day === rangeSel.start && r.end_day === rangeSel.end)?.id || '';
 
   return (
     <div className="flex flex-col gap-4 min-w-0">
-      <header className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
-        <div className="flex min-w-0 flex-col gap-1 sm:flex-1 sm:basis-[220px]">
-          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
-            {t('insights.eyebrow')}
-          </span>
-          <h1 className="text-2xl font-bold leading-tight text-foreground">{t('insights.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('insights.desc')}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {!isTauri && <CountModeSwitch mode={mode} onChange={setMode} compact />}
-          <Button variant="default" size="sm" loading={loading} onClick={() => setRefreshKey((v) => v + 1)}>
-            <RefreshIcon size={14} trigger="parent" />
-            <span>{t('insights.refreshAll')}</span>
-          </Button>
-        </div>
-      </header>
+      <PageHeader
+        eyebrow={t('insights.eyebrow')}
+        title={t('insights.title')}
+        description={t('insights.desc')}
+        actions={
+          <>
+            {!isTauri && <CountModeSwitch mode={mode} onChange={setMode} compact />}
+            <Button variant="outline" size="sm" loading={loading} onClick={() => setRefreshKey((v) => v + 1)}>
+              <RefreshIcon size={14} trigger="parent" />
+              <span>{t('insights.refreshAll')}</span>
+            </Button>
+          </>
+        }
+      />
 
-      {error && <InlineNotice tone="error">{error}</InlineNotice>}
+      {error && (
+        <InlineNotice tone="error" action={<Button variant="outline" size="xs" onClick={() => setRefreshKey((v) => v + 1)}>{t('common.retry')}</Button>}>
+          {error}
+        </InlineNotice>
+      )}
 
       {/* Filters */}
       <Card>
@@ -718,7 +766,7 @@ function InsightsPage({ groups, users, isAdmin, time }: { groups: GroupInfo[]; u
           onInvalid={(msg) => setRangeFeedback({ text: msg, tone: 'warning' })}
         />
 
-        <div className="grid gap-3 border-t border-border-soft pt-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className={cn('grid gap-3 border-t border-border-soft pt-3', savedRanges.length > 0 ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3')}>
           <Field label={t('insights.groupFilter')}>
             <Select
               size="sm"
@@ -774,6 +822,7 @@ function InsightsPage({ groups, users, isAdmin, time }: { groups: GroupInfo[]; u
               placeholder={t('range.savedNamePlaceholder')}
               value={rangeName}
               onChange={(e) => setRangeName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') void saveRange(false); }}
               className="h-8 max-w-[220px] text-xs"
             />
             <Button variant="secondary" size="xs" onClick={() => void saveRange(false)}>
@@ -783,15 +832,21 @@ function InsightsPage({ groups, users, isAdmin, time }: { groups: GroupInfo[]; u
               {t('range.saveDefault')}
             </Button>
             {savedRanges.map((row) => (
-              <Badge key={row.id} variant="outline" className="gap-1.5 pr-1">
-                <span>{row.name}</span>
+              <Badge key={row.id} variant={savedHit === row.id ? 'ok' : 'outline'} className="gap-1 py-0.5 pr-0.5">
+                <button
+                  type="button"
+                  onClick={() => applyRange({ key: 'saved', start: row.start_day, end: row.end_day })}
+                  className="cursor-pointer px-1 py-0.5 text-left hover:underline"
+                >
+                  {row.name}
+                </button>
                 <button
                   type="button"
                   onClick={() => void removeRange(row)}
                   aria-label={`${t('common.delete')} ${row.name}`}
-                  className="inline-flex h-4 w-4 items-center justify-center rounded-full text-subtle hover:bg-[var(--bad-bg)] hover:text-[var(--bad)] cursor-pointer"
+                  className="inline-flex h-5 w-5 items-center justify-center rounded-full text-subtle hover:bg-[var(--bad-bg)] hover:text-[var(--bad)] cursor-pointer touch-target"
                 >
-                  <TrashIcon size={10} trigger="none" />
+                  <TrashIcon size={11} trigger="none" />
                 </button>
               </Badge>
             ))}
@@ -897,7 +952,7 @@ function InsightsPage({ groups, users, isAdmin, time }: { groups: GroupInfo[]; u
                                   isZero && 'opacity-45',
                                 )}
                               >
-                                <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />
+                                <PlatformDot platform={p} />
                                 <span className="truncate font-medium text-foreground">
                                   {getPlatformName(p, locale)}
                                   {cell.approx && (
@@ -962,42 +1017,13 @@ function InsightsPage({ groups, users, isAdmin, time }: { groups: GroupInfo[]; u
               <EmptyState icon="inbox" size="md" title={t('insights.emptyRecent')} />
             ) : (
               <div className="flex flex-col divide-y divide-border-soft">
-                {shownRecent.map((x) => {
-                  const row = (
-                    <>
-                      <time className="hidden sm:inline w-[124px] shrink-0 font-mono text-[0.6875rem] tabular-nums text-subtle">
-                        {formatDateTime(x.epoch_second)}
-                      </time>
-                      <UserChip id={x.userId} className="max-w-[120px] shrink-0">{x.userName}</UserChip>
-                      <PlatformBadge platform={x.platform} />
-                      <div className="min-w-0 flex-1">
-                        <ProblemTitle problemId={x.problem_id} problemName={x.problem_name} />
-                      </div>
-                      <span className="hidden md:inline shrink-0 font-mono text-[0.6875rem] text-subtle">
-                        {x.language}{x.difficulty ? ` · ${x.difficulty}` : ''}
-                      </span>
-                    </>
-                  );
-                  const targetUrl = preferredRecordUrl(x);
-                  return targetUrl ? (
-                    <a
-                      key={`${x.userId}-${x.platform}-${x.submission_id}`}
-                      href={targetUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex min-h-11 items-center gap-3 rounded-[var(--radius-sm)] px-2 py-2 hover:bg-secondary/50 transition-colors"
-                    >
-                      {row}
-                    </a>
-                  ) : (
-                    <div
-                      key={`${x.userId}-${x.platform}-${x.submission_id}`}
-                      className="flex min-h-11 items-center gap-3 px-2 py-2"
-                    >
-                      {row}
-                    </div>
-                  );
-                })}
+                {shownRecent.map((x) => (
+                  <RecordListRow
+                    key={`${x.userId}-${x.platform}-${x.submission_id}`}
+                    item={x}
+                    showUser
+                  />
+                ))}
               </div>
             )}
           </Card>
@@ -1057,18 +1083,16 @@ function DashboardPage({
 
   return (
     <div className="flex flex-col gap-4 min-w-0">
-      <header className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
-        <div className="flex min-w-0 flex-col gap-1 sm:flex-1 sm:basis-[220px]">
-          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
-            {t(platform ? 'dash.platformEyebrow' : 'dash.overviewEyebrow')}
-          </span>
-          <h1 className="text-2xl font-bold leading-tight text-foreground">{title}</h1>
-        </div>
-        <Button variant="default" size="sm" loading={!!syncing} onClick={onSync}>
-          <RefreshIcon size={14} trigger="parent" />
-          <span>{syncProgress ? `${syncProgress.done}/${syncProgress.total}` : t(platform ? 'dash.syncInc' : 'dash.syncAll')}</span>
-        </Button>
-      </header>
+      <PageHeader
+        eyebrow={t(platform ? 'dash.platformEyebrow' : 'dash.overviewEyebrow')}
+        title={title}
+        actions={
+          <Button variant="default" size="sm" loading={!!syncing} onClick={onSync}>
+            <RefreshIcon size={14} trigger="parent" />
+            <span>{syncProgress ? `${syncProgress.done}/${syncProgress.total}` : t(platform ? 'dash.syncInc' : 'dash.syncAll')}</span>
+          </Button>
+        }
+      />
 
       {syncProgress && (
         <Card className="gap-2 bg-surface">
@@ -1089,7 +1113,7 @@ function DashboardPage({
           <Field label={t('cmp.metric')} className="w-44">
             <Select
               size="sm"
-              ariaLabel="Activity metric"
+              ariaLabel={t('cmp.metric')}
               value={metric}
               onValueChange={(v) => setMetric(v as Metric)}
               options={METRICS.map((m) => ({ value: m.value, label: getMetricLabel(m.value, locale) }))}
@@ -1138,36 +1162,12 @@ function DashboardPage({
           <EmptyState icon="inbox" size="sm" title={t('dash.recentEmpty')} />
         ) : (
           <div className="flex flex-col divide-y divide-border-soft">
-            {snapshot.recent.map((item) => {
-              const inner = (
-                <>
-                  <PlatformBadge platform={item.platform} />
-                  <div className="min-w-0 flex-1">
-                    <ProblemTitle problemId={item.problem_id} problemName={item.problem_name} />
-                  </div>
-                  <span className="shrink-0 font-mono text-[0.6875rem] tabular-nums text-subtle">
-                    {new Date(item.epoch_second * 1000).toLocaleDateString(locale)}
-                    {item.difficulty ? ` · ${item.difficulty}` : ''}
-                  </span>
-                </>
-              );
-              const targetUrl = preferredRecordUrl(item);
-              return targetUrl ? (
-                <a
-                  key={`${item.platform}-${item.submission_id}`}
-                  href={targetUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex min-h-10 items-center gap-3 rounded-[var(--radius-sm)] px-2 py-2 hover:bg-secondary/50 transition-colors"
-                >
-                  {inner}
-                </a>
-              ) : (
-                <div key={`${item.platform}-${item.submission_id}`} className="flex min-h-10 items-center gap-3 px-2 py-2">
-                  {inner}
-                </div>
-              );
-            })}
+            {snapshot.recent.map((item) => (
+              <RecordListRow
+                key={`${item.platform}-${item.submission_id}`}
+                item={item}
+              />
+            ))}
           </div>
         )}
       </Card>
@@ -1194,6 +1194,8 @@ function RatingPanel({
 
   useEffect(() => {
     let alive = true;
+    setData(null);
+    setHoverIdx(null);
     if (!userId) return;
     api.ratings(userId)
       .then((d) => { if (alive) setData(d); })
@@ -1209,9 +1211,35 @@ function RatingPanel({
     return (Object.keys(data.latest) as Platform[]).filter((p) => data.rows.filter((r) => r.platform === p).length >= 2);
   }, [data, lockPlatform]);
 
-  if (!data || !platforms.length) return null;
   const activePlatform = lockPlatform || (selected && platforms.includes(selected) ? selected : platforms[0]);
-  const rows = data.rows.filter((r) => r.platform === activePlatform && r.new_rating != null && r.new_rating > 0);
+  const rows = useMemo(
+    () => (data && activePlatform ? data.rows.filter((r) => r.platform === activePlatform && r.new_rating != null && r.new_rating > 0) : []),
+    [data, activePlatform],
+  );
+  const { min, max, pts } = useMemo(() => {
+    const W = 640;
+    const H = 192;
+    const PAD_X = 48;
+    const PAD_Y = 24;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const r of rows) {
+      const v = r.new_rating!;
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    const mn = rows.length ? lo - 60 : 0;
+    const mx = rows.length ? hi + 60 : 100;
+    const px = (i: number) => PAD_X + (i / Math.max(1, rows.length - 1)) * (W - PAD_X * 2);
+    const py = (v: number) => PAD_Y + (1 - (v - mn) / Math.max(1, mx - mn)) * (H - PAD_Y * 2);
+    return {
+      min: mn,
+      max: mx,
+      pts: rows.map((r, i) => `${px(i)},${py(r.new_rating!)}`).join(' '),
+    };
+  }, [rows]);
+
+  if (!data || !platforms.length || !activePlatform) return null;
   const latest = data.latest[activePlatform];
   const latestTone = activePlatform === 'atcoder' ? (latest?.tone ?? ratingTone('atcoder', latest?.rating, locale)) : null;
   const color = latestTone?.color ?? PLATFORM_META[activePlatform].accent;
@@ -1221,11 +1249,8 @@ function RatingPanel({
   const H = 192;
   const PAD_X = 48;
   const PAD_Y = 24;
-  const min = rows.length ? Math.min(...rows.map((r) => r.new_rating!)) - 60 : 0;
-  const max = rows.length ? Math.max(...rows.map((r) => r.new_rating!)) + 60 : 100;
   const x = (i: number) => PAD_X + (i / Math.max(1, rows.length - 1)) * (W - PAD_X * 2);
   const y = (v: number) => PAD_Y + (1 - (v - min) / Math.max(1, max - min)) * (H - PAD_Y * 2);
-  const pts = rows.map((r, i) => `${x(i)},${y(r.new_rating!)}`).join(' ');
   const hp = hoverIdx != null && hoverIdx < rows.length ? rows[hoverIdx] : null;
 
   return (
@@ -1299,6 +1324,8 @@ function RatingPanel({
                 style={{ cursor: 'pointer', outline: 'none' }}
                 onMouseEnter={() => setHoverIdx(i)}
                 onFocus={() => setHoverIdx(i)}
+                onBlur={() => setHoverIdx((cur) => (cur === i ? null : cur))}
+                aria-label={`${r.contest_name}: ${r.new_rating}`}
               />
             ))}
           </svg>
@@ -1362,31 +1389,38 @@ function TeamFeedPage({ groups, users, time }: { groups: GroupInfo[]; users: Use
     return () => clearInterval(timer);
   }, [load]);
 
-  const filteredUsers = users.filter((u) => !groupId || u.groupId === groupId);
+  const filteredUsers = useMemo(
+    () => users.filter((u) => !groupId || u.groupId === groupId),
+    [users, groupId],
+  );
 
   return (
     <div className="flex flex-col gap-4 min-w-0">
-      <header className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
-        <div className="flex min-w-0 flex-col gap-1 sm:flex-1 sm:basis-[220px]">
-          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">{t('feed.eyebrow')}</span>
-          <h1 className="text-2xl font-bold leading-tight text-foreground">{t('feed.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('feed.desc')}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="w-36">
-            <Select size="sm" value={groupId} onValueChange={(v) => { setGroupId(v); setUserId(''); }} options={[{ value: '', label: t('insights.allGroups') }, ...groups.map((g) => ({ value: g.id, label: g.name }))]} />
-          </div>
-          <div className="w-36">
-            <Select size="sm" value={userId} onValueChange={setUserId} options={[{ value: '', label: t('feed.allUsers') }, ...filteredUsers.map((u) => ({ value: u.id, label: u.name }))]} />
-          </div>
-          <Button variant="default" size="sm" loading={loading} onClick={() => void load()}>
-            <RefreshIcon size={14} trigger="parent" />
-            <span>{t('common.refresh')}</span>
-          </Button>
-        </div>
-      </header>
+      <PageHeader
+        eyebrow={t('feed.eyebrow')}
+        title={t('feed.title')}
+        description={t('feed.desc')}
+        actions={
+          <>
+            <div className="w-36">
+              <Select ariaLabel={t('insights.groupFilter')} size="sm" value={groupId} onValueChange={(v) => { setGroupId(v); setUserId(''); }} options={[{ value: '', label: t('insights.allGroups') }, ...groups.map((g) => ({ value: g.id, label: g.name }))]} />
+            </div>
+            <div className="w-36">
+              <Select ariaLabel={t('feed.filterUser')} size="sm" value={userId} onValueChange={setUserId} options={[{ value: '', label: t('feed.allUsers') }, ...filteredUsers.map((u) => ({ value: u.id, label: u.name }))]} />
+            </div>
+            <Button variant="outline" size="sm" loading={loading} onClick={() => void load()}>
+              <RefreshIcon size={14} trigger="parent" />
+              <span>{t('common.refresh')}</span>
+            </Button>
+          </>
+        }
+      />
 
-      {error && <InlineNotice tone="error">{error}</InlineNotice>}
+      {error && (
+        <InlineNotice tone="error" action={<Button variant="outline" size="xs" onClick={() => void load()}>{t('common.retry')}</Button>}>
+          {error}
+        </InlineNotice>
+      )}
 
       <Card>
         <ProgressRangeControls {...time} onInvalid={(msg) => showToast(msg, { tone: 'warning' })} />
@@ -1401,37 +1435,13 @@ function TeamFeedPage({ groups, users, time }: { groups: GroupInfo[]; users: Use
           <EmptyState icon="inbox" size="md" title={t('feed.empty')} />
         ) : (
           <div className="flex flex-col divide-y divide-border-soft">
-            {items.map((x) => {
-              const row = (
-                <>
-                  <time className="hidden sm:inline w-[124px] shrink-0 font-mono text-[0.6875rem] tabular-nums text-subtle">
-                    {formatDateTime(x.epoch_second)}
-                  </time>
-                  <UserChip id={x.userId} className="max-w-[120px] shrink-0">{x.userName}</UserChip>
-                  <PlatformBadge platform={x.platform} />
-                  <div className="min-w-0 flex-1">
-                    <ProblemTitle problemId={x.problem_id} problemName={x.problem_name} />
-                  </div>
-                  {x.difficulty && <Badge variant="pill">{x.difficulty}</Badge>}
-                </>
-              );
-              const targetUrl = preferredRecordUrl(x);
-              return targetUrl ? (
-                <a
-                  key={`${x.userId}-${x.platform}-${x.problem_key}`}
-                  href={targetUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex min-h-11 items-center gap-3 rounded-[var(--radius-sm)] px-2 py-2 hover:bg-secondary/50 transition-colors"
-                >
-                  {row}
-                </a>
-              ) : (
-                <div key={`${x.userId}-${x.platform}-${x.problem_key}`} className="flex min-h-11 items-center gap-3 px-2 py-2">
-                  {row}
-                </div>
-              );
-            })}
+            {items.map((x) => (
+              <RecordListRow
+                key={`${x.userId}-${x.platform}-${x.problem_key}`}
+                item={x}
+                showUser
+              />
+            ))}
           </div>
         )}
       </Card>
@@ -1465,12 +1475,12 @@ function MonitorPage() {
   const { t } = useI18n();
   return (
     <div className="flex flex-col gap-4 min-w-0">
-      <header className="flex flex-col gap-1">
-        <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">{t('monitor.eyebrow')}</span>
-        <h1 className="text-2xl font-bold leading-tight text-foreground">{t('monitor.title')}</h1>
-        <p className="text-sm text-muted-foreground">{t('monitor.desc')}</p>
-      </header>
-      <MonitorBoard />
+      <PageHeader
+        eyebrow={t('monitor.eyebrow')}
+        title={t('monitor.title')}
+        description={t('monitor.desc')}
+      />
+      <MonitorBoard embedded />
     </div>
   );
 }
@@ -1478,13 +1488,13 @@ function MonitorPage() {
 function ReportPage({ userId, userName, metric, time }: { userId: string; userName: string; metric: Metric; time: TimeFilterControls }) {
   const { t } = useI18n();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const rangeStart = time.filter.start;
   const rangeEnd = time.filter.end;
 
   const load = useCallback(async () => {
-    if (!userId) return;
+    if (!userId) { setSnapshot(null); setLoading(false); return; }
     setLoading(true);
     try {
       setSnapshot(await api.snapshot(userId, null, rangeStart, rangeEnd, metric));
@@ -1497,34 +1507,42 @@ function ReportPage({ userId, userName, metric, time }: { userId: string; userNa
 
   return (
     <div className="flex flex-col gap-4 min-w-0">
-      <header className="flex flex-wrap items-end justify-between gap-4 no-print">
-        <div className="flex flex-col gap-1">
-          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">{t('report.eyebrow')}</span>
-          <h1 className="text-2xl font-bold leading-tight text-foreground">{t('report.title')} · {userName}</h1>
-          <p className="text-sm text-muted-foreground">{t('report.desc')}</p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="default" size="sm" onClick={() => window.print()}>
-            <PrinterIcon size={14} trigger="parent" />
-            <span>{t('report.print')}</span>
-          </Button>
-          <Button variant="outline" size="sm" loading={loading} onClick={() => void load()}>
-            <RefreshIcon size={14} trigger="parent" />
-            <span>{t('common.refresh')}</span>
-          </Button>
-        </div>
-      </header>
+      <PageHeader
+        className="no-print"
+        eyebrow={t('report.eyebrow')}
+        title={`${t('report.title')} · ${userName}`}
+        description={t('report.desc')}
+        actions={
+          <>
+            <Button variant="outline" size="sm" onClick={() => window.print()}>
+              <PrinterIcon size={14} trigger="parent" />
+              <span>{t('report.print')}</span>
+            </Button>
+            <Button variant="outline" size="sm" loading={loading} onClick={() => void load()}>
+              <RefreshIcon size={14} trigger="parent" />
+              <span>{t('common.refresh')}</span>
+            </Button>
+          </>
+        }
+      />
       <Card className="no-print">
         <ProgressRangeControls {...time} onInvalid={(msg) => showToast(msg, { tone: 'warning' })} />
       </Card>
       {error && <InlineNotice tone="error">{error}</InlineNotice>}
       {loading && !snapshot && <Skeleton className="h-64 w-full" />}
+      {!loading && !userId && <EmptyState icon="inbox" size="md" title={t('common.noData')} />}
       {snapshot && (
         <div className="flex flex-col gap-4">
           <Card className="print-card">
             <CardHeader><CardTitleGroup eyebrow={`${rangeStart} — ${rangeEnd}`} title={userName} /></CardHeader>
-            <StatCards stats={snapshot.stats} />
-            <StatCards stats={snapshot.career} />
+            <div className="flex flex-col gap-2">
+              <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">{t('dash.career')}</span>
+              <StatCards stats={snapshot.career} />
+            </div>
+            <div className="flex flex-col gap-2">
+              <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">{rangeStart} — {rangeEnd}</span>
+              <StatCards stats={snapshot.stats} />
+            </div>
           </Card>
           <Card className="print-card">
             <CardHeader><CardTitleGroup title={t('dash.heatmapTitle')} /></CardHeader>
@@ -1559,23 +1577,23 @@ function SettingsPage({ statuses, notify }: { statuses: SyncStatus[]; notify: (m
   };
   return (
     <div className="flex flex-col gap-4 min-w-0">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">{t('settings.eyebrow')}</span>
-          <h1 className="text-2xl font-bold leading-tight text-foreground">{t('settings.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('settings.desc')}</p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={() => void copyJson()}>
-            <ClipboardCopyIcon size={14} trigger="parent" />
-            <span>{t('admin.users.jsonCopy')}</span>
-          </Button>
-          <Button variant="default" size="sm" nativeButton={false} render={<a href="#/admin" />}>
-            <ShieldCheckIcon size={14} trigger="parent" />
-            <span>{t('settings.editInAdmin')}</span>
-          </Button>
-        </div>
-      </header>
+      <PageHeader
+        eyebrow={t('settings.eyebrow')}
+        title={t('settings.title')}
+        description={t('settings.desc')}
+        actions={
+          <>
+            <Button variant="outline" size="sm" onClick={() => void copyJson()}>
+              <ClipboardCopyIcon size={14} trigger="parent" />
+              <span>{t('admin.users.jsonCopy')}</span>
+            </Button>
+            <Button variant="default" size="sm" nativeButton={false} render={<a href="#/admin" />}>
+              <ShieldCheckIcon size={14} trigger="parent" />
+              <span>{t('settings.editInAdmin')}</span>
+            </Button>
+          </>
+        }
+      />
       <Card>
         <div className="flex flex-col divide-y divide-border-soft">
           {PLATFORM_ORDER.map((p) => {
@@ -1620,7 +1638,7 @@ function DataPage({
   syncing: string | null;
   onSync: (p: Platform, full?: boolean) => void;
   onSyncAll: () => void;
-  onReload: () => Promise<void>;
+  onReload: () => Promise<boolean>;
   notify: (s: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
 }) {
   const { t, locale, formatDateTime, formatNumber } = useI18n();
@@ -1638,22 +1656,22 @@ function DataPage({
 
   return (
     <div className="flex flex-col gap-4 min-w-0">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">{t('data.eyebrow')}</span>
-          <h1 className="text-2xl font-bold leading-tight text-foreground">{t('data.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('data.desc')}</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={async () => { await onReload(); notify(t('data.reloaded'), 'success'); }}>
-            {t('data.reloadLocal')}
-          </Button>
-          <Button variant="default" size="sm" loading={syncing === 'all'} disabled={!!syncing && syncing !== 'all'} onClick={onSyncAll}>
-            <RefreshIcon size={14} trigger="parent" />
-            <span>{t('dash.syncAll')}</span>
-          </Button>
-        </div>
-      </header>
+      <PageHeader
+        eyebrow={t('data.eyebrow')}
+        title={t('data.title')}
+        description={t('data.desc')}
+        actions={
+          <>
+            <Button variant="outline" size="sm" onClick={async () => { const ok = await onReload(); if (ok) notify(t('data.reloaded'), 'success'); }}>
+              {t('data.reloadLocal')}
+            </Button>
+            <Button variant="default" size="sm" loading={syncing === 'all'} disabled={!!syncing && syncing !== 'all'} onClick={onSyncAll}>
+              <RefreshIcon size={14} trigger="parent" />
+              <span>{t('dash.syncAll')}</span>
+            </Button>
+          </>
+        }
+      />
 
       <Card>
         <div className="flex flex-col divide-y divide-border-soft">
@@ -1763,17 +1781,20 @@ function ExportPage({
     }
   };
 
-  const previewLevels = theme === 'dark'
-    ? ['#1e1e24', '#14532d', '#166534', '#22c55e', '#4ade80']
-    : ['#f4f4f5', '#bbf7d0', '#4ade80', '#16a34a', '#166534'];
+  const previewCells = useMemo(() => {
+    const levels = theme === 'dark'
+      ? ['#1e1e24', '#14532d', '#166534', '#22c55e', '#4ade80']
+      : ['#f4f4f5', '#bbf7d0', '#4ade80', '#16a34a', '#166534'];
+    return Array.from({ length: 140 }, (_, i) => levels[(i * 17 + i * i) % 5]);
+  }, [theme]);
 
   return (
     <div className="flex flex-col gap-4 min-w-0">
-      <header className="flex flex-col gap-1">
-        <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">{t('export.eyebrow')}</span>
-        <h1 className="text-2xl font-bold leading-tight text-foreground">{t('export.title')}</h1>
-        <p className="text-sm text-muted-foreground">{t('export.desc')}</p>
-      </header>
+      <PageHeader
+        eyebrow={t('export.eyebrow')}
+        title={t('export.title')}
+        description={t('export.desc')}
+      />
 
       <Card>
         <ProgressRangeControls {...time} onInvalid={(msg) => showToast(msg, { tone: 'warning' })} />
@@ -1821,12 +1842,12 @@ function ExportPage({
               <strong className="text-foreground">OJ Insight · {t('export.preview')}</strong>
               <span className="truncate font-mono text-subtle">{rangeStart} — {rangeEnd}</span>
             </div>
-            <div className="grid grid-cols-[repeat(20,minmax(0,1fr))] gap-1">
-              {Array.from({ length: 140 }).map((_, i) => (
+            <div className="grid grid-cols-[repeat(20,minmax(0,1fr))] gap-1" aria-hidden="true">
+              {previewCells.map((bg, i) => (
                 <i
                   key={i}
                   className="aspect-square rounded-[2px]"
-                  style={{ backgroundColor: previewLevels[(i * 17 + i * i) % 5] }}
+                  style={{ backgroundColor: bg }}
                 />
               ))}
             </div>
@@ -1882,11 +1903,11 @@ function AboutPage() {
 
   return (
     <div className="flex flex-col gap-4 min-w-0">
-      <header className="flex flex-col gap-1">
-        <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">{t('about.eyebrow')}</span>
-        <h1 className="text-2xl font-bold leading-tight text-foreground">{t('about.title')}</h1>
-        <p className="text-sm text-muted-foreground">{t('about.desc')}</p>
-      </header>
+      <PageHeader
+        eyebrow={t('about.eyebrow')}
+        title={t('about.title')}
+        description={t('about.desc')}
+      />
 
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1894,17 +1915,16 @@ function AboutPage() {
             <h2 className="text-lg font-bold text-foreground">OJ Insight Manager</h2>
             <p className="font-mono text-xs text-subtle">{t('about.version')} 0.2.0</p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {update ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {update && (
               <Badge variant={update.updateAvailable ? 'warn' : 'ok'}>
                 {update.updateAvailable ? t('about.updateAvailable', { v: update.latestVersion }) : t('about.upToDate')}
               </Badge>
-            ) : (
-              <Button variant="default" size="sm" loading={checking} onClick={() => void check()}>
-                <RefreshIcon size={14} trigger="parent" />
-                <span>{t('about.checkUpdate')}</span>
-              </Button>
             )}
+            <Button variant="outline" size="sm" loading={checking} onClick={() => void check()}>
+              <RefreshIcon size={14} trigger="parent" />
+              <span>{t('about.checkUpdate')}</span>
+            </Button>
             <Button variant="outline" size="sm" onClick={() => api.openExternal('https://github.com/sam5440/OJ_Insight_Manager')}>
               <GithubBrandIcon size={14} />
               <span>{t('about.repo')}</span>
@@ -1923,11 +1943,12 @@ function AboutPage() {
         <CardHeader><CardTitleGroup eyebrow="CAPABILITIES" title={t('about.metricsTitle')} /></CardHeader>
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
+            <caption className="sr-only">{t('about.metricsTitle')}</caption>
             <thead>
               <tr className="border-b border-border text-[0.6875rem] uppercase tracking-wider text-subtle">
-                <th className="py-2 pr-4 font-medium">{t('about.col.platform')}</th>
-                <th className="py-2 pr-4 font-medium">{t('about.col.capability')}</th>
-                <th className="py-2 font-medium">{t('about.col.notes')}</th>
+                <th scope="col" className="py-2 pr-4 font-medium">{t('about.col.platform')}</th>
+                <th scope="col" className="py-2 pr-4 font-medium">{t('about.col.capability')}</th>
+                <th scope="col" className="py-2 font-medium">{t('about.col.notes')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border-soft">

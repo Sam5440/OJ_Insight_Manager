@@ -45,6 +45,7 @@ import { spanLabel } from '@/lib/range';
 import { SERIES_PALETTE } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import DrawerShell from './DrawerShell';
+import { PageHeader } from './PageChrome';
 import ProgressRangeControls, { type TimeFilterControls } from './ProgressRangeControls';
 import { ActivityRecord } from './SubmissionPrimitives';
 import type {
@@ -70,6 +71,7 @@ const seriesColor = (index: number) => SERIES_PALETTE[index % SERIES_PALETTE.len
 function readPrefs(): {
   platforms?: Platform[];
   diffPlatforms?: Platform[];
+  schemes?: Record<string, SchemeKey>;
   barScale?: BarScale;
   barOrder?: BarOrder;
   showZero?: boolean;
@@ -146,7 +148,11 @@ function MemberPicker({
   onSelect: (ids: string[]) => void;
 }) {
   const { t } = useI18n();
-  const visible = users.filter((u) => !group || u.groupId === group);
+  const visible = useMemo(() => users.filter((u) => !group || u.groupId === group), [users, group]);
+  const selectedVisibleCount = useMemo(
+    () => visible.filter((u) => selected.includes(u.id)).length,
+    [visible, selected],
+  );
   return (
     <div className="flex flex-col gap-3 min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -154,7 +160,7 @@ function MemberPicker({
           <UsersIcon size={15} trigger="none" className="text-muted-foreground" />
           <strong className="text-sm font-semibold text-foreground">{t('cmp.members')}</strong>
           <Badge variant="neutral" className="font-mono tabular-nums">
-            {t('cmp.selectedCount', { n: `${selected.length}/${visible.length}` })}
+            {t('cmp.selectedCount', { n: `${selectedVisibleCount}/${visible.length}` })}
           </Badge>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -247,35 +253,54 @@ function MetricChart({
   const iw = W - pad.l - pad.r;
   const ih = H - pad.t - pad.b;
   const valueOf = (u: PlatformCompareUser, p: Platform) => metricValue(u, p, metric);
-  const totals = users.map((u) => platforms.reduce((sum, p) => sum + valueOf(u, p), 0));
-  const rawMax = Math.max(1, ...users.flatMap((u) => platforms.map((p) => valueOf(u, p))), ...totals);
-  const { top: max, ticks } = niceScale(rawMax);
-  const slot = iw / Math.max(1, users.length);
-  const y = (v: number) => pad.t + (1 - v / max) * ih;
-  const barW = chartType === 'merged'
-    ? Math.min(48, slot * 0.5)
-    : Math.min(44, (slot * 0.74) / Math.max(1, platforms.length));
-  const showBarValue = (slot * 0.74) / Math.max(1, platforms.length) >= 22;
+  const { totals, max, ticks, slot, barW, showBarValue } = useMemo(() => {
+    const tots = users.map((u) => platforms.reduce((sum, p) => sum + valueOf(u, p), 0));
+    let rawMax = 1;
+    if (chartType === 'merged') {
+      for (const v of tots) if (v > rawMax) rawMax = v;
+    } else {
+      for (const u of users) {
+        for (const p of platforms) {
+          const v = valueOf(u, p);
+          if (v > rawMax) rawMax = v;
+        }
+      }
+    }
+    const scale = niceScale(rawMax);
+    const sl = iw / Math.max(1, users.length);
+    const bw = chartType === 'merged'
+      ? Math.min(48, sl * 0.5)
+      : Math.min(44, (sl * 0.74) / Math.max(1, platforms.length));
+    return {
+      totals: tots,
+      max: scale.top,
+      ticks: scale.ticks,
+      slot: sl,
+      barW: bw,
+      showBarValue: (sl * 0.74) / Math.max(1, platforms.length) >= 22,
+    };
+  }, [users, platforms, metric, chartType, iw]);
+  const y = (v: number) => pad.t + (1 - Math.max(0, v) / max) * ih;
 
   const showTip = (cxSvg: number, label: string, v: number, color: string) => {
-    setTip({ xPct: Math.min(84, Math.max(16, (cxSvg / W) * 100)), label, value: formatNumber(v), color });
+    setTip({ xPct: Math.min(82, Math.max(18, (cxSvg / W) * 100)), label, value: formatNumber(v), color });
   };
 
   return (
-    <div className="relative flex flex-col gap-3 select-none" onMouseLeave={() => setTip(null)}>
-      {tip && (
-        <div
-          className="pointer-events-none absolute top-0 z-10 flex -translate-x-1/2 items-center gap-2 rounded-[var(--radius-sm)] border border-border bg-popover px-3 py-1.5 text-xs shadow-[var(--shadow-md)]"
-          style={{ left: `${tip.xPct}%` }}
-        >
-          <span className="h-2 w-2 rounded-full" style={{ background: tip.color }} />
-          <span className="text-muted-foreground">{tip.label}</span>
-          <strong className="font-mono font-bold tabular-nums text-foreground">{tip.value}</strong>
-        </div>
-      )}
-
-      <div className="overflow-x-auto">
-        <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto min-w-[480px] w-full">
+    <div className="flex flex-col gap-3 select-none" onMouseLeave={() => setTip(null)}>
+      <div className="overflow-x-auto" onScroll={() => { if (tip) setTip(null); }}>
+        <div className="relative min-w-[480px] w-full">
+          {tip && (
+            <div
+              className="pointer-events-none absolute top-0 z-10 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-[var(--radius-sm)] border border-border bg-popover px-3 py-1.5 text-xs shadow-[var(--shadow-md)]"
+              style={{ left: `${tip.xPct}%` }}
+            >
+              <span className="h-2 w-2 rounded-full" style={{ background: tip.color }} />
+              <span className="text-muted-foreground">{tip.label}</span>
+              <strong className="font-mono font-bold tabular-nums text-foreground">{tip.value}</strong>
+            </div>
+          )}
+          <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full">
           {ticks.map((tick) => {
             const ty = y(tick);
             return (
@@ -345,6 +370,7 @@ function MetricChart({
                         rx="2"
                         style={{ cursor: 'pointer' }}
                         onMouseEnter={() => showTip(cx, `${user.user_name} · ${getPlatformName(p, locale)}`, v, PLATFORM_META[p].accent)}
+                        onClick={() => showTip(cx, `${user.user_name} · ${getPlatformName(p, locale)}`, v, PLATFORM_META[p].accent)}
                       />
                     );
                   });
@@ -377,6 +403,7 @@ function MetricChart({
                       fill={PLATFORM_META[p].accent}
                       style={{ cursor: 'pointer' }}
                       onMouseEnter={() => showTip(cx, `${u.user_name} · ${getPlatformName(p, locale)}`, v, PLATFORM_META[p].accent)}
+                      onClick={() => showTip(cx, `${u.user_name} · ${getPlatformName(p, locale)}`, v, PLATFORM_META[p].accent)}
                     />
                   );
                 })}
@@ -384,6 +411,7 @@ function MetricChart({
             );
           })}
         </svg>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-muted-foreground">
@@ -437,20 +465,48 @@ function DifficultyBarChart({
   }, []);
 
   const byName = (a: PlatformCompareUser, b: PlatformCompareUser) => a.user_name.localeCompare(b.user_name, locale);
-  const colorOf = (userId: string) => seriesColor(Math.max(0, users.findIndex((u) => u.user_id === userId)));
+  const colorMap = useMemo(() => {
+    const m = new Map<string, string>();
+    users.forEach((u, idx) => m.set(u.user_id, seriesColor(idx)));
+    return m;
+  }, [users]);
+  const colorOf = (userId: string) => colorMap.get(userId) || seriesColor(0);
   const pickedVisible = !!picked && buckets.some((b) => showZero || Number(b.byUser[picked] || 0) > 0);
-  const max = Math.max(1, ...buckets.flatMap((b) => users.map((u) => Number(b.byUser[u.user_id] || 0))));
+  const { max, scaledMax, axisTicks } = useMemo(() => {
+    let m = 1;
+    for (const b of buckets) {
+      for (const u of users) {
+        const v = Number(b.byUser[u.user_id] || 0);
+        if (v > m) m = v;
+      }
+    }
+    const sm = Math.max(1e-9, scale === 'log' ? Math.log1p(m) : m);
+    const ticks = scale === 'log' ? [0, ...logTicks(m)] : niceScale(m).ticks.slice().reverse();
+    return { max: m, scaledMax: sm, axisTicks: ticks };
+  }, [buckets, users, scale]);
   const valueAt = (v: number) => (scale === 'log' ? Math.log1p(v) : v);
-  const scaledMax = Math.max(1e-9, valueAt(max));
-  const axisTicks = scale === 'log' ? [0, ...logTicks(max)] : niceScale(max).ticks.slice().reverse();
   const posOf = (v: number) => Math.min(100, (valueAt(v) / scaledMax) * 100);
+  const effectiveW = trackW || 320;
+  const minGapPct = Math.max(9, (34 / effectiveW) * 100);
 
   const tickPos: Array<{ tick: number; pct: number }> = [];
   for (const tick of axisTicks) {
     const pct = posOf(tick);
-    if (tickPos.length && pct - tickPos[tickPos.length - 1].pct < 8) continue;
+    if (tickPos.length && pct - tickPos[tickPos.length - 1].pct < minGapPct) continue;
     tickPos.push({ tick, pct });
   }
+  void max;
+
+  const renderedBuckets = buckets.map((bucket) => {
+    const bars = users
+      .filter((u) => showZero || Number(bucket.byUser[u.user_id] || 0) > 0)
+      .sort((a, b) =>
+        order === 'count'
+          ? Number(bucket.byUser[b.user_id] || 0) - Number(bucket.byUser[a.user_id] || 0) || byName(a, b)
+          : byName(a, b),
+      );
+    return { bucket, bars };
+  }).filter((item) => item.bars.length > 0);
 
   return (
     <div className="flex flex-col gap-2 min-w-0">
@@ -470,16 +526,8 @@ function DifficultyBarChart({
       </div>
 
       <div className="flex flex-col divide-y divide-border-soft">
-        {buckets.map((bucket, gi) => {
+        {renderedBuckets.map(({ bucket, bars }, gi) => {
           const displayLabel = formatDifficultyLabel(bucket.label, locale);
-          const bars = users
-            .filter((u) => showZero || Number(bucket.byUser[u.user_id] || 0) > 0)
-            .sort((a, b) =>
-              order === 'count'
-                ? Number(bucket.byUser[b.user_id] || 0) - Number(bucket.byUser[a.user_id] || 0) || byName(a, b)
-                : byName(a, b),
-            );
-          if (!bars.length) return null;
 
           return (
             <div
@@ -505,7 +553,7 @@ function DifficultyBarChart({
                   const pct = posOf(value);
                   const width = value > 0 ? Math.max(1.5, pct) : 0;
                   const name = barName(user.user_name);
-                  const barPx = (width / 100) * (trackW || 560);
+                  const barPx = (width / 100) * effectiveW;
                   const inside = value > 0 && barPx >= 24 + String(value).length * 7 + name.length * 10;
                   const selected = picked === user.user_id;
                   const dim = pickedVisible && !selected;
@@ -573,18 +621,22 @@ function BucketDrawer({
   step,
   onClose,
 }: {
-  target: { user: PlatformCompareUser; platform: Platform; bucket: BucketRow };
+  target: { user: PlatformCompareUser; platform: Platform; bucket: BucketRow } | null;
   start: string | null;
   end: string | null;
   step: number | null;
   onClose: () => void;
 }) {
   const { t, locale } = useI18n();
+  const lastTargetRef = useRef(target);
+  if (target) lastTargetRef.current = target;
+  const shown = target ?? lastTargetRef.current;
   const [activity, setActivity] = useState<BucketActivity | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
+    if (!target) return;
     let alive = true;
     setLoading(true);
     setError('');
@@ -598,10 +650,10 @@ function BucketDrawer({
 
   return (
     <DrawerShell
-      open
-      eyebrow={`${t('cmp.drawerEyebrow')} · ${getPlatformName(target.platform, locale)}`}
-      title={formatDifficultyLabel(target.bucket.label, locale)}
-      subtitle={target.user.user_name}
+      open={!!target}
+      eyebrow={shown ? `${t('cmp.drawerEyebrow')} · ${getPlatformName(shown.platform, locale)}` : t('cmp.drawerEyebrow')}
+      title={shown ? formatDifficultyLabel(shown.bucket.label, locale) : ''}
+      subtitle={shown?.user.user_name}
       onClose={onClose}
     >
       {loading && (
@@ -657,7 +709,7 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
   );
   const [schemes, setSchemes] = useState<Record<string, SchemeKey>>(() => {
     const init: Record<string, SchemeKey> = {};
-    for (const p of PLATFORM_ORDER) init[p] = defaultScheme(p);
+    for (const p of PLATFORM_ORDER) init[p] = savedPrefs.schemes?.[p] ?? defaultScheme(p);
     return init;
   });
   const [barScale, setBarScale] = useState<BarScale>(savedPrefs.barScale ?? 'log');
@@ -673,9 +725,9 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
   // Persist user preferences in localStorage
   useEffect(() => {
     try {
-      localStorage.setItem(PREFS_KEY, JSON.stringify({ platforms, diffPlatforms, barScale, barOrder, showZero, metric, chartType }));
+      localStorage.setItem(PREFS_KEY, JSON.stringify({ platforms, diffPlatforms, schemes, barScale, barOrder, showZero, metric, chartType }));
     } catch { /* ignore */ }
-  }, [platforms, diffPlatforms, barScale, barOrder, showZero, metric, chartType]);
+  }, [platforms, diffPlatforms, schemes, barScale, barOrder, showZero, metric, chartType]);
 
   useEffect(() => {
     setSelected((prev) => {
@@ -691,17 +743,20 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
 
   useEffect(() => {
     if (!selected.length) { setData(null); return; }
-    let alive = true;
+    const ctrl = new AbortController();
     setLoading(true);
-    api.platformCompare(queryPlatforms, selected, start, end)
-      .then((value) => { if (alive) { setData(value); setError(''); } })
-      .catch((reason) => { if (alive) setError(errText(reason)); })
-      .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
+    api.platformCompare(queryPlatforms, selected, start, end, ctrl.signal)
+      .then((value) => { if (!ctrl.signal.aborted) { setData(value); setError(''); } })
+      .catch((reason) => { if (!ctrl.signal.aborted) setError(errText(reason)); })
+      .finally(() => { if (!ctrl.signal.aborted) setLoading(false); });
+    return () => { ctrl.abort(); };
   }, [queryPlatforms, selected, start, end, refreshKey]);
 
   const rows = data?.users || [];
-  const metricPlatforms = queryPlatforms.filter((p) => platforms.includes(p));
+  const metricPlatforms = useMemo(
+    () => queryPlatforms.filter((p) => platforms.includes(p)),
+    [queryPlatforms, platforms],
+  );
   const activeDiffPlatforms = useMemo(() => {
     return PLATFORM_ORDER.filter((p) => diffPlatforms.includes(p)).sort((a, b) => {
       const ia = DEFAULT_DIFFICULTY_PLATFORMS.indexOf(a);
@@ -786,19 +841,17 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
 
   return (
     <div className="flex flex-col gap-4 min-w-0">
-      <header className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
-        <div className="flex min-w-0 flex-col gap-1 sm:flex-1 sm:basis-[220px]">
-          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
-            {t('cmp.eyebrow')}
-          </span>
-          <h1 className="text-2xl font-bold leading-tight text-foreground">{t('cmp.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('cmp.desc')}</p>
-        </div>
-        <Button variant="default" size="sm" loading={loading} onClick={() => setRefreshKey((v) => v + 1)}>
-          <RefreshIcon size={14} trigger="parent" />
-          <span>{t('common.refresh')}</span>
-        </Button>
-      </header>
+      <PageHeader
+        eyebrow={t('cmp.eyebrow')}
+        title={t('cmp.title')}
+        description={t('cmp.desc')}
+        actions={
+          <Button variant="outline" size="sm" loading={loading} onClick={() => setRefreshKey((v) => v + 1)}>
+            <RefreshIcon size={14} trigger="parent" />
+            <span>{t('common.refresh')}</span>
+          </Button>
+        }
+      />
 
       {/* Time filter */}
       <Card id="cmp-time">
@@ -974,7 +1027,7 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
                   <CardTitleGroup
                     eyebrow={`${getPlatformName(p, locale)} · ${spanLabel(span, locale)}`}
                     title={
-                      <span className="inline-flex items-center gap-2">
+                      <span className="inline-flex flex-wrap items-center gap-2">
                         <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />
                         <span>{getPlatformName(p, locale)} · {t('cmp.section.difficulty')}</span>
                         <Badge variant="neutral" className="font-mono tabular-nums">
@@ -1133,22 +1186,26 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
                         <span className="oj-dot" style={{ background: seriesColor(index) }} />
                         <span className="truncate">{user.user_name}</span>
                       </span>
-                      <div className="flex h-8 items-end gap-[2px] overflow-hidden rounded-[var(--radius-xs)] bg-secondary/40 px-1 py-1">
-                        {dailyPoints.map((point) => {
-                          const count = point.users?.[user.user_id]?.[dailyKey] || 0;
-                          return (
-                            <i
-                              key={point.day}
-                              title={`${point.day}: ${count}`}
-                              className="flex-1 rounded-t-[2px]"
-                              style={{
-                                height: `${Math.max(count ? 12 : 4, (Number(count) / dailyPeak) * 100)}%`,
-                                opacity: count ? 0.92 : 0.16,
-                                backgroundColor: seriesColor(index),
-                              }}
-                            />
-                          );
-                        })}
+                      <div className="h-8 w-full overflow-hidden rounded-[var(--radius-xs)] bg-secondary/40 px-1 py-1">
+                        <svg viewBox={`0 0 ${Math.max(1, dailyPoints.length)} 24`} preserveAspectRatio="none" className="block h-full w-full" aria-label={user.user_name}>
+                          {dailyPoints.map((point, di) => {
+                            const count = Number(point.users?.[user.user_id]?.[dailyKey] || 0);
+                            const barH = Math.max(count ? 3 : 1, (count / dailyPeak) * 24);
+                            return (
+                              <rect
+                                key={point.day}
+                                x={di}
+                                y={24 - barH}
+                                width={0.85}
+                                height={barH}
+                                fill={seriesColor(index)}
+                                fillOpacity={count ? 0.92 : 0.16}
+                              >
+                                <title>{`${point.day}: ${count}`}</title>
+                              </rect>
+                            );
+                          })}
+                        </svg>
                       </div>
                     </div>
                   ))}
@@ -1167,15 +1224,13 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
         )}
       </Card>
 
-      {detail && (
-        <BucketDrawer
-          target={detail}
-          start={start}
-          end={end}
-          step={schemeOf(detail.platform, schemeKeyOf(detail.platform)).step}
-          onClose={() => setDetail(null)}
-        />
-      )}
+      <BucketDrawer
+        target={detail}
+        start={start}
+        end={end}
+        step={detail ? schemeOf(detail.platform, schemeKeyOf(detail.platform)).step : null}
+        onClose={() => setDetail(null)}
+      />
     </div>
   );
 }

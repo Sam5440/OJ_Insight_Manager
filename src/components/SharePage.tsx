@@ -9,10 +9,11 @@ import {
   Skeleton,
 } from '@/components/ui';
 import { api } from '@/lib/api';
-import { LanguageSwitcher, useI18n } from '@/lib/i18n';
-import { ThemeSwitcher, useTheme } from '@/lib/theme';
+import { useI18n } from '@/lib/i18n';
+import { useTheme } from '@/lib/theme';
 import { countCellValue, DifficultyDistribution, LeaderboardList, PlatformSummaryList, StatCards } from './AnalyticsPrimitives';
 import Heatmap from './Heatmap';
+import { PageHeader, ThemeLangControls } from './PageChrome';
 import { BrandMark } from './Sidebar';
 import type { ShareView } from '@/types';
 
@@ -25,6 +26,8 @@ export default function SharePage({ token }: { token: string }) {
 
   useEffect(() => {
     let alive = true;
+    setView(null);
+    setError('');
     api.share(token)
       .then((d) => { if (alive) setView(d); })
       .catch((e) => { if (alive) setError(String((e as Error)?.message || e)); });
@@ -32,27 +35,23 @@ export default function SharePage({ token }: { token: string }) {
   }, [token]);
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-6xl flex-col gap-4 p-4 sm:p-6">
-      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
-            {t('share.eyebrow')}
-          </span>
-          <h1 className="text-2xl font-bold leading-tight text-foreground">
-            {view
-              ? (view.type === 'user'
-                  ? t('share.userTitle', { name: view.name })
-                  : t('share.groupTitle', { name: view.name }))
-              : t('share.title')}
-          </h1>
-          <p className="text-xs text-muted-foreground">{t('share.subtitle')}</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <LanguageSwitcher compact />
-          <ThemeSwitcher theme={theme} onChange={setTheme} compact />
-          <BrandMark />
-        </div>
-      </header>
+    <div className="mx-auto flex min-h-dvh max-w-6xl flex-col gap-4 p-4 pt-[max(16px,var(--safe-top))] pb-[max(24px,var(--safe-bottom))] sm:p-6">
+      <PageHeader
+        className="border-b border-border pb-4"
+        eyebrow={t('share.eyebrow')}
+        title={view
+          ? (view.type === 'user'
+              ? t('share.userTitle', { name: view.name })
+              : t('share.groupTitle', { name: view.name }))
+          : t('share.title')}
+        description={t('share.subtitle')}
+        actions={
+          <>
+            <ThemeLangControls theme={theme} onChangeTheme={setTheme} compact />
+            <BrandMark />
+          </>
+        }
+      />
 
       {error && <InlineNotice tone="error">{error}</InlineNotice>}
 
@@ -84,19 +83,21 @@ export default function SharePage({ token }: { token: string }) {
             </div>
           </Card>
 
-          <Card>
-            <CardHeader>
-              <CardTitleGroup
-                eyebrow={`ACTIVITY · ${view.range?.start} — ${view.range?.end}`}
-                title={t('share.heatmapTitle')}
+          {view.range && (
+            <Card>
+              <CardHeader>
+                <CardTitleGroup
+                  eyebrow={`ACTIVITY · ${view.range.start} — ${view.range.end}`}
+                  title={t('share.heatmapTitle')}
+                />
+              </CardHeader>
+              <Heatmap
+                startDay={view.range.start}
+                endDay={view.range.end}
+                daily={view.snapshot.daily}
               />
-            </CardHeader>
-            <Heatmap
-              startDay={view.range!.start}
-              endDay={view.range!.end}
-              daily={view.snapshot.daily}
-            />
-          </Card>
+            </Card>
+          )}
 
           <div className="grid gap-4 lg:grid-cols-2">
             <Card>

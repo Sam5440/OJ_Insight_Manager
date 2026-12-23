@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import {
   Badge,
   ChevronRightIcon,
@@ -7,6 +7,7 @@ import {
   InlineNotice,
   Skeleton,
 } from '@/components/ui';
+import { toDay } from '@/lib/date';
 import { useI18n } from '@/lib/i18n';
 import { formatSubmissionMinute } from '@/lib/submissions';
 import { cn } from '@/lib/utils';
@@ -15,7 +16,7 @@ import type { ProblemSubmissionGroup, RecordItem } from '@/types';
 
 export type TimelineItem = RecordItem | NonNullable<ProblemSubmissionGroup['submissions']>[number];
 
-export function ProblemGroupCard({
+export const ProblemGroupCard = memo(function ProblemGroupCard({
   group,
   open,
   rows,
@@ -35,9 +36,7 @@ export function ProblemGroupCard({
   detailsHref?: string;
 }) {
   const { t } = useI18n();
-  const latestDay = group.latest_epoch_second != null
-    ? new Date((group.latest_epoch_second + 8 * 3600) * 1000).toISOString().slice(0, 10)
-    : null;
+  const latestDay = group.latest_epoch_second != null ? toDay(group.latest_epoch_second) : null;
 
   return (
     <article className="overflow-hidden rounded-[var(--radius-md)] border border-border bg-card transition-colors hover:border-[var(--line-strong)]">
@@ -45,7 +44,7 @@ export function ProblemGroupCard({
         type="button"
         aria-expanded={open}
         onClick={onToggle}
-        className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 p-3 text-left transition-colors hover:bg-secondary/40 cursor-pointer"
+        className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 p-3 text-left whitespace-normal transition-colors hover:bg-secondary/40 cursor-pointer"
       >
         <ChevronRightIcon
           size={15}
@@ -121,7 +120,7 @@ export function ProblemGroupCard({
               href={detailsHref}
               target="_blank"
               rel="noreferrer"
-              className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+              className="mt-2 inline-flex min-h-8 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground touch-target"
             >
               <ExternalLinkIcon size={13} trigger="none" />
               <span>{t('sub.openInPlatform')}</span>
@@ -131,4 +130,4 @@ export function ProblemGroupCard({
       )}
     </article>
   );
-}
+});

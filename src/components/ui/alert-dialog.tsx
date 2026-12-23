@@ -48,10 +48,10 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               'transition-opacity duration-[var(--dur-fast)] data-[starting-style]:opacity-0 data-[ending-style]:opacity-0',
             )}
           />
-          <BaseAlert.Viewport className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center p-4">
+          <BaseAlert.Viewport className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center p-4 pl-[max(16px,var(--safe-left))] pr-[max(16px,var(--safe-right))]">
             <BaseAlert.Popup
               className={cn(
-                'flex w-full max-w-[420px] flex-col gap-4 rounded-[var(--radius-2xl)] border border-border bg-card p-4 text-card-foreground shadow-[var(--shadow)]',
+                'flex max-h-[calc(100dvh-32px)] w-full max-w-[420px] flex-col gap-4 overflow-y-auto rounded-[var(--radius-2xl)] border border-border bg-card p-4 text-card-foreground shadow-[var(--shadow)]',
                 'transition-[opacity,transform] duration-[var(--dur-fast)] ease-[var(--ease-out)]',
                 'data-[starting-style]:opacity-0 data-[starting-style]:scale-95',
                 'data-[ending-style]:opacity-0 data-[ending-style]:scale-95',

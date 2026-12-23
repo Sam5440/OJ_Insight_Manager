@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIcon,
   BarChartIcon,
@@ -21,10 +21,11 @@ import {
   type SelectOption,
 } from '@/components/ui';
 import { isTauri } from '@/lib/api';
-import { LanguageSwitcher, useI18n } from '@/lib/i18n';
-import { getPlatformName, PLATFORM_META, PLATFORM_ORDER } from '@/lib/platforms';
-import { ThemeSwitcher } from '@/lib/theme';
+import { useI18n } from '@/lib/i18n';
+import { getPlatformName, PLATFORM_ORDER } from '@/lib/platforms';
 import { cn } from '@/lib/utils';
+import { PlatformDot } from './AnalyticsPrimitives';
+import { ThemeLangControls } from './PageChrome';
 import type { GroupInfo, Platform, ThemeName, UserLite } from '@/types';
 
 export type Page =
@@ -68,9 +69,8 @@ export function BrandMark({ className }: { className?: string }) {
 
 /**
  * Divided Sidebar (vibedesign No.036):
- * - Desktop: collapsible 240px <-> 64px icon rail (icons keep exact position; single toggle button).
- * - Mobile (< 900px): slide-in overlay drawer.
- * - Strictly separates General vs Admin Tools (fixes prior `public tools` labeling bug).
+ * - Desktop (>= 1024px): collapsible 240px <-> 64px icon rail.
+ * - Mobile & square foldables (< 1024px): slide-in overlay drawer with Escape close & inert hidden state.
  */
 export default function Sidebar({
   page,
@@ -110,21 +110,56 @@ export default function Sidebar({
     });
   };
 
-  const groupNameMap = new Map(groups.map((g) => [g.id, g.name]));
-  const orderedGroups = [...groups.map((g) => g.id as string | null), null];
-  const userOptions: SelectOption[] = [];
-  for (const gid of orderedGroups) {
-    const label = gid ? (groupNameMap.get(gid) || t('common.ungrouped')) : t('common.ungrouped');
-    for (const user of users) {
-      if ((user.groupId ?? null) === gid) {
-        userOptions.push({
-          value: user.id,
-          label: user.adminOnly ? `${user.name} (${t('common.adminOnly')})` : user.name,
-          group: groups.length > 0 ? label : undefined,
-        });
+  const asideRef = useRef<HTMLElement | null>(null);
+  const [isDesktop, setIsDesktop] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true));
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const sync = () => setIsDesktop(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  useEffect(() => {
+    const node = asideRef.current;
+    if (!node) return;
+    if (!isDesktop && !open) {
+      node.setAttribute('inert', '');
+    } else {
+      node.removeAttribute('inert');
+    }
+  }, [isDesktop, open]);
+
+  useEffect(() => {
+    if (!open || isDesktop) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, isDesktop, onClose]);
+
+  const userOptions = useMemo<SelectOption[]>(() => {
+    const groupNameMap = new Map(groups.map((g) => [g.id, g.name]));
+    const orderedGroups = [...groups.map((g) => g.id as string | null), null];
+    const out: SelectOption[] = [];
+    for (const gid of orderedGroups) {
+      const label = gid ? (groupNameMap.get(gid) || t('common.ungrouped')) : t('common.ungrouped');
+      for (const user of users) {
+        if ((user.groupId ?? null) === gid) {
+          out.push({
+            value: user.id,
+            label: user.adminOnly ? `${user.name} (${t('common.adminOnly')})` : user.name,
+            group: groups.length > 0 ? label : undefined,
+          });
+        }
       }
     }
-  }
+    return out;
+  }, [groups, users, t]);
+
+  const currentUser = useMemo(() => users.find((u) => u.id === currentUserId), [users, currentUserId]);
 
   const go = (p: Page) => { onChange(p); onClose?.(); };
   const pick = (id: string) => { onChangeUser(id); onClose?.(); };
@@ -191,6 +226,8 @@ export default function Sidebar({
       />
 
       <aside
+        ref={asideRef}
+        aria-hidden={!isDesktop && !open ? true : undefined}
         className={cn(
           'fixed inset-y-0 left-0 z-[var(--z-sidebar)] flex flex-col border-r border-border bg-surface text-foreground',
           'transition-[width,transform] duration-[var(--dur-base)] ease-[var(--ease-out)]',
@@ -198,7 +235,7 @@ export default function Sidebar({
           collapsed ? 'lg:w-[var(--sidebar-w-collapsed)]' : 'lg:w-[var(--sidebar-w)]',
           'w-[min(82vw,288px)]',
           open ? 'translate-x-0 shadow-[var(--shadow)]' : '-translate-x-full lg:shadow-none',
-          'pt-[var(--safe-top)] pb-[var(--safe-bottom)]',
+          'pt-[var(--safe-top)] pb-[var(--safe-bottom)] pl-[var(--safe-left)]',
         )}
       >
         {/* Top brand + single collapse/close toggle */}
@@ -245,7 +282,7 @@ export default function Sidebar({
           <div className="mb-2 flex items-center gap-1.5 text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
             <UsersIcon size={12} trigger="none" />
             <span>{t('nav.currentUser')}</span>
-            {users.find((u) => u.id === currentUserId)?.adminOnly && (
+            {currentUser?.adminOnly && (
               <LockIcon size={12} className="ml-auto text-[var(--warn)]" trigger="none" />
             )}
           </div>
@@ -260,7 +297,7 @@ export default function Sidebar({
         </div>
 
         {/* Scrollable Navigation */}
-        <nav className="flex flex-1 flex-col gap-1 overflow-y-auto p-3" aria-label={t('common.appName')}>
+        <nav className="flex flex-1 flex-col gap-1 overflow-y-auto p-3" aria-label={t('nav.section.analytics')}>
           <div className={cn('px-3 pb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-subtle', collapsed && 'lg:h-5 lg:px-0 lg:text-transparent lg:select-none')}>
             {t('nav.section.analytics')}
           </div>
@@ -286,7 +323,7 @@ export default function Sidebar({
                   collapsed && 'lg:justify-center lg:px-0',
                 )}
               >
-                <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} aria-hidden="true" />
+                <PlatformDot platform={p} />
                 <span className={cn('truncate', collapsed && 'lg:sr-only')}>{label}</span>
               </button>
             );
@@ -312,25 +349,29 @@ export default function Sidebar({
 
         {/* Pinned Footer */}
         <div className={cn('shrink-0 border-t border-border-soft p-3 flex flex-col gap-2', collapsed && 'lg:items-center lg:px-2')}>
-          <Tooltip content={t('nav.adminPortal')} side="right">
-            <a
-              href="#/admin"
-              onClick={onClose}
-              data-kubai-trigger=""
-              className={cn(
-                'flex h-9 w-full items-center gap-2 rounded-[var(--radius-sm)] border border-border bg-card px-3 text-xs font-medium text-foreground',
-                'hover:bg-secondary transition-colors no-underline',
-                collapsed && 'lg:w-9 lg:justify-center lg:px-0',
-              )}
-            >
-              <ShieldCheckIcon size={14} trigger="parent" />
-              <span className={cn('truncate', collapsed && 'lg:sr-only')}>{t('nav.adminPortal')}</span>
-            </a>
-          </Tooltip>
+          {(() => {
+            const link = (
+              <a
+                href="#/admin"
+                onClick={onClose}
+                data-kubai-trigger=""
+                className={cn(
+                  'flex h-9 w-full items-center gap-2 rounded-[var(--radius-sm)] border border-border bg-card px-3 text-xs font-medium text-foreground',
+                  'hover:bg-secondary transition-colors no-underline',
+                  collapsed && 'lg:w-9 lg:justify-center lg:px-0',
+                )}
+              >
+                <ShieldCheckIcon size={14} trigger="parent" />
+                <span className={cn('truncate', collapsed && 'lg:sr-only')}>{t('nav.adminPortal')}</span>
+              </a>
+            );
+            return collapsed ? <Tooltip content={t('nav.adminPortal')} side="right">{link}</Tooltip> : link;
+          })()}
 
           <div className={cn('flex items-center justify-between gap-2', collapsed && 'lg:hidden')}>
-            {onChangeTheme && <ThemeSwitcher theme={theme || 'light'} onChange={onChangeTheme} compact />}
-            <LanguageSwitcher compact />
+            {onChangeTheme ? (
+              <ThemeLangControls theme={theme || 'light'} onChangeTheme={onChangeTheme} compact className="w-full justify-between" />
+            ) : null}
           </div>
 
           <div className={cn('flex items-center gap-1.5 font-mono text-[0.6875rem] text-subtle', collapsed && 'lg:hidden')}>
@@ -350,12 +391,16 @@ export default function Sidebar({
 export function MobileBottomNav({
   page,
   onChange,
+  activeLabel,
 }: {
   page: Page;
   onChange: (page: Page) => void;
+  activeLabel?: string;
 }) {
   const { t } = useI18n();
   const [compact, setCompact] = useState(false);
+  const compactRef = useRef(false);
+  compactRef.current = compact;
 
   useEffect(() => {
     let lastY = window.scrollY;
@@ -366,14 +411,14 @@ export function MobileBottomNav({
       const y = window.scrollY;
       const delta = y - lastY;
       if (y < 48) {
-        if (compact) {
+        if (compactRef.current) {
           setCompact(false);
           lockedUntil = now + 260;
         }
-      } else if (delta > 10 && !compact) {
+      } else if (delta > 10 && !compactRef.current) {
         setCompact(true);
         lockedUntil = now + 260;
-      } else if (delta < -10 && compact) {
+      } else if (delta < -10 && compactRef.current) {
         setCompact(false);
         lockedUntil = now + 260;
       }
@@ -381,7 +426,7 @@ export function MobileBottomNav({
     };
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
-  }, [compact]);
+  }, []);
 
   const items: Array<{ page: Page; label: string; icon: typeof BarChartIcon }> = [
     { page: 'insights', label: t('nav.insights'), icon: BarChartIcon },
@@ -390,25 +435,34 @@ export function MobileBottomNav({
     { page: 'compare', label: t('nav.compare'), icon: ChartCombinedIcon },
   ];
 
-  const activeItem = items.find((i) => i.page === page) || items[0];
+  const matchedItem = items.find((i) => i.page === page);
+  const fallbackIcon = page === 'feed' ? TrendingUpIcon
+    : page === 'monitor' ? ActivityIcon
+      : page === 'export' ? DownloadIcon
+        : page === 'data' ? DatabaseIcon
+          : page === 'settings' ? SettingsIcon
+            : page === 'about' ? HelpIcon
+              : FileTextIcon;
+  const PillIcon = matchedItem?.icon ?? fallbackIcon;
+  const pillLabel = matchedItem?.label ?? activeLabel ?? page;
 
   return (
     <div
-      className="mobile-bottom-nav fixed inset-x-0 bottom-0 z-[var(--z-bottom-nav)] flex justify-center px-4 pb-[max(12px,var(--safe-bottom))] pointer-events-none lg:hidden"
+      className="mobile-bottom-nav fixed inset-x-0 bottom-0 z-[var(--z-bottom-nav)] flex justify-center px-3 pl-[max(12px,var(--safe-left))] pr-[max(12px,var(--safe-right))] pb-[max(12px,var(--safe-bottom))] pointer-events-none lg:hidden"
     >
       <nav
-        aria-label={t('common.appName')}
+        aria-label="Quick navigation"
         onClick={compact ? () => setCompact(false) : undefined}
         className={cn(
-          'pointer-events-auto flex items-center gap-1 rounded-full border border-border bg-card/92 p-1.5 backdrop-blur-md shadow-[var(--shadow-md)]',
+          'pointer-events-auto flex max-w-full items-center gap-0.5 sm:gap-1 rounded-full border border-border bg-card/94 p-1.5 backdrop-blur-md shadow-[var(--shadow-md)]',
           'transition-all duration-[var(--dur-base)] ease-[var(--ease-out)]',
-          compact && 'px-3 cursor-pointer',
+          compact ? 'px-3 cursor-pointer' : 'w-full max-w-[380px]',
         )}
       >
         {compact ? (
           <div className="flex h-9 items-center gap-2 px-1 text-xs font-semibold text-foreground">
-            <activeItem.icon size={16} trigger="none" />
-            <span>{activeItem.label}</span>
+            <PillIcon size={16} trigger="none" />
+            <span className="max-w-[180px] truncate">{pillLabel}</span>
           </div>
         ) : (
           items.map((item) => {
@@ -421,14 +475,14 @@ export function MobileBottomNav({
                 aria-current={active ? 'page' : undefined}
                 onClick={() => onChange(item.page)}
                 className={cn(
-                  'flex h-10 min-w-[68px] flex-col items-center justify-center gap-0.5 rounded-full px-3 text-[0.6875rem] font-medium transition-colors cursor-pointer',
+                  'flex h-10 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-1.5 sm:px-3 text-[0.6875rem] font-medium transition-colors cursor-pointer',
                   active
                     ? 'bg-primary text-primary-foreground'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
                 <Icon size={15} trigger="none" />
-                <span className="leading-none">{item.label}</span>
+                <span className="max-w-full truncate leading-none">{item.label}</span>
               </button>
             );
           })

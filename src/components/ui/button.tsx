@@ -6,9 +6,9 @@ import { RefreshIcon } from './icons';
 
 export const buttonVariants = cva(
   [
-    'ui-btn inline-flex items-center justify-center gap-2 shrink-0 whitespace-nowrap font-medium',
+    'ui-btn inline-flex items-center justify-center gap-2 shrink-0 whitespace-nowrap font-medium select-none',
     'border border-transparent transition-[background-color,color,border-color,box-shadow,transform] duration-[var(--dur-fast)] ease-[var(--ease-strong-out)]',
-    'cursor-pointer select-none outline-none',
+    'cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
     'disabled:pointer-events-none disabled:opacity-50',
     'active:scale-[0.985]',
     '[&_svg]:pointer-events-none [&_svg]:shrink-0',

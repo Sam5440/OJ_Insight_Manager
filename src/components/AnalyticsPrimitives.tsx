@@ -136,7 +136,7 @@ export function DifficultyDistribution({ data, showSummary = false }: { data: Di
               aria-pressed={isAct}
               onClick={() => setSelected(platform)}
               className={cn(
-                'inline-flex h-7 items-center gap-1.5 rounded-[var(--radius-sm)] border px-2 text-xs font-medium transition-colors cursor-pointer',
+                'inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] border px-2.5 text-xs font-medium transition-colors cursor-pointer touch-target',
                 isAct
                   ? 'border-border-strong bg-secondary text-foreground'
                   : 'border-transparent text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
@@ -151,13 +151,15 @@ export function DifficultyDistribution({ data, showSummary = false }: { data: Di
 
       <div
         className="flex h-44 items-end gap-2 overflow-x-auto pb-1 pt-2"
-        role="img"
+        role="list"
         aria-label={`${getPlatformName(active, locale)} ${t('dash.difficulty')}: ${total}`}
       >
         {shown.map((row, i) => (
           <div
             key={`${row.platform}-${row.label}-${i}`}
+            role="listitem"
             title={`${row.label}: ${row.count}`}
+            aria-label={`${row.label}: ${formatNumber(row.count)}`}
             className="flex h-full min-w-[36px] flex-1 flex-col items-center justify-end gap-1"
           >
             <span className="font-mono text-[0.6875rem] tabular-nums text-muted-foreground">
@@ -237,7 +239,7 @@ export function PlatformSummaryList({
             key={row.platform}
             type="button"
             onClick={() => onSelect?.(row.platform)}
-            className="flex min-h-11 w-full items-center gap-3 rounded-[var(--radius-sm)] px-2 py-2 hover:bg-secondary/60 transition-colors cursor-pointer"
+            className="flex min-h-11 w-full items-center gap-3 rounded-[var(--radius-sm)] px-2 py-2 whitespace-normal hover:bg-secondary/60 transition-colors cursor-pointer"
           >
             {inner}
           </button>
@@ -261,13 +263,12 @@ export function StatCards({ stats }: { stats: SnapshotStats }) {
     { label: t('stat.peak'), value: stats.peak_count, sub: stats.peak_day || '—', icon: ActivityIcon },
   ];
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
       {cards.map(({ label, value, sub, icon: Icon }) => (
         <div
           key={label}
-          title={sub}
           data-kubai-trigger=""
-          className="flex min-w-0 flex-col gap-2 rounded-[var(--radius-md)] border border-border bg-surface/60 p-4"
+          className="flex min-w-0 flex-col gap-2 rounded-[var(--radius-md)] border border-border bg-surface/60 p-3 sm:p-4"
         >
           <div className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
             <span className="truncate">{label}</span>
@@ -372,7 +373,7 @@ export function LeaderboardRow({
         type="button"
         onClick={() => onPick({ id: row.userId, name: row.userName })}
         title={t('insights.pickHint')}
-        className="flex w-full items-center gap-3 rounded-[var(--radius-sm)] px-3 py-3 text-left transition-colors hover:bg-secondary/60 cursor-pointer"
+        className="flex w-full items-center gap-3 rounded-[var(--radius-sm)] px-3 py-3 text-left whitespace-normal transition-colors hover:bg-secondary/60 cursor-pointer"
       >
         {content}
       </button>

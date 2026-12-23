@@ -110,7 +110,7 @@ export function Select({
         >
           <BaseSelect.Popup
             className={cn(
-              'min-w-[var(--anchor-width)] max-w-[min(360px,calc(100vw-32px))] max-h-[min(360px,var(--available-height))]',
+              'min-w-[min(var(--anchor-width),calc(100vw-32px))] max-w-[min(360px,calc(100vw-32px))] max-h-[min(360px,var(--available-height))]',
               'flex flex-col overflow-hidden rounded-[var(--radius-lg)] border border-border bg-popover text-popover-foreground shadow-[var(--shadow-md)]',
               'origin-[var(--transform-origin)]',
               'data-[starting-style]:opacity-0 data-[starting-style]:scale-95',
@@ -119,7 +119,7 @@ export function Select({
             )}
           >
             {autoSearch && (
-              <div className="flex items-center gap-2 border-b border-border-soft p-2">
+              <div className="flex items-center gap-2 border-b border-border-soft p-2 focus-within:bg-secondary/40 transition-colors">
                 <SearchIcon size={14} className="text-subtle shrink-0" trigger="none" />
                 <input
                   type="text"
@@ -128,7 +128,7 @@ export function Select({
                   onKeyDown={(e) => e.stopPropagation()}
                   placeholder={searchPlaceholder || t('common.search')}
                   aria-label={t('common.search')}
-                  className="h-7 w-full min-w-0 bg-transparent text-sm text-foreground placeholder:text-subtle outline-none"
+                  className="h-7 w-full min-w-0 bg-transparent text-sm text-foreground placeholder:text-subtle outline-none focus-visible:outline-none"
                 />
               </div>
             )}

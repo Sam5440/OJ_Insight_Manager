@@ -102,9 +102,9 @@ export function SubmissionTimelineRow({
       )}
     >
       {leading}
-      <time className="w-[128px] shrink-0 text-subtle">{formatSubmissionMinute(row.epoch_second)}</time>
+      <time className="shrink-0 text-subtle sm:w-[128px]">{formatSubmissionMinute(row.epoch_second)}</time>
       {!hideLanguage && (
-        <span className="w-[112px] shrink-0 truncate text-muted-foreground">
+        <span className="max-w-[140px] shrink-0 truncate text-muted-foreground sm:w-[112px]">
           {row.language || t('sub.langUnknown')}
         </span>
       )}
