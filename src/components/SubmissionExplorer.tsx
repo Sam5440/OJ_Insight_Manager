@@ -1,10 +1,25 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Code2, ExternalLink, RefreshCw, Search } from 'lucide-react';
 import { api, isTauri } from '../lib/api';
 import { PLATFORM_META, PLATFORM_ORDER } from '../lib/platforms';
 import { errText } from '../lib/errors';
-import type { Platform, ProblemSubmissionGroup, RecordItem, SubmissionCode, UserLite } from '../types';
+import type { Platform, ProblemSubmissionEntry, ProblemSubmissionGroup, RecordItem, SubmissionCode, UserLite } from '../types';
 import { Select } from './ui/select';
+
+/** 时间线里的一行：后端内联的 Entry 或回退接口返回的完整记录，字段名一致可统一渲染 */
+type TimelineRow = ProblemSubmissionEntry | RecordItem;
+
+const stamp = (epoch: number) =>
+  new Date((epoch + 8 * 3600) * 1000).toISOString().slice(0, 16).replace('T', ' ');
+
+const isAC = (row: TimelineRow) => String(row.verdict || '').toUpperCase() === 'AC';
+
+/** 题头摘要：首次 AC 时间 + AC 前提交次数；从未 AC 时给出总提交数 */
+function groupMeta(group: ProblemSubmissionGroup) {
+  const before = group.attempts_before_first_ac ?? 0;
+  if (group.first_ac_at == null) return `尚未 AC · 共 ${group.submission_count} 次提交`;
+  return `首次 AC ${stamp(group.first_ac_at)} · AC 前 ${before} 次提交`;
+}
 
 export default function SubmissionExplorer({ userId, users }: { userId: string; users: UserLite[] }) {
   const [selectedUser, setSelectedUser] = useState(userId);
@@ -13,7 +28,7 @@ export default function SubmissionExplorer({ userId, users }: { userId: string; 
   const [end, setEnd] = useState('');
   const [query, setQuery] = useState('');
   const [groups, setGroups] = useState<ProblemSubmissionGroup[]>([]);
-  const [attempts, setAttempts] = useState<Record<string, RecordItem[]>>({});
+  const [attempts, setAttempts] = useState<Record<string, TimelineRow[]>>({});
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -35,24 +50,29 @@ export default function SubmissionExplorer({ userId, users }: { userId: string; 
   }, [selectedUser, platform, start, end, query]);
   const userOptions = users.map((user) => ({ value: user.id, label: user.name + (user.adminOnly ? ' 🔒' : '') }));
   const platformOptions = [{ value: '', label: '全部平台' }, ...PLATFORM_ORDER.map((p) => ({ value: p, label: PLATFORM_META[p].name }))];
-  const openCode = async (row: RecordItem) => {
+  const openCode = async (platformId: Platform, submissionId: string) => {
     setCode(null); setCodeError(''); setCodeLoading(true);
-    try { setCode(await api.submissionCode(row.userId || selectedUser, row.platform, row.submission_id)); }
+    try { setCode(await api.submissionCode(selectedUser, platformId, submissionId)); }
     catch (e) { setCodeError(errText(e)); }
     finally { setCodeLoading(false); }
   };
+  // 展开优先用列表接口已返回的 submissions；仅当缺失时才回退到再请求一次（兼容桌面分支与旧接口）
   const toggleGroup = async (group: ProblemSubmissionGroup) => {
     const key = group.platform + ':' + group.problem_key;
     if (expanded === key) { setExpanded(null); return; }
     setExpanded(key);
     if (attempts[key]) return;
+    if (group.submissions?.length) {
+      setAttempts((current) => ({ ...current, [key]: group.submissions as TimelineRow[] }));
+      return;
+    }
     try {
       const data = await api.userPlatforms(selectedUser, [group.platform as Platform], start || null, end || null, { problemKey: group.problem_key, limit: 5000, offset: 0 });
       setAttempts((current) => ({ ...current, [key]: data.records || [] }));
     } catch (reason) { setError(errText(reason)); }
   };
   return <>
-    <header className="topbar"><div><small>SUBMISSIONS · UTC+8</small><h1>提交记录</h1><p>按成员、平台与日期筛选，展开题目查看每一条已同步提交和可用的判题结果。</p></div>
+    <header className="topbar"><div><small>SUBMISSIONS · UTC+8</small><h1>提交记录</h1><p>按成员、平台与日期筛选；每题默认显示首次 AC 时间与 AC 前提交次数，展开可看每一次提交。</p></div>
       <button className="primary" onClick={() => { setQuery((value) => value); setOffset(0); }} disabled={loading}><RefreshCw size={15} className={loading ? 'spin' : ''}/>刷新</button></header>
     <section className="panel submission-explorer">
       <div className="submission-filters">
@@ -68,20 +88,37 @@ export default function SubmissionExplorer({ userId, users }: { userId: string; 
       <div className="submission-groups">{groups.map((group) => {
         const key = group.platform + ':' + group.problem_key;
         const platformId = group.platform as Platform;
+        const rows = attempts[key] || [];
+        const canFetchCode = isAdmin && ['codeforces', 'atcoder', 'qoj'].includes(platformId);
         return <article className="submission-group" key={key}>
           <button className="submission-group-head" onClick={() => toggleGroup(group)}>
             <span className="oj-badge" style={{ color: PLATFORM_META[platformId].accent, borderColor: PLATFORM_META[platformId].accent }}>{PLATFORM_META[platformId].short}</span>
             <span className="submission-problem"><strong>{group.problem_id || group.problem_name || '未知题目'}</strong><small>{group.problem_name}</small></span>
             {group.difficulty && <span className="pill">难度 {group.difficulty}</span>}
-            <span className="submission-attempt-count">{group.submission_count} 条记录 · {group.platform === 'luogu' || group.platform === 'leetcode' ? '活动量' : 'AC/尝试'}</span>
+            <span className="submission-group-meta" title="默认展示首次 AC 时间与 AC 前总提交次数">{groupMeta(group)}</span>
+            <span className="submission-attempt-count">{group.submission_count} 条</span>
             <span className="submission-group-date">最近 {new Date(((group.latest_epoch_second || 0) + 8 * 3600) * 1000).toISOString().slice(0, 10)}</span>
           </button>
-          {expanded === key && <div className="submission-attempts">{(attempts[key] || []).map((attempt) => <div className="submission-attempt" key={attempt.submission_id}>
-            <span>{new Date((attempt.epoch_second + 8 * 3600) * 1000).toISOString().slice(0, 16).replace('T', ' ')}</span>
-            <span>{attempt.language || '语言未知'}</span><span className="submission-verdict">{attempt.verdict || 'AC'}</span>{attempt.score != null && <span>得分 {attempt.score}</span>}<code>#{attempt.submission_id}</code>
-            {attempt.problem_url && <a href={attempt.problem_url} target="_blank" rel="noreferrer" aria-label="打开题目"><ExternalLink size={14}/></a>}
-            {isAdmin && ['codeforces', 'atcoder', 'qoj'].includes(attempt.platform) && <button className="btn-ghost" onClick={() => openCode(attempt)}><Code2 size={14}/>查看代码</button>}
-          </div>)}</div>}
+          {expanded === key && <div className="submission-timeline">
+            {!rows.length && <div className="submission-timeline-empty">正在读取该题的提交明细…</div>}
+            {rows.map((row) => {
+              const ac = isAC(row);
+              const firstAc = !!group.first_ac_submission_id && String(row.submission_id) === String(group.first_ac_submission_id);
+              return <div className={`submission-timeline-row${ac ? ' ac' : ''}`} key={String(row.submission_id)}>
+                <span>{stamp(row.epoch_second)}</span>
+                <span className="hide-sm">{row.language || '语言未知'}</span>
+                <span className="verdict">{row.verdict || 'AC'}</span>
+                {firstAc && <span className="submission-firstac">首个 AC</span>}
+                {row.score != null && <span className="hide-sm">得分 {row.score}</span>}
+                <code className="hide-sm">#{row.submission_id}</code>
+                <span className="submission-timeline-actions">
+                  {canFetchCode
+                    ? <button className="btn-ghost" onClick={() => openCode(platformId, String(row.submission_id))}><Code2 size={13} />查看代码</button>
+                    : row.problem_url && <a className="btn-ghost" href={row.problem_url} target="_blank" rel="noreferrer"><ExternalLink size={13} />站外提交</a>}
+                </span>
+              </div>;
+            })}
+          </div>}
         </article>;
       })}</div>
       {offset + groups.length < total && <button className="btn-ghost" onClick={async () => { const next = offset + 100; setLoading(true); try { const page = await api.userPlatforms(selectedUser, platform ? [platform as Platform] : [], start || null, end || null, { grouped: true, limit: 100, offset: next, q: query || undefined }); setGroups((current) => [...current, ...(page.problem_groups || [])]); setTotal(page.total || 0); setOffset(next); } catch (reason) { setError(errText(reason)); } finally { setLoading(false); } }}>加载更多题目</button>}

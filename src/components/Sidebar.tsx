@@ -4,7 +4,7 @@ import { PLATFORM_META, PLATFORM_ORDER } from '../lib/platforms';
 import type { GroupInfo, Platform, ThemeName, UserLite } from '../types';
 import { Select } from './ui/select';
 
-export type Page = 'overview' | 'summary' | 'customstats' | 'leaderboard' | 'feed' | 'monitor' | 'submissions' | 'compare' | 'export' | 'report' | 'data' | 'settings' | 'about' | Platform;
+export type Page = 'overview' | 'insights' | 'feed' | 'monitor' | 'submissions' | 'compare' | 'export' | 'report' | 'data' | 'settings' | 'about' | Platform;
 
 const THEME_ICONS: Record<ThemeName, typeof Moon> = { dark: Moon, light: Sun, gray: Sunset, shadcn: Component };
 const THEME_ORDER: ThemeName[] = ['dark', 'light', 'gray', 'shadcn'];
@@ -41,9 +41,7 @@ export default function Sidebar({ page, onChange, users, groups, currentUserId, 
         </div>
         <nav>
           <button className={page === 'overview' ? 'active' : ''} onClick={() => go('overview')}><LayoutDashboard size={16} />总览</button>
-          <button className={page === 'summary' ? 'active' : ''} onClick={() => go('summary')}><Users size={16} />全站汇总</button>
-          <button className={page === 'customstats' ? 'active' : ''} onClick={() => go('customstats')}><CalendarRange size={16} />自定义统计</button>
-          <button className={page === 'leaderboard' ? 'active' : ''} onClick={() => go('leaderboard')}><ListOrdered size={16} />排行榜</button>
+          <button className={page === 'insights' ? 'active' : ''} onClick={() => go('insights')}><LayoutDashboard size={16} />进度总览</button>
           <button className={page === 'feed' ? 'active' : ''} onClick={() => go('feed')}><TrendingUp size={16} />团队动态</button>
           <button className={page === 'monitor' ? 'active' : ''} onClick={() => go('monitor')}><Activity size={16} />监控队列</button>
           <button className={page === 'submissions' ? 'active' : ''} onClick={() => go('submissions')}><FileText size={16} />提交记录</button>

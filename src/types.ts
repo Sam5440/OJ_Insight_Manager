@@ -119,16 +119,41 @@ export interface AdminUser {
   accounts: Partial<Record<Platform, { account: string; secret: string }>>;
 }
 
+/** 出站代理：默认直连，可配置 HTTP / HTTPS / SOCKS5，并按平台单独覆盖 */
+export type ProxyMode = 'direct' | 'http' | 'https' | 'socks5';
+
+export interface ProxyEntry {
+  mode: ProxyMode;
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+}
+
+export interface ProxySettings extends ProxyEntry {
+  by_platform: Partial<Record<Platform, ProxyEntry>>;
+}
+
 export interface AdminOverview {
   username: string;
   groups: GroupInfo[];
   users: AdminUser[];
-  settings: { schedule: ScheduleSettings; summary: { defaultPeriod: CardPeriod }; notify: NotifySettings; theme: ThemeName };
+  settings: { schedule: ScheduleSettings; summary: { defaultPeriod: CardPeriod }; notify: NotifySettings; theme: ThemeName; proxy?: ProxySettings };
   idle: IdleUser[];
   backups_count: number;
 }
 
 export interface RecordItem extends SubmissionItem { userName: string; userId?: string }
+
+/** 题目维度的一条提交（时间线里展开显示） */
+export interface ProblemSubmissionEntry {
+  submission_id: string;
+  epoch_second: number;
+  verdict: string;
+  language: string;
+  score: number | null;
+  problem_url: string;
+}
 
 export interface ProblemSubmissionGroup {
   platform?: Platform;
@@ -139,7 +164,13 @@ export interface ProblemSubmissionGroup {
   difficulty: string | null;
   submission_count: number;
   latest_epoch_second?: number;
-  submissions?: RecordItem[];
+  /** 首次 AC 的时间戳；从未 AC 时为 null */
+  first_ac_at?: number | null;
+  first_ac_submission_id?: string | null;
+  /** 首次 AC 之前的提交次数（AC 前总提交次数） */
+  attempts_before_first_ac?: number;
+  attempts_total?: number;
+  submissions?: ProblemSubmissionEntry[];
 }
 
 export interface UserPlatformSummary {
@@ -172,17 +203,44 @@ export interface UserPlatformData {
   offset?: number;
 }
 
+/** 单平台切片：多平台对比时每个平台一份，字段与扁平字段一一对应 */
+export interface ComparePlatformSlice {
+  platform: Platform;
+  first_ac: number | null;
+  unique_ac: number | null;
+  accepted_submissions: number | null;
+  submission_total: number;
+  activity: number;
+  active_days: number;
+  avg_difficulty: number | null;
+  max_difficulty: string | null;
+  difficulty: DifficultyBucket[];
+  rating: { rating: number | null; contest_name: string; epoch_second: number; tone?: RatingTone | null } | null;
+  coverage?: 'attempts' | 'accepted' | 'activity';
+  daily_points: Array<{ day: string; count: number }>;
+}
+
 export interface PlatformCompareUser extends UserPlatformSummary {
   user_id: string;
   user_name: string;
   group_id: string | null;
+  /** 提交总数（AC + 尝试，CF / AtCoder 才有尝试记录） */
+  submission_total?: number;
+  avg_difficulty?: number | null;
+  max_difficulty?: string | null;
+  by_platform?: Record<string, ComparePlatformSlice>;
+  difficulty_by_platform?: Record<string, DifficultyBucket[]>;
 }
 
 export interface PlatformCompareData {
   platform: Platform;
+  /** 本次参与对比的全部平台（多平台模式） */
+  platforms?: Platform[];
   start_day: string | null;
   end_day: string | null;
   users: PlatformCompareUser[];
+  /** 平台 → 难度档 → 各用户计数，供分组柱状图 / 堆叠图直接消费 */
+  difficulty_matrix?: Record<string, Array<{ order: number; label: string; byUser: Record<string, number>; total: number }>>;
   daily_points?: Array<{ day: string; users: Record<string, { first_ac: number | null; unique_ac: number | null; accepted_submissions: number | null; activity: number; active_days: number }> }>;
 }
 
@@ -251,18 +309,61 @@ export interface GateHostStat {
   nextAt: number | null;
 }
 
+/** 抓取阶段轨迹：每个阶段一行，note 记录该阶段的条数/游标等明细 */
+export interface MonitorStep {
+  ts: number;
+  label: string;
+  note: string;
+}
+
+/** 上游原文样本：抓取到的原始响应片段，用于核对「平台到底返回了什么」 */
+export interface MonitorTraceSample {
+  url: string;
+  status: number | null;
+  bytes: number | null;
+  sample: string;
+}
+
+/** 与上一次抓取相比的变化 */
+export interface MonitorChanges {
+  first: boolean;
+  prev_at: number | null;
+  submissions: number | null;
+  previous_submissions: number | null;
+  delta_submissions: number | null;
+  activities?: number | null;
+  previous_activities?: number | null;
+  problems?: number | null;
+  previous_problems?: number | null;
+}
+
 export interface MonitorEntry {
   key?: string;
   kind?: 'active' | 'idle';
   userId: string;
   userName: string;
   platform: Platform;
-  state?: 'waiting' | 'running';
+  state?: 'waiting' | 'running' | 'done';
   source?: string;
   enqueuedAt?: number;
   startedAt?: number | null;
   nextAt?: number | null;
   lastSuccessAt: number | null;
+  /** 当前阶段文案与百分比进度 */
+  stage?: string;
+  progress?: number;
+  steps?: MonitorStep[];
+}
+
+/** 已结束的抓取任务：含阶段、原文样本与变化对比 */
+export interface MonitorRecent extends MonitorEntry {
+  ok?: boolean;
+  finishedAt?: number;
+  durationMs?: number | null;
+  summary?: string;
+  counts?: { inserted: number; updated: number; received: number; aggregates: number } | null;
+  changes?: MonitorChanges | null;
+  samples?: MonitorTraceSample[];
 }
 
 export interface RequestLogLine {
@@ -278,8 +379,12 @@ export interface RequestLogLine {
 export interface MonitorData {
   generatedAt: number;
   schedule: ScheduleSettings;
+  /** 当前生效的出站代理（默认直连） */
+  proxy?: ProxySettings | null;
   hosts: GateHostStat[];
   platforms: Array<{ platform: Platform; entries: MonitorEntry[] }>;
+  /** 最近结束的抓取任务（仅管理员可见，含上游原文） */
+  recent?: MonitorRecent[];
   logs: RequestLogLine[];
 }
 

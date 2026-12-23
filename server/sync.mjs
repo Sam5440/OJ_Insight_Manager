@@ -1,5 +1,35 @@
 import { sleep, nowEpoch, host, dayUtc8, dayEndEpoch } from './util.mjs';
 import { gate } from './gate.mjs';
+import { proxyRequestText } from './proxy.mjs';
+
+// 出站上下文：代理配置 + 抓取轨迹。由 index.mjs 的 syncOne 用 withOutbound 包裹，
+// provider 内部无需感知代理，所有请求自动走同一条线路并留痕。
+let activeOutbound = { proxy: null, trace: null };
+const SAMPLE_BYTES = 800;
+
+/** 在一次抓取任务内绑定代理与轨迹收集器 */
+export async function withOutbound(proxy, trace, fn) {
+  const prev = activeOutbound;
+  activeOutbound = { proxy: proxy || null, trace: trace || null };
+  try {
+    return await fn();
+  } finally {
+    activeOutbound = prev;
+  }
+}
+
+/** 记录一条上游响应样本，供监控页展示「抓取原文」 */
+function recordSample(url, status, text, bytes) {
+  const trace = activeOutbound.trace;
+  if (!trace) return;
+  trace.samples.push({
+    url: String(url),
+    status,
+    bytes: bytes ?? Buffer.byteLength(String(text || ''), 'utf8'),
+    sample: String(text || '').slice(0, SAMPLE_BYTES),
+  });
+  if (trace.samples.length > 60) trace.samples.splice(0, trace.samples.length - 60);
+}
 
 export class SyncError extends Error {
   constructor(status, message) {
@@ -79,14 +109,30 @@ async function getText(url, headers, options = {}) {
   let status = null;
   let failure = null;
   try {
-    const resp = await fetch(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(options.timeoutMs || REQUEST_TIMEOUT_MS) });
-    status = resp.status;
-    const text = await readResponseText(resp, options.maxBytes || MAX_RESPONSE_BYTES);
-    if (!resp.ok) {
-      if (status === 403 && options.resourceLabel) throw syncError(options.resourceLabel + '被上游阻止访问（HTTP 403）');
-      const reason = upstreamReason(text);
-      throw syncError('上游 HTTP ' + status + '：' + host(url) + (reason ? ' · ' + reason : ''));
+    const timeoutMs = options.timeoutMs || REQUEST_TIMEOUT_MS;
+    const maxBytes = options.maxBytes || MAX_RESPONSE_BYTES;
+    const proxy = activeOutbound.proxy;
+    let text;
+    if (proxy && proxy.mode && proxy.mode !== 'direct') {
+      const result = await proxyRequestText(url, { headers, timeoutMs, maxBytes }, proxy);
+      status = result.status;
+      text = result.text;
+      if (status < 200 || status >= 300) {
+        if (status === 403 && options.resourceLabel) throw syncError(options.resourceLabel + '被上游阻止访问（HTTP 403）');
+        const reason = upstreamReason(text);
+        throw syncError('上游 HTTP ' + status + '：' + host(url) + (reason ? ' · ' + reason : ''));
+      }
+    } else {
+      const resp = await fetch(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
+      status = resp.status;
+      text = await readResponseText(resp, maxBytes);
+      if (!resp.ok) {
+        if (status === 403 && options.resourceLabel) throw syncError(options.resourceLabel + '被上游阻止访问（HTTP 403）');
+        const reason = upstreamReason(text);
+        throw syncError('上游 HTTP ' + status + '：' + host(url) + (reason ? ' · ' + reason : ''));
+      }
     }
+    recordSample(url, status, text);
     return text;
   } catch (error) {
     failure = error instanceof SyncError ? error : syncError('网络请求失败：' + String(error?.message || error));
@@ -168,21 +214,40 @@ async function postJson(url, headers, body) {
   let status = null;
   let failure = null;
   try {
-    const resp = await fetch(url, {
-      method: 'POST',
-      headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-      redirect: 'follow',
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    status = resp.status;
-    const text = await readResponseText(resp);
-    if (!resp.ok) {
-      const operation = body.operationName || 'GraphQL';
-      const hint = resp.status === 403 ? ' · 请求被上游阻止访问（HTTP 403）' : '';
-      const detail = upstreamReason(text, 240);
-      throw syncError(operation + ' HTTP ' + resp.status + '：' + host(url) + hint + (detail && resp.status !== 403 ? ' · ' + detail : ''));
+    const payload = JSON.stringify(body);
+    const requestHeaders = { ...headers, 'content-type': 'application/json' };
+    const proxy = activeOutbound.proxy;
+    let text;
+    if (proxy && proxy.mode && proxy.mode !== 'direct') {
+      const result = await proxyRequestText(url, {
+        method: 'POST', headers: requestHeaders, body: payload, timeoutMs: REQUEST_TIMEOUT_MS,
+      }, proxy);
+      status = result.status;
+      text = result.text;
+      if (status < 200 || status >= 300) {
+        const operation = body.operationName || 'GraphQL';
+        const hint = status === 403 ? ' · 请求被上游阻止访问（HTTP 403）' : '';
+        const detail = upstreamReason(text, 240);
+        throw syncError(operation + ' HTTP ' + status + '：' + host(url) + hint + (detail && status !== 403 ? ' · ' + detail : ''));
+      }
+    } else {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: requestHeaders,
+        body: payload,
+        redirect: 'follow',
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      status = resp.status;
+      text = await readResponseText(resp);
+      if (!resp.ok) {
+        const operation = body.operationName || 'GraphQL';
+        const hint = resp.status === 403 ? ' · 请求被上游阻止访问（HTTP 403）' : '';
+        const detail = upstreamReason(text, 240);
+        throw syncError(operation + ' HTTP ' + resp.status + '：' + host(url) + hint + (detail && resp.status !== 403 ? ' · ' + detail : ''));
+      }
     }
+    recordSample(url, status, text);
     let value;
     try { value = JSON.parse(text); }
     catch { throw syncError(`上游返回的不是有效 JSON：${host(url)}`); }

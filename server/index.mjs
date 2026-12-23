@@ -7,7 +7,8 @@ import { Store } from './store.mjs';
 import { Auth, bearerToken } from './auth.mjs';
 import { Scheduler } from './scheduler.mjs';
 import { Monitor, monitor, monitorSnapshot } from './monitor.mjs';
-import { fetchPlatform, fetchRatingHistory, fetchSubmissionCode, SyncError } from './sync.mjs';
+import { fetchPlatform, fetchRatingHistory, fetchSubmissionCode, withOutbound, SyncError } from './sync.mjs';
+import { describeProxy } from './proxy.mjs';
 import { gate } from './gate.mjs';
 import { PLATFORMS } from './util.mjs';
 import { generateWeeklyReport, reportToText, pushWebhook, weekStartUtc8 } from './report.mjs';
@@ -36,39 +37,73 @@ async function syncOne(userId, platform, full, tag = '') {
   } catch {
     throw new Error(`${user.name} 的 ${platform} 尚未绑定账号`);
   }
+  // 出口线路：平台级覆盖优先，默认本机直连；整条抓取链路（含 Rating）共用同一条线路
+  const proxy = store.proxyForPlatform(platform);
+  const route = describeProxy(proxy);
+  const trace = { samples: [] };
+  let outcome = null;
   monitor.enter(userId, user.name, platform, tag || 'manual');
+  monitor.note(userId, platform, `出口 ${route.label}`);
   try {
     monitor.markRunning(userId, platform);
+    monitor.stage(userId, platform, full ? '准备全量重建' : '准备增量同步', 5);
     const cursor = full ? 0 : store.getCursor(userId, platform);
+    monitor.note(userId, platform, full ? '游标：0（全量）' : `游标：${cursor}`);
     store.markSyncing(userId, platform, account.account);
     store.logEvent(platform, full ? 'full rebuild started' : 'incremental sync started', account.secret, tag);
     try {
-      const remote = await fetchPlatform(platform, account, full, cursor);
+      monitor.stage(userId, platform, full ? '抓取全量提交' : '抓取增量提交', 15);
+      const remote = await withOutbound(proxy, trace, () => fetchPlatform(platform, account, full, cursor));
+      monitor.note(userId, platform, `上游返回：提交 ${remote.submissions.length} 条 · 聚合 ${remote.aggregates.length} 条 · 尝试 ${(remote.attempts || []).length} 条`);
+      monitor.stage(userId, platform, '写入本地数据', 70);
       const { inserted, updated } = store.applyRemote(remote, userId);
       store.logEvent(platform, `sync completed inserted=${inserted} updated=${updated}`, account.secret, tag);
+      monitor.note(userId, platform, `写入完成：新增 ${inserted} · 更新 ${updated}`);
       // Rating 历史独立抓取：失败只记日志，不阻塞主同步
+      monitor.stage(userId, platform, '抓取 Rating 历史', 85);
       try {
-        const rh = await fetchRatingHistory(platform, account);
+        const rh = await withOutbound(proxy, trace, () => fetchRatingHistory(platform, account));
         store.applyRatings(rh, userId);
         store.logEvent(platform, `rating history updated rows=${rh.rows.length}`, account.secret, tag);
+        monitor.note(userId, platform, `Rating 记录 ${rh.rows.length} 条`);
       } catch (re) {
         store.logEvent(platform, `rating fetch skipped: ${re.message}`, account.secret, tag);
+        monitor.note(userId, platform, `Rating 跳过：${re.message}`);
       }
+      monitor.stage(userId, platform, '完成', 100);
+      // 与上一次抓取对比：本地总量变化 + 本次上游题目数
+      const changes = monitor.diffDigest(userId, platform, {
+        submissions: store.data.submissions.filter((s) => s.userId === userId && s.platform === platform).length,
+        attempts: (store.data.attempts || []).filter((s) => s.userId === userId && s.platform === platform).length,
+        activities: store.data.dailyAggregates.filter((a) => a.userId === userId && a.platform === platform).length,
+        problems: new Set(remote.submissions.map((s) => s.problemKey)).size,
+      });
+      outcome = {
+        ok: true,
+        summary: `新增 ${inserted} · 更新 ${updated}`,
+        counts: { inserted, updated, received: remote.submissions.length, aggregates: remote.aggregates.length },
+        changes,
+        samples: trace.samples,
+      };
       return {
         platform,
         inserted,
         updated,
         message: `同步成功 · 新增 ${inserted}，更新 ${updated}`,
         status: 'ok',
+        proxy: route.label,
       };
     } catch (e) {
       const err = e instanceof SyncError ? e : new SyncError('error', String(e && e.message ? e.message : e));
       store.markFailed(userId, platform, account.account, err.status, err.message);
       store.logEvent(platform, `sync failed status=${err.status} message=${err.message}`, account.secret, tag);
+      monitor.stage(userId, platform, '失败', 100);
+      monitor.note(userId, platform, err.message);
+      outcome = { ok: false, summary: err.message, samples: trace.samples };
       throw err;
     }
   } finally {
-    monitor.exit(userId, platform);
+    monitor.exit(userId, platform, outcome || { ok: false });
   }
 }
 
@@ -224,9 +259,11 @@ async function handlePublic(req, res, urlPath, query, body) {
     }
     case 'GET /api/platform_compare': {
       try {
-        const platform = String(query.get('platform') || '');
+        // platforms=cf,atcoder（多平台）或 platform=cf（单平台，兼容旧调用）
+        const rawPlatforms = String(query.get('platforms') || query.get('platform') || '')
+          .split(',').map((x) => x.trim()).filter(Boolean);
         const rawIds = String(query.get('userIds') || query.get('user_ids') || '').split(',').map((x) => x.trim()).filter(Boolean);
-        return ok(res, store.platformCompare(platform, rawIds, query.get('start') || null, query.get('end') || null, adminView));
+        return ok(res, store.platformCompare(rawPlatforms, rawIds, query.get('start') || null, query.get('end') || null, adminView));
       } catch (e) { return fail(res, 400, e.message); }
     }
     case 'GET /api/submission': {
@@ -241,7 +278,11 @@ async function handlePublic(req, res, urlPath, query, body) {
         // mode：period=本期去重（默认）/ global=全期去重 / both=一并显示（排名按全期去重）
         const rawMode = String(query.get('mode') || 'period');
         const mode = ['period', 'global', 'both'].includes(rawMode) ? rawMode : 'period';
-        return ok(res, store.leaderboard(String(query.get('period') || 'week'), query.get('groupId') || null, adminView, mode));
+        return ok(res, store.leaderboard(String(query.get('period') || 'week'), query.get('groupId') || null, adminView, mode, {
+          anchor: query.get('anchor') || null,
+          startDay: query.get('start') || null,
+          endDay: query.get('end') || null,
+        }));
       } catch (e) {
         return fail(res, 400, e.message);
       }
@@ -349,7 +390,7 @@ async function handleAdmin(req, res, urlPath, query, body) {
         username: store.data.auth.username,
         groups: store.listGroups(),
         users: store.listUsers().map((u) => store.adminUser(u)),
-        settings: { schedule: store.scheduleSettings(), summary: store.summarySettings(), notify: store.notifySettings(), theme: store.themeSettings() },
+        settings: { schedule: store.scheduleSettings(), summary: store.summarySettings(), notify: store.notifySettings(), theme: store.themeSettings(), proxy: store.proxySettings() },
         idle: store.idleUsers(),
         backups_count: store.listBackups().length,
       });
@@ -393,6 +434,7 @@ async function handleAdmin(req, res, urlPath, query, body) {
       if (body.summary) out.summary = store.setSummarySettings(body.summary);
       if (body.notify) out.notify = store.setNotifySettings(body.notify);
       if (body.theme) out.theme = store.setThemeSettings(body.theme);
+      if (body.proxy) out.proxy = store.setProxySettings(body.proxy);
       return ok(res, out);
     }
     if (req.method === 'POST' && urlPath === '/api/admin/custom_ranges') {

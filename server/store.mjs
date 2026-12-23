@@ -18,8 +18,23 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export const DEFAULT_SCHEDULE = { enabled: true, startHour: 0, intervalHours: 4, userStaggerMinutes: 10 };
 export const DEFAULT_NOTIFY = { webhook_url: '', webhook_type: 'generic', weekly_report: false, idle_days: 7 };
+// 出站代理：默认直连（本机网络），可切到 HTTP / HTTPS / SOCKS5，并支持按平台覆盖。
+export const PROXY_MODES = ['direct', 'http', 'https', 'socks5'];
+export const DEFAULT_PROXY = { mode: 'direct', host: '', port: 0, username: '', password: '' };
+export const DEFAULT_PROXY_SETTINGS = { ...DEFAULT_PROXY, by_platform: {} };
 export const THEMES = ['dark', 'light', 'gray', 'shadcn'];
 export const MAX_BACKUPS = 20;
+
+/** 把任意输入收敛为合法代理配置；字段缺失或非法时回落到直连 */
+function normalizeProxyEntry(input) {
+  const raw = input && typeof input === 'object' ? input : {};
+  const mode = PROXY_MODES.includes(String(raw.mode)) ? String(raw.mode) : 'direct';
+  if (mode === 'direct') return { ...DEFAULT_PROXY };
+  const host = String(raw.host || '').trim();
+  const port = Math.trunc(Number(raw.port) || 0);
+  if (!host || port <= 0 || port > 65535) return { ...DEFAULT_PROXY };
+  return { mode, host, port, username: String(raw.username || ''), password: String(raw.password || '') };
+}
 
 function newId(prefix) {
   return `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
@@ -76,6 +91,8 @@ export class Store {
     if (!d.settings.notify) d.settings.notify = { ...DEFAULT_NOTIFY };
     else d.settings.notify = { ...DEFAULT_NOTIFY, ...d.settings.notify };
     if (!Array.isArray(d.settings.custom_ranges)) d.settings.custom_ranges = [];
+    if (!d.settings.proxy) d.settings.proxy = { ...DEFAULT_PROXY_SETTINGS };
+    else d.settings.proxy = { ...DEFAULT_PROXY_SETTINGS, ...d.settings.proxy };
     if (!THEMES.includes(d.settings.theme)) d.settings.theme = 'dark';
     if (!Array.isArray(d.ratings)) d.ratings = [];
     if (!Array.isArray(d.reports)) d.reports = [];
@@ -1222,6 +1239,44 @@ export class Store {
     return this.themeSettings();
   }
 
+  // 抓取网络（代理）
+
+  proxySettings() {
+    const raw = this.data.settings.proxy || {};
+    const base = normalizeProxyEntry(raw);
+    const byPlatform = {};
+    const input = raw.by_platform && typeof raw.by_platform === 'object' ? raw.by_platform : {};
+    for (const p of PLATFORMS) {
+      if (!input[p]) continue;
+      const entry = normalizeProxyEntry(input[p]);
+      if (entry.mode !== 'direct') byPlatform[p] = entry;
+    }
+    return { ...base, by_platform: byPlatform };
+  }
+
+  /** 某平台实际使用的代理：平台覆盖优先，否则回落全局配置（默认直连） */
+  proxyForPlatform(platform) {
+    const settings = this.proxySettings();
+    return settings.by_platform[platform] || {
+      mode: settings.mode, host: settings.host, port: settings.port, username: settings.username, password: settings.password,
+    };
+  }
+
+  setProxySettings(proxy) {
+    const raw = proxy && typeof proxy === 'object' ? proxy : {};
+    const base = normalizeProxyEntry(raw);
+    const byPlatform = {};
+    const input = raw.by_platform && typeof raw.by_platform === 'object' ? raw.by_platform : {};
+    for (const p of PLATFORMS) {
+      if (!input[p]) continue;
+      const entry = normalizeProxyEntry(input[p]);
+      if (entry.mode !== 'direct') byPlatform[p] = entry;
+    }
+    this.data.settings.proxy = { ...base, by_platform: byPlatform };
+    this.persist();
+    return this.proxySettings();
+  }
+
   // 自定义统计区间
 
   customRanges() {
@@ -1318,11 +1373,43 @@ export class Store {
           difficulty: row.difficulty ?? null,
           submission_count: 0,
           latest_epoch_second: row.epoch_second,
+          // 题目维度明细：默认展示「首次 AC 时间 + AC 前总提交次数」，
+          // 展开后按时间顺序列出每一次提交（含判定结果与提交号）。
+          first_ac_at: null,
+          first_ac_submission_id: null,
+          attempts_before_first_ac: 0,
+          attempts_total: 0,
+          submissions: [],
         };
         groups.set(key, group);
       }
+      const verdict = String(row.verdict || 'AC');
+      // 各平台「通过」的写法不同：CF 用 OK，AtCoder/洛谷用 AC，聚合型平台记 activity
+      const isAccepted = ['AC', 'OK', 'ACCEPTED', 'ACTIVITY'].includes(verdict.toUpperCase());
       group.submission_count += 1;
       group.latest_epoch_second = Math.max(group.latest_epoch_second, row.epoch_second);
+      if (!isAccepted) group.attempts_total += 1;
+      if (isAccepted && (group.first_ac_at === null || row.epoch_second < group.first_ac_at)) {
+        group.first_ac_at = row.epoch_second;
+        group.first_ac_submission_id = String(row.submission_id ?? '');
+      }
+      group.submissions.push({
+        submission_id: String(row.submission_id ?? ''),
+        epoch_second: row.epoch_second,
+        verdict,
+        language: row.language || '',
+        score: row.score ?? null,
+        problem_url: row.problem_url || '',
+      });
+    }
+    for (const group of groups.values()) {
+      // 按时间升序：第一条 AC 之前的所有提交就是「AC 前提交次数」
+      group.submissions.sort((a, b) => a.epoch_second - b.epoch_second);
+      if (group.first_ac_at !== null) {
+        group.attempts_before_first_ac = group.submissions.filter((s) => s.epoch_second < group.first_ac_at).length;
+      } else {
+        group.attempts_before_first_ac = group.attempts_total;
+      }
     }
     return [...groups.values()].sort((a, b) => b.latest_epoch_second - a.latest_epoch_second);
   }
@@ -1507,8 +1594,25 @@ export class Store {
     return output;
   }
 
+  /**
+   * 多平台 × 多用户对比。
+   *
+   * platforms 可以是单个平台或数组（空数组 = 全部平台），用于：
+   * - 单平台横向比较：用户 × 指标
+   * - 多平台纵向比较：平台 × 指标（每个用户一组）
+   * - 难度分布：按 _bucketLabel 分档，供分组柱状图 / 堆叠图使用
+   *
+   * 返回结构保持向后兼容（platform / users / daily_points），
+   * 新增 platforms 数组与 difficulty 交叉表供新图表消费。
+   */
   platformCompare(platform, userIds = [], startDay = null, endDay = null, adminView = false) {
-    if (!PLATFORMS.includes(platform)) throw new Error('不支持的平台');
+    // 允许传数组以一次比较多平台；保持旧的单字符串入参可用
+    const requested = (Array.isArray(platform) ? platform : [platform])
+      .flatMap((p) => String(p || '').split(','))
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const selected = requested.length ? [...new Set(requested)] : [...PLATFORMS];
+    if (selected.some((p) => !PLATFORMS.includes(p))) throw new Error('不支持的平台');
     const ids = [...new Set(userIds)].filter(Boolean);
     if (ids.length > 50) throw new Error('一次最多比较 50 名用户');
     if (startDay || endDay) this._validateQueryRange(startDay, endDay);
@@ -1516,24 +1620,129 @@ export class Store {
     if (ids.some((id) => !visible.some((u) => u.id === id))) throw new Error('用户不存在');
     const users = visible.filter((u) => ids.length === 0 || ids.includes(u.id));
     const resultUsers = users.map((u) => {
-      const rows = this._rangeRows(u.id, platform, startDay, endDay).sort((a, b) => b.epoch_second - a.epoch_second);
-      const keys = new Set(rows.map((s) => s.problem_key));
-      const firstMap = this._firstSolveMap(u.id).get(platform) || new Map();
-      const first = [...firstMap.values()].filter((ts) => (!startDay || dayUtc8(ts) >= startDay) && (!endDay || dayUtc8(ts) <= endDay)).length;
-      const activityOnly = this._platformActivityOnly(u.id + ':' + platform);
-      const visibleRows = rows.map((s) => ({ ...s, userName: u.name }));
-      return { user_id: u.id, user_name: u.name, group_id: u.groupId || null,
-        first_ac: activityOnly ? null : first,
-        unique_ac: activityOnly ? null : keys.size,
-        accepted_submissions: activityOnly ? null : rows.length,
-        active_days: this._activeDaysForPlatform(u.id, platform, startDay, endDay),
-        activity: this._activitySumInRange(u.id, platform, startDay, endDay),
-        coverage: activityOnly ? 'activity' : (this._getStat(u.id + ':' + platform, 'attempts_available') === '1' ? 'attempts' : 'accepted'),
-        rating: this._latestRating(u.id, platform), difficulty: this._difficultyForPlatform(u.id, platform, startDay, endDay),
-        daily_points: activityOnly ? this._dailyActivityPoints(u.id, platform, startDay, endDay) : this._dailySubmissionPoints(rows, startDay, endDay, u.id) };
+      const perPlatform = {};
+      const difficultyByPlatform = {};
+      let firstAc = 0;
+      let uniqueAc = 0;
+      let acceptedSubmissions = 0;
+      let submissionTotal = 0;
+      let activeDays = 0;
+      let activity = 0;
+      for (const p of selected) {
+        const rows = this._rangeRows(u.id, p, startDay, endDay).sort((a, b) => b.epoch_second - a.epoch_second);
+        const keys = new Set(rows.map((s) => s.problem_key));
+        const firstMap = this._firstSolveMap(u.id).get(p) || new Map();
+        const first = [...firstMap.values()].filter((ts) => (!startDay || dayUtc8(ts) >= startDay) && (!endDay || dayUtc8(ts) <= endDay)).length;
+        const activityOnly = this._platformActivityOnly(u.id + ':' + p);
+        const days = this._activeDaysForPlatform(u.id, p, startDay, endDay);
+        const act = this._activitySumInRange(u.id, p, startDay, endDay);
+        const buckets = this._difficultyForPlatform(u.id, p, startDay, endDay);
+        // 非 AC 尝试记录只有 CF / AtCoder 可获取，用于「提交总数」「平均难度」等维度
+        const attemptRows = (p === 'codeforces' || p === 'atcoder')
+          ? (this.data.attempts || []).filter((s) => s.userId === u.id && s.platform === p &&
+            (!startDay || dayUtc8(s.epoch_second) >= startDay) && (!endDay || dayUtc8(s.epoch_second) <= endDay))
+          : [];
+        const gradable = buckets.filter((b) => b.order < 9999);
+        const gradedCount = gradable.reduce((sum, b) => sum + b.count, 0);
+        const avgDifficulty = gradedCount
+          ? Math.round(gradable.reduce((sum, b) => sum + b.order * b.count, 0) / gradedCount)
+          : null;
+        const hardest = gradable.slice().sort((a, b) => b.order - a.order)[0] || null;
+        perPlatform[p] = {
+          platform: p,
+          first_ac: activityOnly ? null : first,
+          unique_ac: activityOnly ? null : keys.size,
+          accepted_submissions: activityOnly ? null : rows.length,
+          submission_total: activityOnly ? act : rows.length + attemptRows.length,
+          active_days: days,
+          activity: act,
+          difficulty: buckets,
+          avg_difficulty: activityOnly ? null : avgDifficulty,
+          max_difficulty: activityOnly ? null : (hardest ? hardest.label : null),
+          rating: this._latestRating(u.id, p),
+          coverage: activityOnly ? 'activity' : (this._getStat(u.id + ':' + p, 'attempts_available') === '1' ? 'attempts' : 'accepted'),
+          daily_points: activityOnly ? this._dailyActivityPoints(u.id, p, startDay, endDay) : this._dailySubmissionPoints(rows, startDay, endDay, u.id),
+        };
+        difficultyByPlatform[p] = buckets;
+        firstAc += perPlatform[p].first_ac || 0;
+        uniqueAc += perPlatform[p].unique_ac || 0;
+        acceptedSubmissions += perPlatform[p].accepted_submissions || 0;
+        submissionTotal += perPlatform[p].submission_total || 0;
+        activeDays += days;
+        activity += act;
+      }
+      // 单平台时直接平铺字段（旧界面兼容）；多平台时额外提供聚合值
+      const aggregateBuckets = selected.length === 1
+        ? perPlatform[selected[0]].difficulty
+        : this._mergeDifficulty(Object.values(difficultyByPlatform));
+      const graded = aggregateBuckets.filter((b) => b.order < 9999);
+      const gradedCount = graded.reduce((sum, b) => sum + b.count, 0);
+      const flat = selected.length === 1 ? perPlatform[selected[0]] : null;
+      return {
+        user_id: u.id, user_name: u.name, group_id: u.groupId || null,
+        first_ac: flat ? flat.first_ac : firstAc,
+        unique_ac: flat ? flat.unique_ac : uniqueAc,
+        accepted_submissions: flat ? flat.accepted_submissions : acceptedSubmissions,
+        submission_total: flat ? flat.submission_total : submissionTotal,
+        active_days: flat ? flat.active_days : activeDays,
+        activity: flat ? flat.activity : activity,
+        avg_difficulty: flat ? flat.avg_difficulty : (gradedCount ? Math.round(graded.reduce((s, b) => s + b.order * b.count, 0) / gradedCount) : null),
+        max_difficulty: flat ? flat.max_difficulty : (graded.slice().sort((a, b) => b.order - a.order)[0]?.label ?? null),
+        coverage: flat ? flat.coverage : 'accepted',
+        rating: flat ? flat.rating : null,
+        difficulty: aggregateBuckets,
+        daily_points: flat ? flat.daily_points : this._mergeDailyPoints(Object.values(perPlatform).map((x) => x.daily_points)),
+        by_platform: perPlatform,
+        difficulty_by_platform: difficultyByPlatform,
+      };
     });
-    return { platform, start_day: startDay, end_day: endDay, users: resultUsers,
-      daily_points: this._dailyComparisonPoints(platform, users, startDay, endDay) };
+    // 难度交叉表：平台 × 难度档 → 各用户的计数，供分组柱状图 / 堆叠图直接消费
+    const difficultyMatrix = {};
+    for (const p of selected) {
+      const buckets = new Map();
+      for (const u of resultUsers) {
+        for (const b of (u.difficulty_by_platform[p] || [])) {
+          const key = `${b.order}\u0000${b.label}`;
+          if (!buckets.has(key)) buckets.set(key, { order: b.order, label: b.label, byUser: {}, total: 0 });
+          const slot = buckets.get(key);
+          slot.byUser[u.user_id] = b.count;
+          slot.total += b.count;
+        }
+      }
+      difficultyMatrix[p] = [...buckets.values()].sort((a, b) => a.order - b.order);
+    }
+    return {
+      platform: selected[0], platforms: selected,
+      start_day: startDay, end_day: endDay,
+      users: resultUsers,
+      difficulty_matrix: difficultyMatrix,
+      daily_points: selected.length === 1 ? this._dailyComparisonPoints(selected[0], users, startDay, endDay) : [],
+    };
+  }
+
+  /** 多平台难度合并：同档位求和，保留 order 排序 */
+  _mergeDifficulty(lists) {
+    const map = new Map();
+    for (const list of lists) {
+      for (const b of (list || [])) {
+        const key = `${b.order}\u0000${b.label}`;
+        const cur = map.get(key);
+        if (cur) cur.count += b.count;
+        else map.set(key, { platform: b.platform, label: b.label, count: b.count, order: b.order });
+      }
+    }
+    return [...map.values()].sort((a, b) => a.order - b.order);
+  }
+
+  /** 多平台逐日合并：按 day 求和，保持日期升序 */
+  _mergeDailyPoints(lists) {
+    const map = new Map();
+    for (const list of lists) {
+      for (const point of (list || [])) {
+        map.set(point.day, (map.get(point.day) || 0) + Number(point.count || 0));
+      }
+    }
+    return [...map.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, count]) => ({ day, count }));
   }
 
   // ---------------------------------------------------------------- 排行榜
@@ -1549,8 +1758,16 @@ export class Store {
     return days.size;
   }
 
-  leaderboard(period = 'week', groupId = null, adminView = false, mode = 'period') {
-    const data = this.cards(period, adminView);
+  leaderboard(period = 'week', groupId = null, adminView = false, mode = 'period', opts = {}) {
+    // 传 startDay/endDay 时按任意区间排名（与自定义统计同源），否则按周期（可带 anchor 回溯）
+    if (opts.startDay || opts.endDay) {
+      const okDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+      if (!okDay(opts.startDay) || !okDay(opts.endDay)) throw new Error('日期格式应为 YYYY-MM-DD');
+      if (opts.startDay > opts.endDay) throw new Error('开始日期不能晚于结束日期');
+    }
+    const data = (opts.startDay && opts.endDay)
+      ? this.customCards(opts.startDay, opts.endDay, adminView)
+      : this.cards(period, adminView, opts.anchor ? { anchor: opts.anchor } : {});
     // mode：'period'=按本期去重排名（默认，同现状）；'global'/'both'=按全期去重（期内首次 AC）排名
     const rankKey = mode === 'period' ? 'totalCur' : 'totalCurFirst';
     const prevKey = mode === 'period' ? 'totalPrev' : 'totalPrevFirst';

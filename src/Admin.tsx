@@ -8,7 +8,16 @@ import { adminApi, api } from './lib/api';
 import { errText } from './lib/errors';
 import { Select } from './components/ui/select';
 import { PLATFORM_META, PLATFORM_ORDER } from './lib/platforms';
-import type { AdminOverview, BackupInfo, NotifySettings, Platform, ScheduleSettings, ShareInfo, ThemeName, WeeklyReport } from './types';
+import type { AdminOverview, BackupInfo, NotifySettings, Platform, ProxyEntry, ProxyMode, ProxySettings, ScheduleSettings, ShareInfo, ThemeName, WeeklyReport } from './types';
+
+const PROXY_MODES: Array<{ value: ProxyMode; label: string }> = [
+  { value: 'direct', label: '本机直连' },
+  { value: 'http', label: 'HTTP 代理' },
+  { value: 'https', label: 'HTTPS 代理' },
+  { value: 'socks5', label: 'SOCKS5 代理' },
+];
+
+const emptyProxy = (): ProxySettings => ({ mode: 'direct', host: '', port: 0, username: '', password: '', by_platform: {} });
 
 type Tab = 'users' | 'groups' | 'schedule' | 'monitor' | 'security';
 
@@ -359,6 +368,41 @@ const PERIOD_OPTIONS: Array<{ value: 'week' | 'month' | 'year' | 'total'; label:
 function ScheduleTab({ settings, reload, onGoMonitor }: { settings: AdminOverview['settings']; reload: () => Promise<void>; onGoMonitor: () => void }) {
   const [form, setForm] = useState<ScheduleSettings>(settings.schedule);
   const [defaultPeriod, setDefaultPeriod] = useState(settings.summary?.defaultPeriod || 'week');
+  // 抓取出口：默认本机直连，可整体切换或按平台覆盖
+  const [proxy, setProxy] = useState<ProxySettings>(() => ({ ...emptyProxy(), ...(settings.proxy || {}) }));
+  const [ovPlatform, setOvPlatform] = useState<Platform | ''>('');
+  const override = ovPlatform ? proxy.by_platform?.[ovPlatform] : undefined;
+  const setProxyField = (key: 'host' | 'port' | 'username' | 'password', value: string | number) => {
+    if (!ovPlatform) { setProxy((prev) => ({ ...prev, [key]: value })); return; }
+    setProxy((prev) => {
+      const byPlatform = { ...(prev.by_platform || {}) };
+      const cur: ProxyEntry = byPlatform[ovPlatform] || { mode: prev.mode === 'direct' ? 'http' : prev.mode, host: prev.host, port: prev.port, username: prev.username, password: prev.password };
+      byPlatform[ovPlatform] = { ...cur, [key]: value };
+      return { ...prev, by_platform: byPlatform };
+    });
+  };
+  const setProxyMode = (mode: ProxyMode) => {
+    if (!ovPlatform) { setProxy((prev) => ({ ...prev, mode })); return; }
+    setProxy((prev) => {
+      const byPlatform = { ...(prev.by_platform || {}) };
+      const cur: ProxyEntry = byPlatform[ovPlatform] || { mode, host: prev.host, port: prev.port, username: prev.username, password: prev.password };
+      byPlatform[ovPlatform] = { ...cur, mode };
+      return { ...prev, by_platform: byPlatform };
+    });
+  };
+  const clearOverride = () => {
+    if (!ovPlatform) return;
+    setProxy((prev) => {
+      const byPlatform = { ...(prev.by_platform || {}) };
+      delete byPlatform[ovPlatform];
+      return { ...prev, by_platform: byPlatform };
+    });
+  };
+  const activeMode: ProxyMode = ovPlatform ? (override?.mode || 'direct') : proxy.mode;
+  const activeHost = ovPlatform ? (override?.host || '') : proxy.host;
+  const activePort = ovPlatform ? (override?.port || 0) : proxy.port;
+  const activeUser = ovPlatform ? (override?.username || '') : proxy.username;
+  const activePass = ovPlatform ? (override?.password || '') : proxy.password;
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [syncAllRemaining, setSyncAllRemaining] = useState(0);
@@ -383,8 +427,8 @@ function ScheduleTab({ settings, reload, onGoMonitor }: { settings: AdminOvervie
   const save = async () => {
     setBusy(true); setMsg('');
     try {
-      await adminApi.saveSettings({ schedule: form, summary: { defaultPeriod } });
-      setMsg('已保存：同步计划立即生效，全站汇总默认周期已更新。');
+      await adminApi.saveSettings({ schedule: form, summary: { defaultPeriod }, proxy });
+      setMsg('已保存：同步计划与抓取出口立即生效，全站汇总默认周期已更新。');
       await reload();
     }
     catch (e) { setMsg(errText(e)); }
@@ -444,6 +488,29 @@ function ScheduleTab({ settings, reload, onGoMonitor }: { settings: AdminOvervie
       </div>
       <div className="panel-head" style={{ marginTop: 18 }}><div><small>WEEKLY REPORT & NOTIFY</small><h2>周报与通知</h2><p>每周一自动生成上周周报（各组新解题数、排名变化、掉队名单）；配置 Webhook 后自动推送到群聊机器人。</p></div></div>
       <NotifyForm settings={settings.notify} reload={reload} />
+      <div className="panel-head" style={{ marginTop: 18 }}><div><small>OUTBOUND NETWORK</small><h2>抓取网络（代理）</h2><p>默认走电脑本机网络直连；需要时可为全部平台设置同一个代理，或单独为某个平台覆盖。保存后下一次同步立即使用新线路。</p></div></div>
+      <div className="proxy-chips">
+        <button type="button" className={`compare-platform-chip${ovPlatform === '' ? ' active' : ''}`} onClick={() => setOvPlatform('')}>全局出口</button>
+        {PLATFORM_ORDER.map((p) => (
+          <button key={p} type="button" className={`compare-platform-chip${ovPlatform === p ? ' active' : ''}${override ? ' has-override' : ''}`} style={ovPlatform === p ? { borderColor: PLATFORM_META[p].accent, color: PLATFORM_META[p].accent } : undefined} onClick={() => setOvPlatform(p)}>
+            <span className="oj-dot" style={{ background: PLATFORM_META[p].accent }} />{PLATFORM_META[p].name}{override ? ' · 已覆盖' : ''}
+          </button>
+        ))}
+        <small className="muted">{ovPlatform ? `正在编辑 ${PLATFORM_META[ovPlatform].name} 的单独出口` : '正在编辑全部平台的默认出口'}</small>
+      </div>
+      <div className="admin-form-grid proxy-grid">
+        <label>出口模式<Select ariaLabel="抓取出口模式" value={activeMode} onValueChange={(value) => setProxyMode(value as ProxyMode)} options={PROXY_MODES} /></label>
+        {activeMode !== 'direct' && <>
+          <label>代理主机<input value={activeHost} placeholder="127.0.0.1 或代理域名" onChange={(e) => setProxyField('host', e.target.value)} /></label>
+          <label>端口<input type="number" min={1} max={65535} value={activePort || ''} placeholder="7890" onChange={(e) => setProxyField('port', Number(e.target.value))} /></label>
+          <label>用户名（可选）<input value={activeUser} autoComplete="off" onChange={(e) => setProxyField('username', e.target.value)} /></label>
+          <label>密码（可选）<input type="password" value={activePass} autoComplete="new-password" onChange={(e) => setProxyField('password', e.target.value)} /></label>
+        </>}
+      </div>
+      <div className="csv-actions">
+        <span className="muted proxy-hint">{activeMode === 'direct' ? '当前为直连：所有抓取请求直接走电脑网络。' : `当前经 ${activeMode}://${activeHost || '未填写'}:${activePort || '—'} 出站。`}</span>
+        {ovPlatform && override && <button className="btn-ghost" onClick={clearOverride}>清除该平台覆盖（恢复跟随全局）</button>}
+      </div>
       <div className="panel-head" style={{ marginTop: 18 }}><div><small>SUMMARY DEFAULT PERIOD</small><h2>全站汇总默认周期</h2><p>前台「全站汇总」页面首次进入与刷新时默认选中的统计周期。</p></div></div>
       <div className="segmented seg-inline" style={{ width: 'max-content' }}>
         {PERIOD_OPTIONS.map((p) => (
