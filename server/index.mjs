@@ -228,6 +228,24 @@ async function handlePublic(req, res, urlPath, query, body) {
         return fail(res, 400, e.message);
       }
     }
+    case 'GET /api/bucket_activity': {
+      try {
+        const userId = String(query.get('userId') || '');
+        requireVisibleUser(userId, adminView);
+        return ok(res, store.bucketActivity(
+          userId,
+          String(query.get('platform') || ''),
+          query.get('order'),
+          query.get('label') || '',
+          query.get('start') || null,
+          query.get('end') || null,
+          adminView,
+          Number(query.get('span')) || 100,
+        ));
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+    }
     case 'GET /api/submission_code': {
       try {
         if (!adminView) return fail(res, 401, '查看提交源码需要管理员登录');

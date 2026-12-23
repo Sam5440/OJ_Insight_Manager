@@ -56,6 +56,8 @@ export interface SubmissionItem {
   score?: number | null;
   code_available?: boolean;
   verdict?: string;
+  /** 记录来源：submissions（AC） / attempts（非 AC 尝试） */
+  record_kind?: 'accepted' | 'attempt';
 }
 
 export interface SnapshotStats {
@@ -85,6 +87,21 @@ export interface DayDetail {
   day: string;
   items: SubmissionItem[];
   aggregates: Array<{ platform: Platform; metric: string; count: number; note: string }>;
+}
+
+/** 成员在某个难度档内的全部活动（含 AC 与非 AC 尝试） */
+export interface BucketActivity {
+  userId: string;
+  userName: string;
+  platform: Platform;
+  start_day: string | null;
+  end_day: string | null;
+  /** 具体难度档；null 表示平台只有官方标签档（无逐题数值） */
+  bucket: { order: number | null; label: string } | null;
+  /** 本次统计口径说明（例如「洛谷只有官方标签，无法按分数细分」） */
+  metric_note: string;
+  items: SubmissionItem[];
+  total: number;
 }
 
 export interface SyncResult {

@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
-  BarChart3, Check, ChevronLeft, ChevronRight, Layers3, LineChart as LineChartIcon, RefreshCw, Rows3, Users,
+  BarChart3, Check, ChevronLeft, ChevronRight, ExternalLink, Layers3, LineChart as LineChartIcon, RefreshCw, Rows3, Users, X,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { today } from '../lib/date';
+import { toDay, today } from '../lib/date';
 import { PLATFORM_META, PLATFORM_ORDER, ratingTone } from '../lib/platforms';
 import { errText } from '../lib/errors';
 import { SERIES_PALETTE } from '../lib/theme';
@@ -14,7 +14,7 @@ import {
   PERIODS, customDays, insightPresets, isDayStr, periodSpan, shiftAnchor, spanLabel, type InsightRange,
 } from '../lib/range';
 import type {
-  CardPeriod, ComparePlatformSlice, DifficultyBucket, GroupInfo, Platform, PlatformCompareData, PlatformCompareUser, UserLite,
+  BucketActivity, CardPeriod, ComparePlatformSlice, DifficultyBucket, GroupInfo, Platform, PlatformCompareData, PlatformCompareUser, UserLite,
 } from '../types';
 import { Select } from './ui/select';
 
@@ -52,6 +52,17 @@ function metricValue(user: PlatformCompareUser, platform: Platform, metric: Comp
   const slice: ComparePlatformSlice | undefined = user.by_platform?.[platform];
   if (slice) return Number((slice as unknown as Record<string, unknown>)[metric]) || 0;
   return Number((user as unknown as Record<string, unknown>)[metric]) || 0;
+}
+
+/** 取原始值（保留 null）：区分「真实的 0」与「该平台没有这个指标」 */
+function metricRaw(user: PlatformCompareUser, platform: Platform, metric: CompareMetric): number | null {
+  const slice: ComparePlatformSlice | undefined = user.by_platform?.[platform];
+  const raw = slice
+    ? (slice as unknown as Record<string, unknown>)[metric]
+    : (user as unknown as Record<string, unknown>)[metric];
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : null;
 }
 
 const shortName = (name: string) => (name.length > 7 ? name.slice(0, 6) + '…' : name);
@@ -263,7 +274,10 @@ function MetricChart({ users, platforms, metric, chartType }: {
                 fill={PLATFORM_META[platforms[pi]].accent} rx="2" style={{ cursor: 'pointer' }}
                 onMouseEnter={() => showTip(x + bw / 2, `${user.user_name} · ${PLATFORM_META[platforms[pi]].name}`, v, PLATFORM_META[platforms[pi]].accent)}
               />
-              {showBarValue && v > 0 && <text x={x + bw / 2} y={y(v) - 4} textAnchor="middle" className="cmp-bar-value">{v.toLocaleString()}</text>}
+              {showBarValue && (() => {
+                const raw = metricRaw(user, platforms[pi], metric);
+                return <text x={x + bw / 2} y={Math.max(pad.t + 9, y(v) - 4)} textAnchor="middle" className={`cmp-bar-value${raw == null ? ' is-empty' : ''}`}>{raw == null ? '—' : raw.toLocaleString()}</text>;
+              })()}
             </g>;
           })}
           {chartType === 'merged' && (() => {
@@ -309,13 +323,37 @@ type BarOrder = 'name' | 'count';
 
 const byName = (a: PlatformCompareUser, b: PlatformCompareUser) => a.user_name.localeCompare(b.user_name, 'zh-Hans-CN');
 
-/** 横向柱状图：Y 轴为难度档，每档内每个成员一条横向柱子（绝不堆叠），柱尾标注数量与成员名 */
-function DifficultyBarChart({ buckets, users, scale, order }: {
+/** 柱内标签所需宽度（px 估算）：内边距 + 数量数字 + 成员名 */
+const tagNeedPx = (value: number, name: string) => 16 + String(value).length * 6 + name.length * 9.5;
+
+/**
+ * 横向柱状图：Y 轴为难度档，每档内每个成员一条横向柱子（绝不堆叠）。
+ * 数量与成员名默认贴在柱条内部右端（反色）；柱条太短放不下时才落到柱子外侧。
+ * 单击柱条：高亮该成员的全部柱条、其余变灰，并弹出「查看详细」入口。
+ */
+function DifficultyBarChart({ buckets, users, scale, order, onDetail }: {
   buckets: BucketRow[];
   users: PlatformCompareUser[];
   scale: BarScale;
   order: BarOrder;
+  onDetail: (user: PlatformCompareUser, bucket: BucketRow) => void;
 }) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  /** 柱条轨道实际像素宽度：用于判断名字能否放进柱条内部 */
+  const [trackW, setTrackW] = useState(0);
+  /** 被选中的成员（单击柱条设置）；以及「查看详细」浮层的锚点 */
+  const [picked, setPicked] = useState<string | null>(null);
+  const [tip, setTip] = useState<{ key: string } | null>(null);
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    const update = () => setTrackW(el.clientWidth);
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const colorOf = (userId: string) => seriesColor(Math.max(0, users.findIndex((u) => u.user_id === userId)));
   const max = Math.max(1, ...buckets.flatMap((b) => users.map((u) => Number(b.byUser[u.user_id] || 0))));
   const valueAt = (v: number) => (scale === 'log' ? Math.log1p(v) : v);
@@ -335,7 +373,7 @@ function DifficultyBarChart({ buckets, users, scale, order }: {
       <div className="hcmp-scale">{tickPos.map(({ t, pct }) => <span key={t} style={{ left: `${pct}%` }}>{t}</span>)}</div>
     </div>
     <div className="hcmp-body">
-      {buckets.map((bucket) => {
+      {buckets.map((bucket, gi) => {
         const bars = users
           .filter((user) => Number(bucket.byUser[user.user_id] || 0) > 0)
           .sort((a, b) => order === 'count'
@@ -343,20 +381,40 @@ function DifficultyBarChart({ buckets, users, scale, order }: {
             : byName(a, b));
         return <div className="hcmp-group" key={`${bucket.order}\u0000${bucket.label}`}>
           <span className="hcmp-label" title={bucket.label}>{bucket.label}</span>
-          <div className="hcmp-lines">
+          <div className="hcmp-lines" ref={gi === 0 ? trackRef : undefined}>
             <div className="hcmp-gridlayer" aria-hidden="true">{tickPos.map(({ t, pct }) => <i key={t} style={{ left: `${pct}%` }} />)}</div>
             <div className="hcmp-bars">
               {bars.map((user) => {
                 const value = Number(bucket.byUser[user.user_id] || 0);
                 const pct = posOf(value);
                 const width = Math.max(1.2, pct);
-                // 柱尾剩余空间不够放「数量 + 名字」时，名字收进柱内 / 只留数量（悬停可查完整信息）
-                const showName = 100 - pct >= 18;
-                return <div className="hcmp-line" key={user.user_id} title={`${bucket.label} · ${user.user_name}：${value} 题`}>
+                const name = barName(user.user_name);
+                // 柱条像素宽度：够放下「数量 + 名字」就贴在柱条内部右端（反色），否则落到柱子外侧
+                const barPx = (width / 100) * (trackW || 640);
+                const inside = barPx >= tagNeedPx(value, name);
+                const selected = picked === user.user_id;
+                const dim = !!picked && !selected;
+                const key = `${bucket.order}\u0000${user.user_id}`;
+                return <div
+                  className={`hcmp-line${selected ? ' sel' : ''}${dim ? ' dim' : ''}`}
+                  key={user.user_id}
+                  style={{ zIndex: tip?.key === key ? 6 : undefined }}
+                  title={`${bucket.label} · ${user.user_name}：${value} 题（单击查看该成员与档内明细）`}
+                  onClick={() => {
+                    if (selected) { setPicked(null); setTip(null); return; }
+                    setPicked(user.user_id);
+                    setTip({ key });
+                  }}
+                >
                   <i style={{ width: `${width}%`, background: colorOf(user.user_id) }} />
-                  <span className={`hcmp-tag${showName ? '' : ' inside'}`} style={{ left: `${width}%` }}>
-                    <b>{value}</b>{showName && <em>{barName(user.user_name)}</em>}
+                  <span className={`hcmp-tag${inside ? ' inside' : ''}`} style={{ left: `${width}%` }}>
+                    <b>{value}</b><em>{name}</em>
                   </span>
+                  {tip?.key === key && <div className="hcmp-pop" style={{ left: `${Math.min(width, 58)}%` }} onClick={(event) => event.stopPropagation()}>
+                    <strong>{user.user_name} · {bucket.label}</strong>
+                    <small>{value} 题 · 再点柱子可取消高亮</small>
+                    <button type="button" onClick={() => { onDetail(user, bucket); setTip(null); }}><ExternalLink size={12} />查看详细</button>
+                  </div>}
                 </div>;
               })}
             </div>
@@ -382,10 +440,17 @@ const SECTION_NAV: Array<{ id: string; label: string }> = [
 
 function SectionRail({ ready }: { ready: boolean }) {
   const [active, setActive] = useState<string>('cmp-time');
+  /** 点击跳转后的临时高亮（3 秒）：期间锁定该项，且目标模块闪一次高亮 */
+  const [flash, setFlash] = useState<string | null>(null);
+  const flashRef = useRef<string | null>(null);
+  const timerRef = useRef<number | null>(null);
+  useEffect(() => () => { if (timerRef.current) window.clearTimeout(timerRef.current); }, []);
   useEffect(() => {
     const targets = SECTION_NAV.map((item) => document.getElementById(item.id)).filter((el): el is HTMLElement => !!el);
     if (!targets.length) return;
     const onScroll = () => {
+      // 临时高亮期间不让滚动改写选中项，避免跳转途中闪烁
+      if (flashRef.current) return;
       // 取第一个「顶边已进入视口上方 1/3」的模块作为当前模块
       const line = window.innerHeight / 3;
       let current = targets[0].id;
@@ -401,16 +466,103 @@ function SectionRail({ ready }: { ready: boolean }) {
   const jump = (id: string) => {
     const el = document.getElementById(id);
     if (!el) return;
+    setActive(id);
+    setFlash(id);
+    flashRef.current = id;
+    el.classList.remove('cmp-flash');
+    // 强制重排后再加类，保证连续点击同一条也能重放动画
+    void el.offsetWidth;
+    el.classList.add('cmp-flash');
+    if (timerRef.current) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => {
+      flashRef.current = null;
+      setFlash(null);
+      el.classList.remove('cmp-flash');
+    }, 3000);
     const top = el.getBoundingClientRect().top + window.scrollY - 12;
     window.scrollTo({ top, behavior: 'smooth' });
   };
   return <nav className="cmp-rail" aria-label="页面模块快速跳转">
     {SECTION_NAV.map((item) => (
-      <button key={item.id} type="button" className={active === item.id ? 'active' : ''} title={item.label} onClick={() => jump(item.id)}>
+      <button
+        key={item.id}
+        type="button"
+        className={[active === item.id ? 'active' : '', flash === item.id ? 'flash' : ''].filter(Boolean).join(' ')}
+        title={`跳到「${item.label}」`}
+        onClick={() => jump(item.id)}
+      >
         <span>{item.label}</span>
       </button>
     ))}
   </nav>;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 档内活动抽屉：只展示该成员在该平台该难度档内的活动
+// ─────────────────────────────────────────────────────────────────────────────
+
+function BucketDrawer({ target, start, end, step, onClose }: {
+  target: { user: PlatformCompareUser; platform: Platform; bucket: BucketRow };
+  start: string | null;
+  end: string | null;
+  step: number | null;
+  onClose: () => void;
+}) {
+  const [activity, setActivity] = useState<BucketActivity | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let alive = true;
+    setLoading(true); setError(''); setActivity(null);
+    api.bucketActivity(target.user.user_id, target.platform, target.bucket.order, target.bucket.label, start, end, step)
+      .then((value) => { if (alive) setActivity(value); })
+      .catch((reason) => { if (alive) setError(errText(reason)); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [target, start, end, step]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  const meta = PLATFORM_META[target.platform];
+  return <div className="drawer-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <aside className="drawer" role="dialog" aria-modal="true" aria-label={`${target.user.user_name} 在 ${target.bucket.label} 档的活动`}>
+      <div className="drawer-head">
+        <div>
+          <small>BUCKET ACTIVITY · {meta.name}</small>
+          <h3>{target.bucket.label}</h3>
+          <span className="drawer-sub">{target.user.user_name} · 仅与该难度柱条相关的活动</span>
+        </div>
+        <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭"><X size={18} /></button>
+      </div>
+      {loading && <div className="loading-block">正在读取档内活动…</div>}
+      {error && <div className="warning">{error}</div>}
+      {activity && <>
+        <div className="aggregate-note">
+          <strong>{activity.total} 条记录</strong>
+          <span>{activity.metric_note}</span>
+        </div>
+        <div className="submission-list">
+          {!activity.items.length && <div className="empty">该难度档在当前区间没有活动。</div>}
+          {activity.items.map((item) => {
+            const title = item.problem_id || item.problem_name;
+            const showSub = !!item.problem_id && !!item.problem_name && item.problem_id !== item.problem_name;
+            const kind = item.record_kind === 'attempt' ? (item.verdict || '未通过') : 'AC';
+            return <article key={`${item.record_kind || 'accepted'}-${item.submission_id}`}>
+              <span className="oj-badge" style={{ borderColor: meta.accent, color: meta.accent }}>{meta.short}</span>
+              <div className="submission-main">
+                <strong>{title}</strong>
+                {showSub && <span>{item.problem_name}</span>}
+                <small>{toDay(item.epoch_second)} · {kind}{item.difficulty ? ` · ${item.difficulty}` : ''}{item.language ? ` · ${item.language}` : ''}</small>
+              </div>
+              {item.problem_url && <a href={item.problem_url} target="_blank" rel="noreferrer" aria-label={`打开题目 ${title}`}><ExternalLink size={16} /></a>}
+            </article>;
+          })}
+        </div>
+      </>}
+    </aside>
+  </div>;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -537,6 +689,8 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
   const applyRange = (next: InsightRange) => { setBase('range'); setRangeSel(next); };
   const colorOf = (id: string) => rowColorMap.get(id) || 'var(--ok)';
   const difficultyReady = !!rows.length && !!diffMatrix;
+  /** 柱条「查看详细」：成员 + 平台 + 档位 */
+  const [detail, setDetail] = useState<{ user: PlatformCompareUser; platform: Platform; bucket: BucketRow } | null>(null);
 
   return <>
     <SectionRail ready={difficultyReady} />
@@ -658,9 +812,12 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
                 <span className="compare-card-meta">{total} 题 · {rowsOf.length} 档 · {active.label}</span>
               </div>
             </div>
-            <p className="compare-card-sub">{active.note} · 柱尾为数量与成员名（尾部空间不足时名字收进柱内，悬停可查完整信息）</p>
+            <p className="compare-card-sub">{active.note} · 数量与成员名贴在柱条右侧内部（柱条放不下时才移到柱外）· 单击柱条高亮该成员并弹出「查看详细」</p>
             {rowsOf.length
-              ? <DifficultyBarChart buckets={rowsOf} users={rows} scale={barScale} order={barOrder} />
+              ? <DifficultyBarChart
+                  buckets={rowsOf} users={rows} scale={barScale} order={barOrder}
+                  onDetail={(user, bucket) => setDetail({ user, platform: p, bucket })}
+                />
               : <div className="empty">当前区间没有带难度数据的题目。</div>}
             <div className="cmp-legend">
               {rows.map((user, index) => <span key={user.user_id}><i style={{ background: seriesColor(index) }} />{user.user_name}</span>)}
@@ -730,5 +887,11 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
         </div>
       </div> : null}
     </section>
+
+    {detail && <BucketDrawer
+      target={detail} start={start} end={end}
+      step={schemeOf(detail.platform, schemeKeyOf(detail.platform)).step}
+      onClose={() => setDetail(null)}
+    />}
   </>;
 }

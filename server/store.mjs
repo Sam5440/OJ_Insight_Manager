@@ -1726,6 +1726,78 @@ export class Store {
     };
   }
 
+  /**
+   * 某成员在某个难度档内的全部活动：区间内「首次 AC 落在该档」的题目对应的 AC 提交，
+   * 加上同档题目的非 AC 尝试（仅 CF / AtCoder 有尝试记录）。
+   *
+   * order = null 时表示该平台只有官方标签档（洛谷 / 牛客等），无法按分数细分，
+   * 此时返回该平台在该区间的全部可定位活动，并在 metric_note 里说明。
+   */
+  bucketActivity(userId, platform, order, label, startDay = null, endDay = null, adminView = false, span = 100) {
+    if (!PLATFORMS.includes(platform)) throw new Error('不支持的平台');
+    const user = this.getUser(userId);
+    if (!user || (user.adminOnly && !adminView)) throw new Error('用户不存在');
+    if (startDay || endDay) this._validateQueryRange(startDay, endDay);
+    const numeric = platform === 'codeforces' || platform === 'atcoder';
+    const target = order === null || order === undefined || order === '' ? null : Number(order);
+    if (target !== null && !Number.isFinite(target)) throw new Error('无效的难度档');
+
+    // 区间内「首次 AC 落在该区间」的题目 → 难度（与 _difficultyForPlatform 同一口径）
+    const firstMap = this._firstSolveMap(userId).get(platform) || new Map();
+    const inRangeFirst = [...firstMap.entries()].filter(([, ts]) =>
+      (!startDay || dayUtc8(ts) >= startDay) && (!endDay || dayUtc8(ts) <= endDay));
+    // 该平台的逐题难度（取任意一次出现过难度的记录）
+    const diffOf = new Map();
+    for (const s of this.data.submissions) {
+      if (s.userId !== userId || s.platform !== platform || s.difficulty == null) continue;
+      if (!diffOf.has(s.problem_key)) diffOf.set(s.problem_key, s.difficulty);
+    }
+    for (const a of (this.data.attempts || [])) {
+      if (a.userId !== userId || a.platform !== platform || a.difficulty == null) continue;
+      if (!diffOf.has(a.problem_key)) diffOf.set(a.problem_key, a.difficulty);
+    }
+
+    // 目标档下限 + 方案步长：前端把 100 分细档聚合成 400 / 200 / 100 档后回传档位下限，
+    // 因此 [target, target + span) 内的细档都属于该档；target 为 null 时取全部活动。
+    const width = Number(span) > 0 ? Number(span) : 100;
+    const enforce = numeric && target !== null;
+    const inBucket = (raw) => {
+      if (!enforce) return true;
+      if (raw == null) return false;
+      const [bucketOrder] = this._bucketLabel(platform, raw, 100);
+      if (bucketOrder >= 9999) return false;
+      return bucketOrder >= target && bucketOrder < target + width;
+    };
+    // 逐条记录判定：优先用题目首次出现的难度，回落到记录自带的难度
+    const pick = (row) => inBucket(diffOf.get(row.problem_key) ?? row.difficulty);
+    // 首次 AC 落在本区间、且题目难度属于目标档的题目
+    const firstKeys = new Set(inRangeFirst.filter(([key]) => inBucket(diffOf.get(key))).map(([key]) => key));
+
+    const accepted = this._rangeRows(userId, platform, startDay, endDay)
+      .filter((s) => (enforce ? firstKeys.has(s.problem_key) : true))
+      .map((s) => ({ ...s, record_kind: 'accepted' }));
+    const attemptRows = (platform === 'codeforces' || platform === 'atcoder')
+      ? (this.data.attempts || [])
+        .filter((s) => s.userId === userId && s.platform === platform &&
+          (!startDay || dayUtc8(s.epoch_second) >= startDay) && (!endDay || dayUtc8(s.epoch_second) <= endDay) &&
+          pick(s))
+        .map((s) => ({ ...s, record_kind: 'attempt' }))
+      : [];
+
+    const items = [...accepted, ...attemptRows].sort((a, b) => b.epoch_second - a.epoch_second);
+    const note = numeric
+      ? '按区间内首次 AC 落在该难度档的题目统计；含 CF / AtCoder 可获取的非 AC 尝试'
+      : '该平台只有官方难度标签、无逐题分数，无法只筛选这一档；下面是本区间内该平台的全部可定位活动';
+    return {
+      userId, userName: user.name, platform,
+      start_day: startDay, end_day: endDay,
+      bucket: target === null ? null : { order: target, label: label || `${target}–${target + width - 1}` },
+      metric_note: note,
+      items,
+      total: items.length,
+    };
+  }
+
   /** 多平台难度合并：同档位求和，保留 order 排序 */
   _mergeDifficulty(lists) {
     const map = new Map();

@@ -14,7 +14,7 @@ export interface HealthInfo {
 import { invoke } from '@tauri-apps/api/core';
 import type {
   AdminOverview, BackupInfo, CardPeriod, CountMode, DayDetail, GroupInfo, LeaderboardData, Metric, MonitorData, NotifySettings,
-  Platform, RatingData, RecordItem, ShareInfo, ShareView, Snapshot, SummaryCards, SummaryItem, SyncResult, SyncStatus,
+  Platform, RatingData, RecordItem, ShareInfo, ShareView, Snapshot, SummaryCards, SummaryItem, SyncResult, SyncStatus, BucketActivity,
   TeamFeedItem, ThemeName, TrendData, UpdateInfo, UserLite, WeeklyReport,
   CustomRange, PlatformCompareData, UserPlatformData, SubmissionCode, ProxySettings,
 } from '../types';
@@ -136,6 +136,25 @@ export const api = isTauri
         invoke<Snapshot>('get_snapshot', { platform, startDay, endDay, metric }),
       dayDetail: (day: string, _userId: string, platform: Platform | null) =>
         invoke<DayDetail>('get_day_detail', { day, platform }),
+      bucketActivity: async (userId: string, platform: Platform, order: number | null, label: string,
+        startDay?: string | null, endDay?: string | null, span?: number | null): Promise<BucketActivity> => {
+        const rows = await invoke<SubmissionLike[]>('get_all_submissions');
+        const width = span && span > 0 ? span : 100;
+        const items = rows.filter((r) => r.platform === platform &&
+          (!startDay || new Date(r.epoch_second * 1000).toISOString().slice(0, 10) >= startDay) &&
+          (!endDay || new Date(r.epoch_second * 1000).toISOString().slice(0, 10) <= endDay) &&
+          (order === null || order === undefined || (r.difficulty != null &&
+            Math.floor(Number(r.difficulty) / 100) * 100 >= order &&
+            Math.floor(Number(r.difficulty) / 100) * 100 < order + width)));
+        return {
+          userId, userName: '本地账号', platform,
+          start_day: startDay || null, end_day: endDay || null,
+          bucket: order === null || order === undefined ? null : { order, label },
+          metric_note: '桌面版为单用户本地模式，按本地记录过滤',
+          items: items as unknown as BucketActivity['items'],
+          total: items.length,
+        };
+      },
       records: (_userId: string | null, startDay?: string | null, endDay?: string | null, platform?: Platform | null): Promise<(SubmissionLike & { userName: string })[]> =>
         invoke<SubmissionLike[]>('get_all_submissions').then((rows) => rows.filter((r) => (!platform || r.platform === platform) && (!startDay || new Date(r.epoch_second * 1000).toISOString().slice(0, 10) >= startDay) && (!endDay || new Date(r.epoch_second * 1000).toISOString().slice(0, 10) <= endDay)).map((r) => ({ ...r, userName: '本地账号' }))),
       summary: (limit: number) =>
@@ -287,6 +306,16 @@ export const api = isTauri
         if (endDay) params.set('end', endDay);
         if (platform) params.set('platform', platform);
         return req<RecordItem[]>('GET', `/api/records?${params}`);
+      },
+      bucketActivity: (userId: string, platform: Platform, order: number | null, label: string,
+        startDay?: string | null, endDay?: string | null, span?: number | null) => {
+        const params = new URLSearchParams({ userId, platform });
+        if (order !== null && order !== undefined) params.set('order', String(order));
+        if (label) params.set('label', label);
+        if (startDay) params.set('start', startDay);
+        if (endDay) params.set('end', endDay);
+        if (span) params.set('span', String(span));
+        return req<BucketActivity>('GET', `/api/bucket_activity?${params}`);
       },
       summary: (limit: number) => req<SummaryItem[]>('GET', `/api/summary?limit=${limit}`),
       cards: (period: CardPeriod, anchor?: string) => {
