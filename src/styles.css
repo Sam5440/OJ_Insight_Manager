@@ -1581,12 +1581,23 @@ select, input, textarea { max-width: 100%; }
 .submission-timeline-empty { padding: 10px 0; color: var(--faint); font-size: 10.5px; }
 
 @media (max-width: 900px) {
+  /* max-content 的等宽切换器在窄屏会把布局视口撑宽：改为整行换行等分 */
+  .insight-filter-line > .segmented.seg-inline { display: flex; flex-wrap: wrap; width: 100%; }
+  .insight-filter-line > .segmented.seg-inline > button { flex: 1 1 auto; }
+  .insight-tabs > .segmented.seg-inline { display: flex; flex-wrap: wrap; width: 100%; }
+  .insight-tabs > .segmented.seg-inline > button { flex: 1 1 auto; }
   .insight-filter-line .range-row { flex: 1 1 100%; }
   .insight-filter-line .range-row input { width: 100%; }
   .user-sub-row { grid-template-columns: 34px minmax(70px, 1fr) 96px; }
   .user-sub-row .user-sub-name, .user-sub-row small:nth-of-type(n + 2) { display: none; }
   .mq-trace-line { grid-template-columns: 40px 1fr 34px; }
   .submission-group-meta { white-space: normal; }
+  /* 题头单行 flex 的最小内容宽会撑宽布局视口：窄屏允许换行并解除硬最小宽 */
+  .submission-group-head { flex-wrap: wrap; row-gap: 6px; }
+  .submission-problem { min-width: 0; flex: 1 1 60%; }
+  .submission-filters label, .submission-search { flex: 1 1 100%; }
+  .submission-filters .ui-select-trigger { min-width: 0; width: 100%; }
+  .submission-search input { min-width: 0; width: 100%; }
   .submission-timeline { padding-left: 0; }
   .submission-timeline-row { gap: 6px; }
   .submission-timeline-row > span:nth-child(1) { flex: 0 0 108px; }
