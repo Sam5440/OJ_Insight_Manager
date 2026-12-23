@@ -1,4 +1,4 @@
-import { sleep, nowEpoch, host, dayUtc8, dayEndEpoch } from './util.mjs';
+import { sleep, nowEpoch, host, dayUtc8, dayEndEpoch, submissionPageUrl } from './util.mjs';
 import { gate } from './gate.mjs';
 import { proxyRequestText } from './proxy.mjs';
 
@@ -317,22 +317,19 @@ export async function fetchSubmissionCode(platform, account, record) {
 }
 
 async function fetchCodeforcesCode(record) {
-  const id = encodeURIComponent(String(record.submission_id));
-  const problemUrl = String(record.problem_url || '');
-  const match = /https?:\/\/codeforces\.com\/(contest|gym)\/(\d+)\/problem\/([^/]+)/i.exec(problemUrl);
-  if (!match) throw syncError('Codeforces 提交缺少 contest/gym 信息，无法定位代码页面');
-  const page = await getText(`https://codeforces.com/${match[1]}/${match[2]}/submission/${id}`, BROWSER_HEADERS, { resourceLabel: 'Codeforces 提交代码页面' });
+  const url = submissionPageUrl('codeforces', record);
+  if (!url) throw syncError('Codeforces 提交缺少 contest/gym 信息，无法定位代码页面');
+  const page = await getText(url, BROWSER_HEADERS, { resourceLabel: 'Codeforces 提交代码页面' });
   const code = boundedCode(extractPre(page, ['program-source-text']));
   if (!code.code) throw syncError('Codeforces 提交代码未出现在可读取的源码字段中');
   return { platform: 'codeforces', submission_id: String(record.submission_id), language: record.language || '', ...code };
 }
 
 async function fetchAtCoderCode(record) {
-  const id = encodeURIComponent(String(record.submission_id));
-  const problemUrl = String(record.problem_url || '');
-  const match = /https?:\/\/atcoder\.jp\/contests\/([^/]+)\/tasks\/([^/]+)/i.exec(problemUrl);
-  if (!match) throw syncError('AtCoder 提交缺少 contest 信息，无法定位代码页面');
-  const page = await getText(`https://atcoder.jp/contests/${encodeURIComponent(match[1])}/submissions/${id}`, BROWSER_HEADERS, { resourceLabel: 'AtCoder 提交代码页面' });
+  const url = submissionPageUrl('atcoder', record);
+  if (!url) throw syncError('AtCoder 提交缺少 contest 信息，无法定位代码页面');
+  const page = await getText(url, BROWSER_HEADERS, { resourceLabel: 'AtCoder 提交代码页面' });
+  if (looksLikeLogin(page)) throw syncAuth('AtCoder 提交页面需要登录，当前无法读取公开源码');
   const code = boundedCode(extractPre(page, ['submission-code', 'program-source-text']));
   if (!code.code) throw syncError('AtCoder 提交代码未出现在可读取的源码字段中');
   return { platform: 'atcoder', submission_id: String(record.submission_id), language: record.language || '', ...code };
@@ -341,8 +338,9 @@ async function fetchAtCoderCode(record) {
 async function fetchQojCode(account, record) {
   const secret = String(account?.secret || '').trim();
   if (!secret) throw syncAuth('QOJ 读取提交代码需要 UOJSESSID Cookie');
-  const id = encodeURIComponent(String(record.submission_id));
-  const page = await getText(`https://qoj.ac/submission/${id}`, withCookie(BROWSER_HEADERS, secret), { resourceLabel: 'QOJ 提交代码页面' });
+  const url = submissionPageUrl('qoj', record);
+  if (!url) throw syncError('QOJ 提交缺少 submission_id，无法定位代码页面');
+  const page = await getText(url, withCookie(BROWSER_HEADERS, secret), { resourceLabel: 'QOJ 提交代码页面' });
   if (looksLikeLogin(page)) throw syncAuth('QOJ 未登录或 UOJSESSID 已过期');
   const code = boundedCode(extractPre(page, ['source-code', 'program-source-text', 'submission-code']));
   if (!code.code) throw syncError('QOJ 提交代码未出现在可读取的源码字段中');

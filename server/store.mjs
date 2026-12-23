@@ -8,6 +8,7 @@ import {
   dayUtc8,
   dayStartEpoch,
   dayEndEpoch,
+  submissionPageUrl,
   nowEpoch,
   todayUtc8,
   dayDiff,
@@ -979,6 +980,17 @@ export class Store {
     return '';
   }
 
+  /** 单条提交对应的平台详情页；不能精确定位时回退到该用户在该平台的提交记录页 */
+  _recordSubmissionUrl(row) {
+    if (!row || !row.platform) return '';
+    const userId = String(row.userId || '');
+    const account = String(
+      this.data.accounts[userId]?.[row.platform]?.account ||
+      this.data.syncState[`${userId}:${row.platform}`]?.account || ''
+    ).trim();
+    return submissionPageUrl(row.platform, row, account) || this._submissionListUrl(userId, row.platform);
+  }
+
   _platformSolvedLifetime(userId, platform) {
     const v = this._getStat(`${userId}:${platform}`, 'solved_count');
     if (v != null && !Number.isNaN(Number(v))) return Number(v);
@@ -1044,7 +1056,7 @@ export class Store {
   }
 
   _withDifficulty(row) {
-    return { ...row, difficulty: this._effectiveDifficulty(row) };
+    return { ...row, difficulty: this._effectiveDifficulty(row), submission_url: this._recordSubmissionUrl(row) };
   }
 
   _difficultyForPlatform(userId, platform, start, end, step = 400) {
@@ -1626,6 +1638,7 @@ export class Store {
         language: row.language || '',
         score: row.score ?? null,
         problem_url: row.problem_url || '',
+        submission_url: row.submission_url || this._recordSubmissionUrl(row) || '',
       });
     }
     for (const group of groups.values()) {

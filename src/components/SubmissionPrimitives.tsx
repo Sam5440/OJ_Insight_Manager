@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { Badge, ExternalLinkIcon } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import { PLATFORM_META } from '@/lib/platforms';
-import { formatSubmissionClock, formatSubmissionMinute, isAcceptedSubmission, verdictLabel, type SubmissionLike } from '@/lib/submissions';
+import { formatSubmissionClock, formatSubmissionMinute, isAcceptedSubmission, preferredRecordUrl, verdictLabel, type SubmissionLike } from '@/lib/submissions';
 import { cn } from '@/lib/utils';
 import type { Platform, ProblemSubmissionEntry, ProblemSubmissionGroup, RecordItem } from '@/types';
 
@@ -141,7 +141,7 @@ export function SubmissionRecordRow({
       <div className="pt-0.5"><PlatformBadge platform={row.platform} /></div>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex items-start justify-between gap-2">
-          <ProblemTitle problemId={row.problem_id} problemName={row.problem_name} url={row.problem_url} />
+          <ProblemTitle problemId={row.problem_id} problemName={row.problem_name} url={preferredRecordUrl(row)} />
           <VerdictBadge row={row} compact />
         </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[0.6875rem] text-subtle">
@@ -199,7 +199,7 @@ export function ActivityRecord({
           target="_blank"
           rel="noreferrer"
           data-kubai-trigger=""
-          aria-label={`${t('common.openProblem')} ${problemId || problemName}`}
+          aria-label={`${t('common.open')} ${problemId || problemName}`}
           className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-sm)] text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors touch-target"
         >
           <ExternalLinkIcon size={15} trigger="parent" />

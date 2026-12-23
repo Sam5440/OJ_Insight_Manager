@@ -50,6 +50,8 @@ export interface SubmissionItem {
   problem_id: string;
   problem_name: string;
   problem_url: string;
+  /** 该用户这次提交在平台上的详情页；无法定位时回退到平台提交列表页 */
+  submission_url?: string;
   epoch_second: number;
   language: string;
   difficulty: string | null;
@@ -218,6 +220,7 @@ export interface ProblemSubmissionEntry {
   language: string;
   score: number | null;
   problem_url: string;
+  submission_url?: string;
 }
 
 export interface ProblemSubmissionGroup {

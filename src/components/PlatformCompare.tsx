@@ -39,6 +39,7 @@ import {
 } from '@/lib/difficulty';
 import { errText } from '@/lib/errors';
 import { useI18n } from '@/lib/i18n';
+import { preferredRecordUrl } from '@/lib/submissions';
 import { getPlatformName, PLATFORM_META, PLATFORM_ORDER, ratingTone } from '@/lib/platforms';
 import { insightPresets, periodSpan, spanLabel, type InsightRange } from '@/lib/range';
 import { SERIES_PALETTE } from '@/lib/theme';
@@ -673,7 +674,7 @@ function BucketDrawer({
                   platform={item.platform}
                   problemId={item.problem_id}
                   problemName={item.problem_name}
-                  problemUrl={item.problem_url}
+                  problemUrl={preferredRecordUrl(item)}
                   detail={toDay(item.epoch_second)}
                   kind={item.record_kind === 'attempt' ? item.verdict || 'WA' : 'AC'}
                   difficulty={item.difficulty}

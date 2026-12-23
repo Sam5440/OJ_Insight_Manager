@@ -1,6 +1,7 @@
 import { EmptyState, Skeleton } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import { getPlatformName } from '@/lib/platforms';
+import { preferredRecordUrl } from '@/lib/submissions';
 import { ActivityRecord } from './SubmissionPrimitives';
 import DrawerShell from './DrawerShell';
 import type { DayDetail } from '@/types';
@@ -55,7 +56,7 @@ export default function DayDrawer({
                   platform={item.platform}
                   problemId={item.problem_id}
                   problemName={item.problem_name}
-                  problemUrl={item.problem_url}
+                  problemUrl={preferredRecordUrl(item)}
                   epochSecond={item.epoch_second}
                   difficulty={item.difficulty}
                   language={item.language}

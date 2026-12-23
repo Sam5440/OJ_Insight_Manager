@@ -15,6 +15,10 @@ export function isAcceptedSubmission(row: Pick<SubmissionLike, 'verdict' | 'reco
   return ACCEPTED_VERDICTS.has(String(row.verdict || '').toUpperCase());
 }
 
+export function preferredRecordUrl(row?: { submission_url?: string | null; problem_url?: string | null } | null): string {
+  return String(row?.submission_url || row?.problem_url || '');
+}
+
 export function verdictLabel(verdict?: string | null): string {
   const raw = String(verdict || '未通过');
   return VERDICT_LABELS[raw.toUpperCase()] || raw;
@@ -72,6 +76,7 @@ export function groupLocalSubmissions(rows: SubmissionLike[], attemptsKnown = fa
       language: row.language || '',
       score: row.score ?? null,
       problem_url: row.problem_url || '',
+      submission_url: row.submission_url || '',
     });
   }
   return [...groups.values()].map((group) => {

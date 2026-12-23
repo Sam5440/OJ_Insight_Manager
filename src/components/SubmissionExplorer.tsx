@@ -23,6 +23,7 @@ import {
 } from '@/components/ui';
 import { api } from '@/lib/api';
 import { errText } from '@/lib/errors';
+import { preferredRecordUrl } from '@/lib/submissions';
 import { useI18n } from '@/lib/i18n';
 import { getPlatformName, PLATFORM_ORDER } from '@/lib/platforms';
 import { ProblemGroupCard, type TimelineItem } from './RecordsSurface';
@@ -59,6 +60,7 @@ export default function SubmissionExplorer({
   const [codeOpen, setCodeOpen] = useState(false);
   const [code, setCode] = useState<SubmissionCode | null>(null);
   const [codeError, setCodeError] = useState('');
+  const [codePageUrl, setCodePageUrl] = useState('');
   const [codeLoading, setCodeLoading] = useState(false);
   const [headerScrolled, setHeaderScrolled] = useState(false);
 
@@ -109,10 +111,11 @@ export default function SubmissionExplorer({
     ...PLATFORM_ORDER.map((p) => ({ value: p, label: getPlatformName(p, locale) })),
   ];
 
-  const openCode = async (platformId: Platform, submissionId: string) => {
+  const openCode = async (platformId: Platform, submissionId: string, pageUrl: string) => {
     setCodeOpen(true);
     setCode(null);
     setCodeError('');
+    setCodePageUrl(pageUrl);
     setCodeLoading(true);
     setHeaderScrolled(false);
     try {
@@ -250,23 +253,30 @@ export default function SubmissionExplorer({
               const key = `${group.platform || ''}:${group.problem_key}`;
               const platformId = group.platform;
               const canFetchCode = !!platformId && isAdmin && ['codeforces', 'atcoder', 'qoj'].includes(platformId);
-              const actionRow = (row: TimelineItem) =>
-                canFetchCode && platformId ? (
-                  <Button variant="ghost" size="xs" onClick={() => void openCode(platformId, String(row.submission_id))}>
-                    <CodeIcon size={13} trigger="parent" />
-                    <span>{t('sub.viewCode')}</span>
-                  </Button>
-                ) : row.problem_url ? (
+              const actionRow = (row: TimelineItem) => {
+                const pageUrl = preferredRecordUrl(row);
+                const openSubmission = pageUrl ? (
                   <Button
                     variant="ghost"
                     size="xs"
                     nativeButton={false}
-                    render={<a href={row.problem_url} target="_blank" rel="noreferrer" />}
+                    render={<a href={pageUrl} target="_blank" rel="noreferrer" />}
                   >
                     <ExternalLinkIcon size={13} trigger="parent" />
-                    <span>{t('common.openProblem')}</span>
+                    <span>{t('sub.openSubmission')}</span>
                   </Button>
                 ) : null;
+                if (!canFetchCode || !platformId) return openSubmission;
+                return (
+                  <span className="flex items-center gap-1">
+                    <Button variant="ghost" size="xs" onClick={() => void openCode(platformId, String(row.submission_id), pageUrl)}>
+                      <CodeIcon size={13} trigger="parent" />
+                      <span>{t('sub.viewCode')}</span>
+                    </Button>
+                    {openSubmission}
+                  </span>
+                );
+              };
 
               return (
                 <ProblemGroupCard
@@ -294,7 +304,7 @@ export default function SubmissionExplorer({
       </Card>
 
       {/* Accessible Base UI Dialog for Source Code Viewer */}
-      <Dialog open={codeOpen} onOpenChange={(next) => { setCodeOpen(next); if (!next) { setCode(null); setCodeError(''); } }}>
+      <Dialog open={codeOpen} onOpenChange={(next) => { setCodeOpen(next); if (!next) { setCode(null); setCodeError(''); setCodePageUrl(''); } }}>
         <DialogContent size="lg">
           <DialogHeader scrolled={headerScrolled}>
             <span className="font-mono text-[0.6875rem] uppercase tracking-wider text-subtle">
@@ -324,7 +334,23 @@ export default function SubmissionExplorer({
           </DialogHeader>
           <DialogBody onScrollChange={setHeaderScrolled}>
             {codeLoading && <Skeleton className="h-64 w-full" />}
-            {codeError && <InlineNotice tone="error">{codeError}</InlineNotice>}
+            {codeError && (
+              <div className="flex flex-col gap-2">
+                <InlineNotice tone="error">{codeError}</InlineNotice>
+                {codePageUrl && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    nativeButton={false}
+                    render={<a href={codePageUrl} target="_blank" rel="noreferrer" />}
+                    className="self-start"
+                  >
+                    <ExternalLinkIcon size={13} trigger="parent" />
+                    <span>{t('sub.openSubmission')}</span>
+                  </Button>
+                )}
+              </div>
+            )}
             {code && (
               <pre className="overflow-x-auto rounded-[var(--radius-sm)] border border-border-soft bg-secondary p-4 font-mono text-xs leading-relaxed text-foreground">
                 {code.code}

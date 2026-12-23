@@ -57,6 +57,7 @@ import { PlatformBadge, ProblemTitle } from './components/SubmissionPrimitives';
 import { adminApi, api, isTauri } from './lib/api';
 import { exportHeatmap, exportSubmissionsCsv } from './lib/export';
 import { errText } from './lib/errors';
+import { preferredRecordUrl } from './lib/submissions';
 import { currentYear, today } from './lib/date';
 import { LanguageSwitcher, useI18n } from './lib/i18n';
 import { customDays, insightPresets, isDayStr, PERIODS, queryFromRange, rangeFromQuery, type InsightRange } from './lib/range';
@@ -919,10 +920,11 @@ function InsightsPage({ groups, users, isAdmin }: { groups: GroupInfo[]; users: 
                       </span>
                     </>
                   );
-                  return x.problem_url ? (
+                  const targetUrl = preferredRecordUrl(x);
+                  return targetUrl ? (
                     <a
                       key={`${x.userId}-${x.platform}-${x.submission_id}`}
-                      href={x.problem_url}
+                      href={targetUrl}
                       target="_blank"
                       rel="noreferrer"
                       className="flex min-h-11 items-center gap-3 rounded-[var(--radius-sm)] px-2 py-2 hover:bg-secondary/50 transition-colors"
@@ -1130,10 +1132,11 @@ function DashboardPage({
                   </span>
                 </>
               );
-              return item.problem_url ? (
+              const targetUrl = preferredRecordUrl(item);
+              return targetUrl ? (
                 <a
                   key={`${item.platform}-${item.submission_id}`}
-                  href={item.problem_url}
+                  href={targetUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="flex min-h-10 items-center gap-3 rounded-[var(--radius-sm)] px-2 py-2 hover:bg-secondary/50 transition-colors"
@@ -1387,10 +1390,11 @@ function TeamFeedPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
                   {x.difficulty && <Badge variant="pill">{x.difficulty}</Badge>}
                 </>
               );
-              return x.problem_url ? (
+              const targetUrl = preferredRecordUrl(x);
+              return targetUrl ? (
                 <a
                   key={`${x.userId}-${x.platform}-${x.problem_key}`}
-                  href={x.problem_url}
+                  href={targetUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="flex min-h-11 items-center gap-3 rounded-[var(--radius-sm)] px-2 py-2 hover:bg-secondary/50 transition-colors"
