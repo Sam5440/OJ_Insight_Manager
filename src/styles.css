@@ -889,13 +889,19 @@ select:focus-visible, input:not([type='checkbox']):not([type='radio']):focus-vis
 .sum-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 12px; }
 .sum-card { border: 1px solid var(--line); background: var(--panel); border-radius: 10px; padding: 0 14px 8px; overflow: hidden; transition: border-color 0.14s ease, box-shadow 0.14s ease; }
 .sum-card.selected { border-color: var(--ok); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ok) 30%, transparent); }
-.sum-card > header {
+.sum-card > header,
+.sum-card > .sum-card-head {
   display: flex; align-items: center; gap: 9px;
-  padding: 12px 0 10px; border-bottom: 1px solid var(--line-soft); margin-bottom: 6px;
+  width: 100%; border: 0; border-bottom: 1px solid var(--line-soft);
+  background: transparent; color: inherit; font: inherit; text-align: left;
+  padding: 12px 0 10px; margin-bottom: 6px; cursor: pointer;
 }
-.sum-card > header small { color: var(--faint); font-size: 10px; flex: 1; font-family: var(--mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sum-card > header strong { font-size: 20px; letter-spacing: -0.02em; font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 700; flex: none; }
-.sum-card > header strong small { color: var(--faint); font-size: 9.5px; font-weight: 500; margin-left: 2px; }
+.sum-card > header small,
+.sum-card > .sum-card-head small { color: var(--faint); font-size: 10px; flex: 1; font-family: var(--mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sum-card > header strong,
+.sum-card > .sum-card-head strong { font-size: 20px; letter-spacing: -0.02em; font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 700; flex: none; }
+.sum-card > header strong small,
+.sum-card > .sum-card-head strong small { color: var(--faint); font-size: 9.5px; font-weight: 500; margin-left: 2px; }
 .card-trend-btn { width: 26px; height: 26px; flex: none; border-color: var(--line-soft); color: var(--muted); background: transparent; }
 .card-trend-btn:hover { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); background: var(--ok-bg); }
 .sum-card-cols {
@@ -1038,6 +1044,41 @@ select:focus-visible, input:not([type='checkbox']):not([type='radio']):focus-vis
 .submission-main strong { display: block; font-size: 11.5px; }
 .submission-main span { display: block; color: var(--muted); font-size: 10.5px; margin-top: 2px; }
 .submission-main small { display: block; color: var(--faint); font-size: 9.5px; margin-top: 4px; font-family: var(--mono); }
+
+/* ==========================================================================
+   共享题目 / 提交原子组件
+   ========================================================================== */
+.problem-title { min-width: 0; display: flex; flex-direction: column; gap: 2px; color: inherit; text-decoration: none; }
+.problem-title:hover strong { color: var(--ok); }
+.problem-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 650; }
+.problem-title span { min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; }
+.submission-verdict { display: inline-flex; align-items: center; width: fit-content; border-radius: 4px; padding: 1px 5px; color: var(--bad); background: var(--bad-bg); font: 700 9px var(--mono); letter-spacing: .02em; white-space: nowrap; }
+.submission-verdict.accepted { color: var(--ok); background: var(--ok-bg); }
+.submission-verdict.compact { font-size: 8.5px; padding: 0 4px; }
+.problem-summary { display: grid; grid-template-columns: 44px minmax(140px, 1fr) auto minmax(120px, auto) auto; align-items: center; gap: 10px; padding: 11px 8px; border-top: 1px solid var(--line-soft); transition: background .14s ease, border-color .14s ease; }
+.problem-summary:first-child { border-top: 0; }
+.problem-summary:hover, .problem-summary.selected { background: var(--panel-2); }
+.problem-summary-main { min-width: 0; display: grid; gap: 3px; }
+.problem-summary-meta, .problem-summary-count, .problem-summary-date { color: var(--muted); font: 10px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.problem-summary-count { text-align: right; color: var(--ink-2); }
+.problem-summary-count small { color: var(--faint); margin-left: 3px; }
+.problem-summary-date { color: var(--faint); }
+.recent-submission-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 50px; padding: 7px 4px; border-top: 1px solid var(--line-soft); color: inherit; }
+.recent-submission-row:first-child { border-top: 0; }
+.recent-submission-row:hover { background: var(--panel-2); }
+.recent-submission-row > small { color: var(--faint); font: 10px var(--mono); white-space: nowrap; }
+.submission-timeline-row time { flex: 0 0 128px; }
+.submission-timeline-row .submission-language { flex: 0 0 112px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.submission-timeline-row .submission-score { color: var(--muted); }
+.submission-timeline-row .submission-verdict { flex: 0 0 auto; }
+.activity-record { display: grid; grid-template-columns: 44px minmax(0, 1fr) 24px; gap: 10px; align-items: center; padding: 11px 0; border-bottom: 1px solid var(--line-soft); }
+.activity-record > a { color: var(--muted); }
+.activity-record > a:hover { color: var(--ink); }
+.count-value { font-variant-numeric: tabular-nums; }
+.record-coverage-note { margin: 0 0 9px; padding: 7px 9px; color: var(--muted); background: var(--warn-bg); border-left: 2px solid var(--warn); font-size: 10.5px; }
+.ud-load-more { width: 100%; margin-top: 10px; }
+.records-drawer { width: min(620px, 100vw); }
+.records-drawer .submission-groups { margin-top: 12px; }
 
 /* ==========================================================================
    数据源 / 账号绑定
@@ -1617,8 +1658,8 @@ select:focus-visible, input:not([type='checkbox']):not([type='radio']):focus-vis
 .submission-timeline { display: grid; gap: 2px; padding: 4px 0 10px 38px; }
 /* 用弹性布局而非固定列：徽章/得分/编号是条件渲染的，固定网格在缺列时会整体错位 */
 .submission-timeline-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 5px 0; border-top: 1px dashed var(--line-soft); color: var(--muted); font-size: 10.5px; font-family: var(--mono); font-variant-numeric: tabular-nums; }
-.submission-timeline-row > span:nth-child(1) { flex: 0 0 128px; }
-.submission-timeline-row > span:nth-child(2) { flex: 0 0 112px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.submission-timeline-row > time { flex: 0 0 128px; }
+.submission-timeline-row > .submission-language { flex: 0 0 112px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .submission-timeline-row .verdict { flex: 0 0 62px; color: var(--muted); font-weight: 700; }
 .submission-timeline-row.ac .verdict { color: var(--ok); }
 .submission-timeline-row code { color: var(--faint); }
@@ -1717,8 +1758,10 @@ select, input, textarea { max-width: 100%; }
 
   .sum-cards { grid-template-columns: 1fr; }
   /* 汇总卡片头部：长用户名/分组名在窄屏下收缩省略，避免把右侧总数挤出去 */
-  .sum-card > header .user-chip { max-width: 44%; }
-  .sum-card > header small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sum-card > header .user-chip,
+  .sum-card > .sum-card-head .user-chip { max-width: 44%; }
+  .sum-card > header small,
+  .sum-card > .sum-card-head small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .drawer { width: min(440px, 100vw); }
   .toast { left: 12px; right: 12px; transform: none; max-width: none; text-align: center; }
@@ -1785,8 +1828,16 @@ select, input, textarea { max-width: 100%; }
   .submission-search input { min-width: 0; width: 100%; }
   .submission-timeline { padding-left: 0; }
   .submission-timeline-row { gap: 6px; }
-  .submission-timeline-row > span:nth-child(1) { flex: 0 0 108px; }
-  .submission-timeline-row .verdict { flex: 0 0 auto; }
+  .problem-summary { grid-template-columns: 36px minmax(0, 1fr) auto; gap: 7px; }
+  .problem-summary-meta { white-space: normal; }
+  .problem-summary-count { grid-column: 2 / 3; text-align: left; }
+  .problem-summary-date { grid-column: 3; grid-row: 2; }
+  .recent-submission-row { grid-template-columns: 36px minmax(0, 1fr) auto; gap: 8px; }
+  .activity-record { grid-template-columns: 36px minmax(0, 1fr) 20px; gap: 7px; }
+  .submission-timeline-row > span:nth-child(1), .submission-timeline-row time { flex: 0 0 108px; }
+  .submission-timeline-row .verdict, .submission-timeline-row .submission-verdict { flex: 0 0 auto; }
+  .submission-timeline-row .submission-language { flex: 0 0 auto; }
+  .submission-timeline-row code { display: none; }
   .submission-timeline-row .hide-sm { display: none; }
   .daily-user, .daily-axis { grid-template-columns: 72px 1fr; }
 }

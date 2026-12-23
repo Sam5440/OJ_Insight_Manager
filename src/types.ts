@@ -56,8 +56,8 @@ export interface SubmissionItem {
   score?: number | null;
   code_available?: boolean;
   verdict?: string;
-  /** 记录来源：submissions（AC） / attempts（非 AC 尝试） */
-  record_kind?: 'accepted' | 'attempt';
+  /** 记录来源：submissions（AC） / attempts（非 AC 尝试） / activity（聚合活动） */
+  record_kind?: 'accepted' | 'attempt' | 'activity';
   /** 该次 AC 之前同一题目的非 AC 尝试次数（仅 CF / AtCoder 可获取，其余平台为 0） */
   attempts_before?: number;
 }
@@ -169,6 +169,7 @@ export interface ProblemSubmissionEntry {
   submission_id: string;
   epoch_second: number;
   verdict: string;
+  record_kind?: 'accepted' | 'attempt' | 'activity';
   language: string;
   score: number | null;
   problem_url: string;
@@ -182,6 +183,7 @@ export interface ProblemSubmissionGroup {
   problem_url: string;
   difficulty: string | null;
   submission_count: number;
+  accepted_count?: number;
   latest_epoch_second?: number;
   /** 首次 AC 的时间戳；从未 AC 时为 null */
   first_ac_at?: number | null;
@@ -189,6 +191,10 @@ export interface ProblemSubmissionGroup {
   /** 首次 AC 之前的提交次数（AC 前总提交次数） */
   attempts_before_first_ac?: number;
   attempts_total?: number;
+  /** Whether non-AC attempts are included in this platform's fetched records. */
+  attempts_known?: boolean;
+  /** True when the visible group was created from a content-filtered subset of records. */
+  search_scoped?: boolean;
   submissions?: ProblemSubmissionEntry[];
 }
 
@@ -224,6 +230,13 @@ export interface UserPlatformData {
   total?: number;
   limit?: number;
   offset?: number;
+  record_summary?: {
+    total: number;
+    accepted: number;
+    attempts: number;
+    active_days: number;
+    coverage: 'complete' | 'partial';
+  };
 }
 
 /** 单平台切片：多平台对比时每个平台一份，字段与扁平字段一一对应 */

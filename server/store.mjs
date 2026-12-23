@@ -1404,6 +1404,7 @@ export class Store {
           problem_url: row.problem_url || '',
           difficulty: row.difficulty ?? null,
           submission_count: 0,
+          accepted_count: 0,
           latest_epoch_second: row.epoch_second,
           // 题目维度明细：默认展示「首次 AC 时间 + AC 前总提交次数」，
           // 展开后按时间顺序列出每一次提交（含判定结果与提交号）。
@@ -1411,6 +1412,7 @@ export class Store {
           first_ac_submission_id: null,
           attempts_before_first_ac: 0,
           attempts_total: 0,
+          attempts_known: ATTEMPT_PLATFORMS.has(row.platform) && this._getStat(row.userId + ':' + row.platform, 'attempts_available') === '1',
           submissions: [],
         };
         groups.set(key, group);
@@ -1420,7 +1422,8 @@ export class Store {
       const isAccepted = ['AC', 'OK', 'ACCEPTED', 'ACTIVITY'].includes(verdict.toUpperCase());
       group.submission_count += 1;
       group.latest_epoch_second = Math.max(group.latest_epoch_second, row.epoch_second);
-      if (!isAccepted) group.attempts_total += 1;
+      if (isAccepted) group.accepted_count += 1;
+      else group.attempts_total += 1;
       if (isAccepted && (group.first_ac_at === null || row.epoch_second < group.first_ac_at)) {
         group.first_ac_at = row.epoch_second;
         group.first_ac_submission_id = String(row.submission_id ?? '');
@@ -1429,6 +1432,7 @@ export class Store {
         submission_id: String(row.submission_id ?? ''),
         epoch_second: row.epoch_second,
         verdict,
+        record_kind: row.record_kind || (isAccepted ? 'accepted' : 'attempt'),
         language: row.language || '',
         score: row.score ?? null,
         problem_url: row.problem_url || '',
@@ -1624,6 +1628,16 @@ export class Store {
     });
     const filtered = allRows.filter((row) => this._recordMatchesQuery(row, query)).sort((a, b) => b.epoch_second - a.epoch_second);
     const recordGroups = this._recordGroups(filtered);
+    const scopedPlatforms = new Set(filtered.map((row) => row.platform));
+    for (const group of recordGroups) {
+      group.search_scoped = !!query.q;
+      const platformRows = rows.find((row) => row.platform === group.platform);
+      if (group.search_scoped) {
+        group.accepted_count = filtered.filter((row) => row.platform === group.platform && row.problem_key === group.problem_key && row.record_kind === 'accepted').length;
+        group.attempts_total = filtered.filter((row) => row.platform === group.platform && row.problem_key === group.problem_key && row.record_kind === 'attempt').length;
+        group.attempts_known = !!platformRows && platformRows.coverage === 'attempts';
+      }
+    }
     // 「通过前错误次数」：同一题目在该次 AC 之前的所有非 AC 尝试（含区间之外的历史尝试；
     // CF / AtCoder / 牛客保留 attempts，其余平台恒为 0）。
     const attemptTimes = new Map();
@@ -1639,7 +1653,17 @@ export class Store {
       return { ...row, attempts_before: times.filter((ts) => ts < row.epoch_second).length };
     });
     const output = { userId, user_id: userId, userName: user.name, start_day: startDay, end_day: endDay, platforms: rows,
-      total: grouped ? recordGroups.length : filtered.length, submission_total: filtered.length, limit, offset };
+      total: grouped ? recordGroups.length : filtered.length, submission_total: filtered.length, limit, offset,
+      record_summary: {
+        total: allRows.filter((row) => rows.find((summary) => summary.platform === row.platform)?.coverage !== 'activity').length,
+        accepted: allRows.filter((row) => row.record_kind === 'accepted' && rows.find((summary) => summary.platform === row.platform)?.coverage !== 'activity').length,
+        attempts: allRows.filter((row) => row.record_kind === 'attempt' && rows.find((summary) => summary.platform === row.platform)?.coverage !== 'activity').length,
+        coverage: selected.every((platform) => {
+          const summary = rows.find((row) => row.platform === platform);
+          return !!summary && (summary.coverage === 'attempts' || summary.coverage === 'activity');
+        }) ? 'complete' : 'partial',
+        active_days: new Set(allRows.filter((row) => rows.find((summary) => summary.platform === row.platform)?.coverage !== 'activity').map((row) => dayUtc8(row.epoch_second))).size,
+      } };
     if (grouped) output.problem_groups = recordGroups.slice(offset, offset + limit);
     else output.records = annotated.slice(offset, offset + limit).map((s) => ({ ...s, userName: user.name }));
     return output;

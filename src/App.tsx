@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Check, ChevronLeft, ChevronRight, ClipboardCopy, Download, ExternalLink, FileSpreadsheet, Github, Menu, Printer, RefreshCw, ShieldCheck } from 'lucide-react';
 import Sidebar, { type Page } from './components/Sidebar';
 import MonitorBoard from './components/MonitorBoard';
@@ -8,15 +8,18 @@ import StatCards from './components/StatCards';
 import DayDrawer from './components/DayDrawer';
 import SubmissionExplorer from './components/SubmissionExplorer';
 import PlatformCompare from './components/PlatformCompare';
+import ProgressRangeControls from './components/ProgressRangeControls';
+import { CountModeSwitch, CountValue as CountNum, DifficultyDistribution, LeaderboardList, PlatformSummaryList, UserChip, countCellValue as cellValue, useCountMode } from './components/AnalyticsPrimitives';
+import { PlatformBadge, ProblemTitle } from './components/SubmissionPrimitives';
 import { adminApi, api, isTauri } from './lib/api';
 import { Select } from './components/ui/select';
 import { exportHeatmap, exportSubmissionsCsv } from './lib/export';
 import { errText } from './lib/errors';
 import { currentYear, formatDateTime, today } from './lib/date';
-import { PERIODS, customDays, insightPresets, isDayStr, queryFromRange, rangeFromQuery, semesterYear, semesterSpan, shiftAnchor, type InsightRange } from './lib/range';
+import { PERIODS, customDays, insightPresets, isDayStr, queryFromRange, rangeFromQuery, type InsightRange } from './lib/range';
 import { COUNT_MODES, METRICS, PLATFORM_META, PLATFORM_ORDER, ratingTone } from './lib/platforms';
-import { useTheme, userHue } from './lib/theme';
-import type { CardCell, CardPeriod, CountMode, CustomRange, DayDetail, GroupInfo, LeaderboardData, Metric, Platform, RatingData, Snapshot, SummaryCards, SummaryItem, SyncStatus, TeamFeedItem, UserLite } from './types';
+import { useTheme } from './lib/theme';
+import type { CardPeriod, CountMode, CustomRange, DayDetail, GroupInfo, LeaderboardData, Metric, Platform, RatingData, Snapshot, SummaryCards, SummaryItem, SyncStatus, TeamFeedItem, UserLite } from './types';
 
 type TimeKind = 'until' | 'year' | 'custom';
 
@@ -25,37 +28,7 @@ const HASH_PAGES: Page[] = ['overview', 'insights', 'feed', 'monitor', 'submissi
 /** 旧入口已合并进「进度总览」：保留旧 hash 以兼容历史链接与书签 */
 const LEGACY_HASH: Record<string, Page> = { summary: 'insights', customstats: 'insights', leaderboard: 'insights' };
 
-// AC 数量口径切换
-
-const COUNT_MODE_KEY = 'oj_count_mode';
-/** 口径偏好存 localStorage，与主题同款模式；未手动切换过时默认「一并显示」（主值全期去重 + 括号本期去重） */
-function useCountMode(): [CountMode, (m: CountMode) => void] {
-  const [mode, setMode] = useState<CountMode>(() => {
-    const saved = localStorage.getItem(COUNT_MODE_KEY);
-    return saved === 'global' || saved === 'both' || saved === 'period' ? saved : 'both';
-  });
-  useEffect(() => { localStorage.setItem(COUNT_MODE_KEY, mode); }, [mode]);
-  return [mode, setMode];
-}
-
-/** 按口径取 cell 显示值：global/both 取 cur_first/prev_first（旧数据兜底回本期值） */
-function cellValue(cell: CardCell | undefined, mode: CountMode, key: 'cur' | 'prev'): number {
-  if (!cell) return 0;
-  if (mode === 'period') return cell[key];
-  return cell[key === 'cur' ? 'cur_first' : 'prev_first'] ?? cell[key];
-}
-
-/** 一并显示模式：主值右下角括号附注本期值；两值相等（含 total 周期、活动量平台、旧数据）时省略括号 */
-function CountNum({ value, sub }: { value: number; sub?: number }) {
-  const showSub = sub !== undefined && sub !== value;
-  return <>{value.toLocaleString()}{showSub && <em className="count-sub">({sub!.toLocaleString()})</em>}</>;
-}
-
 const isStandaloneHash = (hash: string) => /^#\/(admin|share\/)/.test(hash);
-
-function userChipStyle(id: string): CSSProperties {
-  return { '--chip-h': userHue(id) } as CSSProperties;
-}
 
 // 默认首页是「进度总览」：空 hash / 未知 hash 都落在 insights；overview 改用 #/overview 深链接
 // hash 支持带查询串（#/customstats?start=…&end=…），查询串只影响页面内部的筛选参数
@@ -399,39 +372,7 @@ function PlatformRatingPanel({ userId, platform }: { userId: string; platform: P
 }
 
 function LeaderTable({ data, mode, onPick }: { data: LeaderboardData; mode: CountMode; onPick?: (u: { id: string; name: string }) => void }) {
-  return <div className="leader-table">
-    {data.rows.map((r) => {
-      const move = r.prev_rank != null ? r.prev_rank - r.rank : null;
-      const mainCur = mode === 'period' ? r.cur : (r.cur_first ?? r.cur);
-      const subCur = mode === 'both' ? r.cur : undefined;
-      const mainPrev = mode === 'period' ? r.prev : (r.prev_first ?? r.prev);
-      const subPrev = mode === 'both' ? r.prev : undefined;
-      return <div className={`leader-row${onPick ? ' clickable' : ''}`} key={r.userId} onClick={onPick ? () => onPick({ id: r.userId, name: r.userName }) : undefined} title={onPick ? '点击查看该用户全部提交' : undefined}>
-        <em className={`leader-rank${r.rank <= 3 ? ` r${r.rank}` : ''}`}>{r.rank}</em>
-        <strong>{r.userName}</strong>
-        <small>{r.groupName}</small>
-        {move != null && move !== 0 && <em className={`leader-move${move > 0 ? ' up' : ' down'}`}>{move > 0 ? `▲${move}` : `▼${-move}`}</em>}
-        {move === 0 && <em className="leader-move">—</em>}
-        {r.prev_rank == null && <em className="leader-move" />}
-        <b><CountNum value={mainCur} sub={subCur} /><i> 题</i></b>
-        {data.period !== 'total' && <span>上期 <CountNum value={mainPrev} sub={subPrev} /></span>}
-        {data.period === 'total' && <span />}
-        <span>活跃 {r.active_days} 天</span>
-        <div className="leader-cells">
-          {PLATFORM_ORDER.map((p) => {
-            const cell = r.cells[p];
-            if (!cell) return null;
-            const v = cellValue(cell, mode, 'cur');
-            const sub = mode === 'both' ? cell.cur : undefined;
-            if (v === 0 && (sub === undefined || sub === 0)) return null;
-            return <span key={p} className="leader-cell" title={`${PLATFORM_META[p].name}：${v.toLocaleString()}${sub !== undefined && sub !== v ? `（本期去重 ${sub.toLocaleString()}）` : ''}${cell.approx ? ' · 活动量口径' : ''}`}>
-              <i style={{ background: PLATFORM_META[p].accent }} /><CountNum value={v} sub={sub} />
-            </span>;
-          })}
-        </div>
-      </div>;
-    })}
-  </div>;
+  return <LeaderboardList rows={data.rows} mode={mode} previousLabel={data.period === 'total' ? null : data.prevLabel} onPick={onPick} getCell={cellValue} />;
 }
 
 // ---------------------------------------------------------------- 团队动态页面
@@ -484,8 +425,8 @@ function TeamFeedPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
           return (
             <a href={x.problem_url || '#'} target={x.problem_url ? '_blank' : undefined} rel="noreferrer" key={`${x.userId}-${x.platform}-${x.problem_key}`}>
               <small className="summary-time" title={formatDateTime(x.epoch_second)}>{compactTime(x.epoch_second)}</small>
-              <span className="user-chip" style={userChipStyle(x.userId)}>{x.userName}</span>
-              <span className="oj-badge" style={{ borderColor: PLATFORM_META[x.platform].accent, color: PLATFORM_META[x.platform].accent }}>{PLATFORM_META[x.platform].short}</span>
+              <UserChip id={x.userId}>{x.userName}</UserChip>
+              <PlatformBadge platform={x.platform} />
               <div><strong>{title}</strong>{showSub && <span>{x.problem_name}</span>}</div>
               <small>{x.difficulty ? `难度 ${x.difficulty}` : ''}</small>
             </a>
@@ -544,28 +485,17 @@ function ReportPage({ userId, userName, metric }: { userId: string; userName: st
   </>;
 }
 
-function PlatformTable({ rows,onSelect }: { rows: Snapshot['platforms'];onSelect:(p:Platform)=>void }) {
-  if (!rows.length) return <div className="empty">该用户还没有本地数据。管理员可在后台绑定账号并同步。</div>;
-  return <div className="platform-table">{rows.map((x) => <button key={x.platform} onClick={()=>onSelect(x.platform)}><span className="oj-dot" style={{ background: PLATFORM_META[x.platform].accent }} /><strong>{PLATFORM_META[x.platform].name}</strong><span>{x.solved == null ? '暂无解题数' : `已解 ${x.solved.toLocaleString()} 题`}</span><small>缓存 {x.cached_records} 条 · {syncStatusLabel(x.status)}</small></button>)}</div>;
+function PlatformTable({ rows, onSelect }: { rows: Snapshot['platforms']; onSelect: (p: Platform) => void }) {
+  return <PlatformSummaryList rows={rows} onSelect={onSelect} />;
 }
 
 function DifficultyProfile({ data }: { data: Snapshot['difficulty'] }) {
-  const available=PLATFORM_ORDER.filter(p=>data.some(x=>x.platform===p));const[first]=available;const[selected,setSelected]=useState<Platform|undefined>(first);
-  useEffect(()=>{if(!selected||!available.includes(selected))setSelected(first);},[first,selected,available.join('|')]);
-  const active = selected && available.includes(selected) ? selected : first;
-  if (!data.length || !active) return <div className="empty">当前范围没有可靠的难度数据。</div>;
-  const shown=data.filter(x=>x.platform===active);
-  if (!shown.length) return <div className="empty">当前范围没有可靠的难度数据。</div>;
-  const max=Math.max(...shown.map(x=>x.count),1);const total=shown.reduce((a,b)=>a+b.count,0);
-  const peak=shown.reduce((a,b)=>a.count>b.count?a:b);
-  let accumulated=0;const median=shown.find(x=>(accumulated+=x.count)>=Math.ceil(total/2))?.label||'暂无';
-  const highest=[...shown].reverse().find(x=>x.count>0)?.label||'暂无';
-  return <><div className="difficulty-tabs">{available.map(p=><button className={p===active?'active':''} onClick={()=>setSelected(p)} key={p}>{PLATFORM_META[p].short}</button>)}</div><div className="histogram">{shown.map((x,i)=><div key={`${x.platform}-${x.label}-${i}`} title={`${x.label}：${x.count}`}><strong>{x.count}</strong><i style={{height:`${Math.max(8,x.count/max*70)}%`}}/><span>{x.label}</span></div>)}</div><div className="difficulty-summary"><span>中位难度<strong>{median}</strong></span><span>峰值区间<strong>{peak.label}</strong></span><span>最高难度<strong>{highest}</strong></span><span>有难度题目<strong>{total}</strong></span></div></>;
+  return <DifficultyDistribution data={data} showSummary />;
 }
 
 function RecentList({ items }: { items: Snapshot['recent'] }) {
   if (!items.length) return <div className="empty">没有逐题记录。</div>;
-  return <div className="recent-list">{items.map((x) => <a href={x.problem_url || '#'} target={x.problem_url ? '_blank' : undefined} rel="noreferrer" key={`${x.platform}-${x.submission_id}`}><span className="oj-badge" style={{ borderColor: PLATFORM_META[x.platform].accent, color: PLATFORM_META[x.platform].accent }}>{PLATFORM_META[x.platform].short}</span><div><strong>{x.problem_id || x.problem_name}</strong><span>{x.problem_name}</span></div><small>{new Date(x.epoch_second * 1000).toLocaleDateString('zh-CN')}{x.difficulty ? ` · ${x.difficulty}` : ''}</small></a>)}</div>;
+  return <div className="recent-list">{items.map((item) => <a className="recent-submission-row" href={item.problem_url || undefined} target={item.problem_url ? '_blank' : undefined} rel="noreferrer" key={`${item.platform}-${item.submission_id}`}><PlatformBadge platform={item.platform} /><ProblemTitle problemId={item.problem_id} problemName={item.problem_name} /><small>{new Date(item.epoch_second * 1000).toLocaleDateString('zh-CN')}{item.difficulty ? ` · ${item.difficulty}` : ''}</small></a>)}</div>;
 }
 
 // ---------------------------------------------------------------- 汇总界面
@@ -602,11 +532,11 @@ function UserCards({ data, mode, showPrev, selectedUserId, onPick }: {
       const isSelected = selectedUserId === c.userId;
       return (
         <article className={`sum-card${isSelected ? ' selected' : ''}`} key={c.userId}>
-          <header className="sum-card-head" onClick={() => onPick({ id: c.userId, name: c.userName })} title="点击打开详情弹窗：做题曲线 + 最近 180 天全部提交">
-            <span className="user-chip" style={userChipStyle(c.userId)}>{c.userName}</span>
+          <button type="button" className="sum-card-head" onClick={() => onPick({ id: c.userId, name: c.userName })} title="点击打开详情弹窗：做题曲线 + 最近 180 天全部提交">
+            <UserChip id={c.userId}>{c.userName}</UserChip>
             <small>{c.groupName} · 查看详情</small>
             <strong><CountNum value={totalMain} sub={totalSub} /><small> {data.curLabel}</small></strong>
-          </header>
+          </button>
           <div className="sum-card-cols">
             <span />
             <span className="sum-pname" />
@@ -781,13 +711,6 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
     setDraftEnd(next.end);
     setRangeMessage('');
   };
-  const applyCustom = () => {
-    if (!isDayStr(draftStart) || !isDayStr(draftEnd) || draftStart > draftEnd) {
-      setRangeMessage('请填写合法的起止日期（开始不能晚于结束）');
-      return;
-    }
-    applyRange({ key: 'custom', start: draftStart, end: draftEnd });
-  };
   const saveRange = async (isDefault: boolean) => {
     if (!isDayStr(draftStart) || !isDayStr(draftEnd) || draftStart > draftEnd) return;
     try {
@@ -816,47 +739,14 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
       <div><small>INSIGHTS · ALL USERS · UTC+8</small><h1>进度总览</h1>
         <p>周期进度、区间进度、排行榜与最近提交合并在一页；点击任意用户直接展开其全部提交。</p></div>
       <div className="topbar-actions">
-        {!isTauri && <div className="segmented seg-inline count-mode-seg">{COUNT_MODES.map((m) => <button key={m.value} className={mode === m.value ? 'active' : ''} title={m.note} onClick={() => setMode(m.value)}>{m.label}</button>)}</div>}
+        {!isTauri && <CountModeSwitch mode={mode} onChange={setMode} />}
         <button className="primary" onClick={() => setRefreshKey((value) => value + 1)} disabled={loading}><RefreshCw size={16} className={loading ? 'spin' : ''} />刷新</button>
       </div>
     </header>
     {error && <div className="warning"><AlertTriangle size={16} />{error}</div>}
 
     <section className="panel insight-filters">
-      <div className={`insight-filter-block${base !== 'period' ? ' inactive' : ''}`}>
-        <div className="insight-filter-head">
-          <span className="insight-filter-label">1 · 周期进度</span>
-          <span className={`filter-status-tag${base === 'period' ? ' active' : ''}`}>{base === 'period' ? '当前生效' : '点击切换'}</span>
-        </div>
-        <div className="insight-filter-line">
-          <div className="segmented seg-inline">
-            {PERIODS.map((p) => <button key={p.value} className={base === 'period' && period === p.value ? 'active' : base === 'range' && period === p.value ? 'preset' : ''} onClick={() => applyPeriod(p.value)}>{p.label}进度</button>)}
-          </div>
-          {base === 'period' && period !== 'total' && <div className="range-nav">
-            <button className="nav-arrow" aria-label="上一周期" title="查看上一周期" onClick={() => setAnchor(shiftAnchor(period, anchor, -1))}><ChevronLeft size={15} /></button>
-            <small title={cards ? rangeLine(cards) : ''}>{cards?.label || anchor}</small>
-            <button className="nav-arrow" aria-label="下一周期" title="查看下一周期" disabled={atCurrent} onClick={() => setAnchor(shiftAnchor(period, anchor, 1))}><ChevronRight size={15} /></button>
-            {!atCurrent && <button className="nav-today" title="回到当前周期" onClick={() => setAnchor(today())}>今天</button>}
-          </div>}
-        </div>
-      </div>
-      <div className={`insight-filter-block${base !== 'range' ? ' inactive' : ''}`}>
-        <div className="insight-filter-head">
-          <span className="insight-filter-label">2 · 区间进度</span>
-          <span className={`filter-status-tag${base === 'range' ? ' active' : ''}`}>{base === 'range' ? '当前生效' : '点击切换'}</span>
-        </div>
-        <div className="insight-filter-line">
-          <div className="segmented seg-inline range-presets">
-            {presets.map((p) => <button key={p.key} className={base === 'range' && rangeSel.key === p.key ? 'active' : base === 'period' && rangeSel.key === p.key ? 'preset' : ''} title={p.hint} onClick={() => applyRange(p)}>{p.label}</button>)}
-            <button className={base === 'range' && rangeSel.key === 'custom' ? 'active' : base === 'period' && rangeSel.key === 'custom' ? 'preset' : ''} onClick={() => applyRange({ key: 'custom', start: draftStart, end: draftEnd })}>自定义</button>
-          </div>
-          <div className="range-row">
-            <input type="date" aria-label="开始日期" value={draftStart} max={draftEnd || undefined} onChange={(e) => setDraftStart(e.target.value)} onBlur={applyCustom} />
-            <span>—</span>
-            <input type="date" aria-label="结束日期" value={draftEnd} min={draftStart || undefined} onChange={(e) => setDraftEnd(e.target.value)} onBlur={applyCustom} />
-          </div>
-        </div>
-      </div>
+      <ProgressRangeControls base={base} period={period} anchor={anchor} rangeSel={rangeSel} draftStart={draftStart} draftEnd={draftEnd} rangeLabel={cards ? rangeLine(cards) : undefined} atCurrent={atCurrent} onPeriod={applyPeriod} onAnchor={setAnchor} onRange={applyRange} onDraftStart={setDraftStart} onDraftEnd={setDraftEnd} onInvalid={setRangeMessage} />
       <div className="insight-filter-block">
         <div className="insight-filter-head">
           <span className="insight-filter-label">3 · 范围与口径</span>
@@ -908,8 +798,8 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
           return (
             <a href={x.problem_url || '#'} target={x.problem_url ? '_blank' : undefined} rel="noreferrer" key={`${x.userId}-${x.platform}-${x.submission_id}`}>
               <small className="summary-time">{formatDateTime(x.epoch_second)}</small>
-              <span className="user-chip" style={userChipStyle(x.userId)}>{x.userName}</span>
-              <span className="oj-badge" style={{ borderColor: PLATFORM_META[x.platform].accent, color: PLATFORM_META[x.platform].accent }}>{PLATFORM_META[x.platform].short}</span>
+              <UserChip id={x.userId}>{x.userName}</UserChip>
+              <PlatformBadge platform={x.platform} />
               <div><strong>{title}</strong>{showSub && <span>{x.problem_name}</span>}</div>
               <small>{x.language}{x.difficulty ? ` · ${x.difficulty}` : ''}</small>
             </a>

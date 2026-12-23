@@ -1,26 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ExternalLink, X } from 'lucide-react';
 import { api, isTauri } from '../lib/api';
-import { COUNT_MODES, PLATFORM_META, PLATFORM_ORDER } from '../lib/platforms';
+import { PLATFORM_META, PLATFORM_ORDER } from '../lib/platforms';
 import { toDay, today } from '../lib/date';
-import type { CountMode, RecordItem, TrendData, TrendPoint, UserPlatformSummary } from '../types';
+import { CountModeSwitch } from './AnalyticsPrimitives';
+import { isAcceptedSubmission } from '../lib/submissions';
+import { SubmissionRecordRow } from './SubmissionPrimitives';
+import type { CountMode, RecordItem, TrendData, TrendPoint, UserPlatformData, UserPlatformSummary } from '../types';
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const wd = (d: string) => WEEKDAYS[new Date(`${d}T00:00:00Z`).getUTCDay()];
-const ACCEPTED = ['AC', 'OK', 'ACCEPTED', 'ACTIVITY'];
-const VERDICT_SHORT: Record<string, string> = {
-  OK: 'AC', ACCEPTED: 'AC', WRONG_ANSWER: 'WA', TIME_LIMIT_EXCEEDED: 'TLE',
-  MEMORY_LIMIT_EXCEEDED: 'MLE', RUNTIME_ERROR: 'RE', COMPILATION_ERROR: 'CE',
-  PRESENTATION_ERROR: 'PE', OUTPUT_LIMIT_EXCEEDED: 'OLE', IDLENESS_LIMIT_EXCEEDED: 'ILE',
-  SECURITY_VIOLATED: 'SV', CRASHED: 'RE', CHALLENGED: 'HACK',
-};
-const verdictText = (v?: string | null) => {
-  const raw = String(v || '未通过');
-  return VERDICT_SHORT[raw.toUpperCase()] || raw;
-};
-/** 是否通过：优先用后端标注的记录来源（attempts 一律未通过），旧数据回落到 verdict */
-const isAccepted = (row: RecordItem) => (row.record_kind ? row.record_kind === 'accepted' : ACCEPTED.includes(String(row.verdict || 'AC').toUpperCase()));
-const clock = (epoch: number) => new Date((epoch + 8 * 3600) * 1000).toISOString().slice(11, 16);
 const shiftDay = (day: string, delta: number) => new Date(Date.parse(`${day}T00:00:00Z`) + delta * 86400000).toISOString().slice(0, 10);
 /** tooltip 内的数值文本：一并显示时输出「主值 (本期值)」，相等时省略括号 */
 const cnt = (v: number, sub?: number) => (sub !== undefined && sub !== v ? `${v.toLocaleString()} (${sub.toLocaleString()})` : v.toLocaleString());
@@ -41,6 +30,10 @@ export default function UserDetailModal({ userId, userName, initialMode = 'both'
   const [data, setData] = useState<TrendData | null>(null);
   const [records, setRecords] = useState<RecordItem[]>([]);
   const [platforms, setPlatforms] = useState<UserPlatformSummary[]>([]);
+  const [recordOffset, setRecordOffset] = useState(0);
+  const [recordTotal, setRecordTotal] = useState(0);
+  const [recordSummary, setRecordSummary] = useState<UserPlatformData['record_summary']>(undefined);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [trendError, setTrendError] = useState('');
   const [recordError, setRecordError] = useState('');
   const [loadingRecords, setLoadingRecords] = useState(true);
@@ -67,14 +60,22 @@ export default function UserDetailModal({ userId, userName, initialMode = 'both'
   useEffect(() => {
     let alive = true;
     setLoadingRecords(true);
+    setLoadingMore(false);
     setRecordError('');
+    setRecords([]);
+    setRecordOffset(0);
+    setRecordTotal(0);
+    setRecordSummary(undefined);
     const end = today();
     const start = shiftDay(end, -(days - 1));
-    api.userPlatforms(userId, [], start, end, { limit: 5000, offset: 0 })
+    api.userPlatforms(userId, [], start, end, { limit: 500, offset: 0 })
       .then((d) => {
         if (!alive) return;
         setRecords(d.records || []);
         setPlatforms(d.platforms || []);
+        setRecordOffset((d.offset || 0) + (d.records?.length || 0));
+        setRecordTotal(d.total || 0);
+        setRecordSummary(d.record_summary);
       })
       .catch((e) => {
         if (!alive) return;
@@ -116,14 +117,18 @@ export default function UserDetailModal({ userId, userName, initialMode = 'both'
       .sort((a, b) => (a[0] < b[0] ? 1 : -1))
       .map(([day, list]) => {
         const items = [...list].sort((a, b) => b.epoch_second - a.epoch_second);
-        return { day, items, total: items.length, ac: items.filter(isAccepted).length };
+        return { day, items, total: items.length, ac: items.filter(isAcceptedSubmission).length };
       });
   }, [visibleRecords]);
 
   const stats = useMemo(() => {
-    const ac = visibleRecords.filter(isAccepted).length;
-    return { total: visibleRecords.length, ac, failed: visibleRecords.length - ac };
-  }, [visibleRecords]);
+    const accepted = visibleRecords.filter((row) => row.record_kind === 'accepted' || (!row.record_kind && ['AC', 'OK', 'ACCEPTED', 'ACTIVITY'].includes(String(row.verdict || 'AC').toUpperCase()))).length;
+    const complete = recordSummary?.coverage === 'complete';
+    const allAttempts = platforms.filter((platform) => platform.coverage !== 'activity');
+    const loaded = visibleRecords.length;
+    const failed = complete ? recordSummary.attempts : recordOffset >= recordTotal && loaded > accepted && allAttempts.length > 0 && allAttempts.every((platform) => platform.coverage === 'attempts') ? loaded - accepted : null;
+    return { total: complete ? recordSummary.total : loaded, accepted: complete ? recordSummary.accepted : accepted, failed, activeDays: complete ? recordSummary.active_days : groups.length, complete };
+  }, [visibleRecords, recordSummary, platforms, groups.length, recordOffset, recordTotal]);
 
   /** 点击曲线某天：选中 + 滚动到该日 + 高亮 3 秒 */
   const jumpToDay = (day: string) => {
@@ -144,17 +149,8 @@ export default function UserDetailModal({ userId, userName, initialMode = 'both'
           <h3>{userName} · 提交明细与做题曲线</h3>
           <p className="muted">默认最近 180 天；Codeforces / AtCoder / 牛客可逐条抓取全部提交（含未通过）并标注该题此前错误次数，洛谷无法逐条抓取时回退到平台原始提交页 · 点击曲线某天跳转并高亮该日 3 秒（UTC+8）</p>
           <div className="trend-toggles">
-            <div className="segmented seg-inline seg-mini trend-toggle">
-              <button className={days === 30 ? 'active' : ''} onClick={() => setDays(30)}>30 天</button>
-              <button className={days === 180 ? 'active' : ''} onClick={() => setDays(180)}>180 天</button>
-            </div>
-            {!isTauri && (
-              <div className="segmented seg-inline seg-mini trend-toggle count-mode-seg">
-                {COUNT_MODES.map((m) => (
-                  <button key={m.value} className={mode === m.value ? 'active' : ''} title={m.note} onClick={() => setMode(m.value)}>{m.label}</button>
-                ))}
-              </div>
-            )}
+            <div className="segmented seg-inline seg-mini trend-toggle"><button type="button" aria-pressed={days === 30} className={days === 30 ? 'active' : ''} onClick={() => setDays(30)}>30 天</button><button type="button" aria-pressed={days === 180} className={days === 180 ? 'active' : ''} onClick={() => setDays(180)}>180 天</button></div>
+            {!isTauri && <div className="trend-toggle"><CountModeSwitch mode={mode} onChange={setMode} compact /></div>}
           </div>
         </header>
         {trendError && <div className="admin-error"><AlertTriangle size={14} />{trendError}</div>}
@@ -201,11 +197,12 @@ export default function UserDetailModal({ userId, userName, initialMode = 'both'
               </div>
             )}
             <div className="ud-summary">
-              <span>提交 <strong>{stats.total.toLocaleString()}</strong> 条</span>
-              <span>通过 <strong className="ok">{stats.ac.toLocaleString()}</strong> 条</span>
-              <span>未通过 <strong className="no">{stats.failed.toLocaleString()}</strong> 条</span>
-              <span>{groups.length} 个活跃日</span>
+              <span>{stats.complete ? '提交' : '已载入记录'} <strong>{stats.total.toLocaleString()}</strong> 条{!stats.complete && recordTotal > recordOffset && <small> / {recordTotal.toLocaleString()}</small>}</span>
+              <span>AC <strong className="ok">{stats.accepted.toLocaleString()}</strong> 条</span>
+              <span>{stats.failed == null ? '非 AC 未完整采集' : <>非 AC <strong className="no">{stats.failed.toLocaleString()}</strong> 条</>}</span>
+              <span>{stats.activeDays} 个活跃日</span>
             </div>
+            {!isTauri && recordSummary?.coverage === 'partial' && <p className="record-coverage-note">部分平台仅提供 AC 记录；失败提交和真实总提交数无法完整统计，下面只显示当前可获取的数据。</p>}
             {recordError && <div className="warning"><AlertTriangle size={14} />{recordError}</div>}
             <div className="ud-list">
               {loadingRecords && <div className="loading-block">读取提交记录…</div>}
@@ -220,30 +217,22 @@ export default function UserDetailModal({ userId, userName, initialMode = 'both'
                     <strong>{group.day} {wd(group.day)}</strong>
                     <span>{group.total} 条 · 通过 {group.ac}</span>
                   </div>
-                  {group.items.map((row) => {
-                    const ok = isAccepted(row);
-                    const before = Number(row.attempts_before || 0);
-                    return (
-                      <div className={`ud-row${ok ? ' ok' : ''}`} key={`${row.platform}-${row.submission_id}`}>
-                        <span className="oj-badge" style={{ borderColor: PLATFORM_META[row.platform].accent, color: PLATFORM_META[row.platform].accent }}>{PLATFORM_META[row.platform].short}</span>
-                        <div className="ud-main">
-                          <div className="ud-line1">
-                            <a href={row.problem_url || undefined} target={row.problem_url ? '_blank' : undefined} rel="noreferrer" onClick={(e) => { if (!row.problem_url) e.preventDefault(); }}>{row.problem_id || row.problem_name}</a>
-                            <span className="ud-name" title={row.problem_name}>{row.problem_name}</span>
-                            <span className={`ud-verdict${ok ? ' ok' : ' no'}`}>{ok ? 'AC' : verdictText(row.verdict)}</span>
-                          </div>
-                          <div className="ud-line2">
-                            <span>{clock(row.epoch_second)}</span>
-                            {row.language && <span>{row.language}</span>}
-                            {row.difficulty && <span>{row.difficulty}</span>}
-                            {ok && <em className={`ud-before${before ? '' : ' zero'}`}>{before ? `AC 前 ${before} 次错误` : '一次通过'}</em>}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
+                  {group.items.map((row) => <SubmissionRecordRow key={`${row.platform}-${row.submission_id}`} row={row} />)}
                 </div>
               ))}
+              {!loadingRecords && !recordError && recordOffset < recordTotal && <button type="button" className="btn-ghost ud-load-more" disabled={loadingMore} onClick={async () => {
+                setLoadingMore(true);
+                try {
+                  const end = today();
+                  const start = shiftDay(end, -(days - 1));
+                  const next = await api.userPlatforms(userId, [], start, end, { limit: 500, offset: recordOffset });
+                  setRecords((current) => [...current, ...(next.records || [])]);
+                  setRecordOffset((next.offset || recordOffset) + (next.records?.length || 0));
+                  setRecordTotal(next.total || recordTotal);
+                  setRecordSummary(next.record_summary || recordSummary);
+                } catch (reason) { setRecordError(String((reason as Error)?.message || reason)); }
+                finally { setLoadingMore(false); }
+              }}>{loadingMore ? '正在加载…' : `加载更多提交（${recordOffset.toLocaleString()} / ${recordTotal.toLocaleString()}）`}</button>}
             </div>
           </aside>
         </div>

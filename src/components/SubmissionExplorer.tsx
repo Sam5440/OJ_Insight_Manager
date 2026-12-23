@@ -1,26 +1,13 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Code2, ExternalLink, RefreshCw, Search } from 'lucide-react';
+import { Code2, ExternalLink, RefreshCw, Search } from 'lucide-react';
 import { api, isTauri } from '../lib/api';
 import { PLATFORM_META, PLATFORM_ORDER } from '../lib/platforms';
 import { errText } from '../lib/errors';
-import type { Platform, ProblemSubmissionEntry, ProblemSubmissionGroup, RecordItem, SubmissionCode, UserLite } from '../types';
+import type { Platform, ProblemSubmissionGroup, SubmissionCode, UserLite } from '../types';
 import { Select } from './ui/select';
+import { ProblemGroupCard, type TimelineItem } from './RecordsSurface';
 
-/** 时间线里的一行：后端内联的 Entry 或回退接口返回的完整记录，字段名一致可统一渲染 */
-type TimelineRow = ProblemSubmissionEntry | RecordItem;
-
-const stamp = (epoch: number) =>
-  new Date((epoch + 8 * 3600) * 1000).toISOString().slice(0, 16).replace('T', ' ');
-
-const isAC = (row: TimelineRow) =>
-  ['AC', 'OK', 'ACCEPTED'].includes(String(row.verdict || '').toUpperCase());
-
-/** 题头摘要：首次 AC 时间 + AC 前提交次数；从未 AC 时给出总提交数 */
-function groupMeta(group: ProblemSubmissionGroup) {
-  const before = group.attempts_before_first_ac ?? 0;
-  if (group.first_ac_at == null) return `尚未 AC · 共 ${group.submission_count} 次提交`;
-  return `首次 AC ${stamp(group.first_ac_at)} · AC 前 ${before} 次提交`;
-}
+type TimelineRow = TimelineItem;
 
 export default function SubmissionExplorer({ userId, users }: { userId: string; users: UserLite[] }) {
   const [selectedUser, setSelectedUser] = useState(userId);
@@ -31,6 +18,8 @@ export default function SubmissionExplorer({ userId, users }: { userId: string; 
   const [refreshKey, setRefreshKey] = useState(0);
   const [groups, setGroups] = useState<ProblemSubmissionGroup[]>([]);
   const [attempts, setAttempts] = useState<Record<string, TimelineRow[]>>({});
+  const [attemptErrors, setAttemptErrors] = useState<Record<string, string>>({});
+  const [loadingGroup, setLoadingGroup] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -49,7 +38,7 @@ export default function SubmissionExplorer({ userId, users }: { userId: string; 
     setLoading(true);
     setExpanded(null);
     api.userPlatforms(selectedUser, platform ? [platform as Platform] : [], start || null, end || null, { grouped: true, limit: 100, offset: 0, q: query || undefined })
-      .then((data) => { if (alive) { setGroups(data.problem_groups || []); setTotal(data.total || 0); setOffset(data.offset || 0); setAttempts({}); setError(''); } })
+      .then((data) => { if (alive) { setGroups(data.problem_groups || []); setTotal(data.total || 0); setOffset((data.offset || 0) + (data.problem_groups?.length || 0)); setAttempts({}); setAttemptErrors({}); setError(''); } })
       .catch((e) => { if (alive) setError(errText(e)); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
@@ -78,14 +67,28 @@ export default function SubmissionExplorer({ userId, users }: { userId: string; 
     if (expanded === key) { setExpanded(null); return; }
     setExpanded(key);
     if (attempts[key]) return;
+    setAttemptErrors((current) => {
+      if (!current[key]) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
     if (group.submissions?.length) {
       setAttempts((current) => ({ ...current, [key]: group.submissions as TimelineRow[] }));
       return;
     }
+    setLoadingGroup(key);
     try {
-      const data = await api.userPlatforms(selectedUser, [group.platform as Platform], start || null, end || null, { problemKey: group.problem_key, limit: 5000, offset: 0 });
+      if (!group.platform) { setAttempts((current) => ({ ...current, [key]: [] })); return; }
+      const data = await api.userPlatforms(selectedUser, [group.platform], start || null, end || null, { problemKey: group.problem_key, limit: 5000, offset: 0 });
       setAttempts((current) => ({ ...current, [key]: data.records || [] }));
-    } catch (reason) { setError(errText(reason)); }
+    } catch (reason) {
+      const msg = errText(reason);
+      setAttemptErrors((current) => ({ ...current, [key]: msg }));
+      setError(msg);
+    } finally {
+      setLoadingGroup((current) => (current === key ? null : current));
+    }
   };
 
   return <>
@@ -109,60 +112,25 @@ export default function SubmissionExplorer({ userId, users }: { userId: string; 
       <div className="submission-count">{loading ? '正在读取…' : `找到 ${total} 道题`}</div>
       {!loading && groups.length === 0 && <div className="empty">当前筛选下没有提交记录。</div>}
       <div className="submission-groups">{groups.map((group) => {
-        const key = group.platform + ':' + group.problem_key;
-        const platformId = group.platform as Platform;
-        const rows = attempts[key] || [];
-        const isOpen = expanded === key;
-        const canFetchCode = isAdmin && ['codeforces', 'atcoder', 'qoj'].includes(platformId);
-        const title = group.problem_id || group.problem_name || '未知题目';
-        const showSub = !!group.problem_id && !!group.problem_name && group.problem_id !== group.problem_name;
-        return <article className="submission-group" key={key}>
-          <button type="button" className="submission-group-head" aria-expanded={isOpen} onClick={() => toggleGroup(group)}>
-            <span className="submission-chevron" aria-hidden="true">{isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</span>
-            <span className="oj-badge" style={{ color: PLATFORM_META[platformId].accent, borderColor: PLATFORM_META[platformId].accent }}>{PLATFORM_META[platformId].short}</span>
-            <span className="submission-problem"><strong>{title}</strong>{showSub && <small>{group.problem_name}</small>}</span>
-            {group.difficulty && <span className="pill">难度 {group.difficulty}</span>}
-            <span className="submission-group-meta" title="默认展示首次 AC 时间与 AC 前总提交次数">{groupMeta(group)}</span>
-            <span className="submission-attempt-count">{group.submission_count} 条</span>
-            <span className="submission-group-date">最近 {new Date(((group.latest_epoch_second || 0) + 8 * 3600) * 1000).toISOString().slice(0, 10)}</span>
-          </button>
-          {isOpen && <div className="submission-timeline">
-            {!rows.length && <div className="submission-timeline-empty">正在读取该题的提交明细…</div>}
-            {rows.map((row) => {
-              const ac = isAC(row);
-              const firstAc = !!group.first_ac_submission_id && String(row.submission_id) === String(group.first_ac_submission_id);
-              return <div className={`submission-timeline-row${ac ? ' ac' : ''}`} key={String(row.submission_id)}>
-                <span>{stamp(row.epoch_second)}</span>
-                <span className="hide-sm">{row.language || '语言未知'}</span>
-                <span className="verdict">{row.verdict || 'AC'}</span>
-                {firstAc && <span className="submission-firstac">首个 AC</span>}
-                {row.score != null && <span className="hide-sm">得分 {row.score}</span>}
-                <code className="hide-sm">#{row.submission_id}</code>
-                <span className="submission-timeline-actions">
-                  {canFetchCode
-                    ? <button className="btn-ghost" onClick={() => openCode(platformId, String(row.submission_id))}><Code2 size={13} />查看代码</button>
-                    : row.problem_url && <a className="btn-ghost" href={row.problem_url} target="_blank" rel="noreferrer"><ExternalLink size={13} />站外提交</a>}
-                </span>
-              </div>;
-            })}
-          </div>}
-        </article>;
+        const key = `${group.platform || ''}:${group.problem_key}`;
+        const platformId = group.platform;
+        const canFetchCode = !!platformId && isAdmin && ['codeforces', 'atcoder', 'qoj'].includes(platformId);
+        const actionRow = (row: TimelineItem) => canFetchCode && platformId
+          ? <button type="button" className="btn-ghost" onClick={() => openCode(platformId, String(row.submission_id))}><Code2 size={13} />查看代码</button>
+          : row.problem_url && <a className="btn-ghost" href={row.problem_url} target="_blank" rel="noreferrer"><ExternalLink size={13} />打开题目</a>;
+        return <ProblemGroupCard key={key} group={group} open={expanded === key} rows={attempts[key] || []} loading={loadingGroup === key && !attemptErrors[key]} onToggle={() => void toggleGroup(group)} renderActions={actionRow} />;
       })}</div>
-      {offset + groups.length < total && (
-        <button className="btn-ghost submission-load-more" disabled={loading} onClick={async () => {
-          const next = offset + 100;
-          setLoading(true);
-          try {
-            const page = await api.userPlatforms(selectedUser, platform ? [platform as Platform] : [], start || null, end || null, { grouped: true, limit: 100, offset: next, q: query || undefined });
-            setGroups((current) => [...current, ...(page.problem_groups || [])]);
-            setTotal(page.total || 0);
-            setOffset(next);
-          } catch (reason) { setError(errText(reason)); }
-          finally { setLoading(false); }
-        }}>
-          加载更多题目（{groups.length} / {total}）
-        </button>
-      )}
+      {offset < total && <button type="button" className="btn-ghost submission-load-more" disabled={loading} onClick={async () => {
+        const next = offset;
+        setLoading(true);
+        try {
+          const page = await api.userPlatforms(selectedUser, platform ? [platform as Platform] : [], start || null, end || null, { grouped: true, limit: 100, offset: next, q: query || undefined });
+          setGroups((current) => [...current, ...(page.problem_groups || [])]);
+          setTotal(page.total || 0);
+          setOffset((page.offset || next) + (page.problem_groups?.length || 0));
+        } catch (reason) { setError(errText(reason)); }
+        finally { setLoading(false); }
+      }}>加载更多题目（{groups.length} / {total}）</button>}
     </section>
     {(code || codeError || codeLoading) && (
       <div className="code-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) { setCode(null); setCodeError(''); } }}>

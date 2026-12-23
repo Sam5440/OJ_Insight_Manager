@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity, AlertTriangle, ArrowLeft, Archive, Bell, Check, Copy, FileText, KeyRound, Layers, Link2, LogOut, Plus,
-  RefreshCw, RotateCcw, Save, Settings2, ShieldCheck, Trash2, UsersRound,
+  RefreshCw, RotateCcw, Save, Settings2, Trash2, UsersRound,
 } from 'lucide-react';
 import MonitorBoard from './components/MonitorBoard';
 import { adminApi, api } from './lib/api';
@@ -351,7 +351,8 @@ function GroupsTab({ overview, reload }: { overview: AdminOverview; reload: () =
 // ----------------------------------------------------------------- schedule
 
 function slotPreview(schedule: ScheduleSettings, userNames: string[], count = 4) {
-  const { startHour, intervalHours } = schedule;
+  const startHour = Math.min(23, Math.max(0, Math.floor(Number(schedule.startHour) || 0)));
+  const intervalHours = Math.min(24, Math.max(1, Math.floor(Number(schedule.intervalHours) || 1)));
   const cands: number[] = [];
   const now = Date.now();
   const utc8Now = now + 8 * 3600 * 1000;
@@ -464,9 +465,9 @@ function ScheduleTab({ settings, reload, onGoMonitor }: { settings: AdminOvervie
             <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
             <span>启用自动同步{form.enabled ? '（已启用）' : '（已停用）'}</span>
           </label>
-          <label>每日开始小时（0–23）<input type="number" min={0} max={23} value={form.startHour} onChange={(e) => setForm({ ...form, startHour: Number(e.target.value) })} /></label>
-          <label>刷新间隔（小时，1–24）<input type="number" min={1} max={24} value={form.intervalHours} onChange={(e) => setForm({ ...form, intervalHours: Number(e.target.value) })} /></label>
-          <label>用户间错开分钟（0–720）<input type="number" min={0} max={720} value={form.userStaggerMinutes} onChange={(e) => setForm({ ...form, userStaggerMinutes: Number(e.target.value) })} /></label>
+          <label>每日开始小时（0–23）<input type="number" min={0} max={23} value={form.startHour} onChange={(e) => setForm({ ...form, startHour: Math.min(23, Math.max(0, Math.floor(Number(e.target.value) || 0))) })} /></label>
+          <label>刷新间隔（小时，1–24）<input type="number" min={1} max={24} value={form.intervalHours} onChange={(e) => setForm({ ...form, intervalHours: Math.min(24, Math.max(1, Math.floor(Number(e.target.value) || 1))) })} /></label>
+          <label>用户间错开分钟（0–720）<input type="number" min={0} max={720} value={form.userStaggerMinutes} onChange={(e) => setForm({ ...form, userStaggerMinutes: Math.min(720, Math.max(0, Math.floor(Number(e.target.value) || 0))) })} /></label>
         </div>
         <div className="admin-preview">
           <small>下次执行预览（UTC+8）：</small>

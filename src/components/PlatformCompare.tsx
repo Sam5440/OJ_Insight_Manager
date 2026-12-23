@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
-  BarChart3, Check, ChevronLeft, ChevronRight, ExternalLink, Layers3, LineChart as LineChartIcon, RefreshCw, Rows3, Users, X,
+  BarChart3, Check, ExternalLink, Layers3, LineChart as LineChartIcon, RefreshCw, Rows3, Users,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import ProgressRangeControls from './ProgressRangeControls';
+import DrawerShell from './DrawerShell';
+import { ActivityRecord } from './SubmissionPrimitives';
 import { toDay, today } from '../lib/date';
 import { PLATFORM_META, PLATFORM_ORDER, ratingTone } from '../lib/platforms';
 import { errText } from '../lib/errors';
@@ -11,7 +14,7 @@ import {
   applyScheme, applySchemeToBuckets, defaultScheme, hasSchemeChoice, schemeOf, schemesOf, type BucketRow, type SchemeKey,
 } from '../lib/difficulty';
 import {
-  PERIODS, customDays, insightPresets, isDayStr, periodSpan, shiftAnchor, spanLabel, type InsightRange,
+  insightPresets, periodSpan, spanLabel, type InsightRange,
 } from '../lib/range';
 import type {
   BucketActivity, CardPeriod, ComparePlatformSlice, DifficultyBucket, GroupInfo, Platform, PlatformCompareData, PlatformCompareUser, UserLite,
@@ -100,7 +103,6 @@ function logTicks(max: number): number[] {
  * 全宽面板用 860，卡片内的图用 480，保证两种容器下字号都可读。
  */
 const PANEL_WIDTH = 860;
-const CARD_WIDTH = 480;
 
 interface HoverTip { xPct: number; label: string; value: string; color: string }
 
@@ -120,51 +122,10 @@ function TimeFilter({ base, period, anchor, rangeSel, span, onPeriod, onAnchor, 
   onAnchor: (anchor: string) => void;
   onRange: (r: InsightRange) => void;
 }) {
-  const presets = useMemo(insightPresets, []);
   const [draftStart, setDraftStart] = useState(rangeSel.start);
   const [draftEnd, setDraftEnd] = useState(rangeSel.end);
   useEffect(() => { setDraftStart(rangeSel.start); setDraftEnd(rangeSel.end); }, [rangeSel.start, rangeSel.end]);
-  const atCurrent = !span || span.end >= today();
-  const applyCustom = () => {
-    if (!isDayStr(draftStart) || !isDayStr(draftEnd) || draftStart > draftEnd) return;
-    onRange({ key: 'custom', start: draftStart, end: draftEnd });
-  };
-  return <>
-    <div className={`insight-filter-block${base !== 'period' ? ' inactive' : ''}`}>
-      <div className="insight-filter-head">
-        <span className="insight-filter-label">1 · 周期进度</span>
-        <span className={`filter-status-tag${base === 'period' ? ' active' : ''}`}>{base === 'period' ? '当前生效' : '点击切换'}</span>
-      </div>
-      <div className="insight-filter-line">
-        <div className="segmented seg-inline">
-          {PERIODS.map((p) => <button key={p.value} className={base === 'period' && period === p.value ? 'active' : base === 'range' && period === p.value ? 'preset' : ''} onClick={() => onPeriod(p.value)}>{p.label}进度</button>)}
-        </div>
-        {base === 'period' && period !== 'total' && <div className="range-nav">
-          <button className="nav-arrow" aria-label="上一周期" title="查看上一周期" onClick={() => onAnchor(shiftAnchor(period, anchor, -1))}><ChevronLeft size={15} /></button>
-          <small title={spanLabel(span)}>{spanLabel(span)}</small>
-          <button className="nav-arrow" aria-label="下一周期" title="查看下一周期" disabled={atCurrent} onClick={() => onAnchor(shiftAnchor(period, anchor, 1))}><ChevronRight size={15} /></button>
-          {!atCurrent && <button className="nav-today" title="回到当前周期" onClick={() => onAnchor(today())}>今天</button>}
-        </div>}
-      </div>
-    </div>
-    <div className={`insight-filter-block${base !== 'range' ? ' inactive' : ''}`}>
-      <div className="insight-filter-head">
-        <span className="insight-filter-label">2 · 区间进度</span>
-        <span className={`filter-status-tag${base === 'range' ? ' active' : ''}`}>{base === 'range' ? '当前生效' : '点击切换'}</span>
-      </div>
-      <div className="insight-filter-line">
-        <div className="segmented seg-inline range-presets">
-          {presets.map((p) => <button key={p.key} className={base === 'range' && rangeSel.key === p.key ? 'active' : base === 'period' && rangeSel.key === p.key ? 'preset' : ''} title={p.hint} onClick={() => onRange(p)}>{p.label}</button>)}
-          <button className={base === 'range' && rangeSel.key === 'custom' ? 'active' : base === 'period' && rangeSel.key === 'custom' ? 'preset' : ''} onClick={() => onRange({ key: 'custom', start: draftStart, end: draftEnd })}>自定义</button>
-        </div>
-        <div className="range-row">
-          <input type="date" aria-label="开始日期" value={draftStart} max={draftEnd || undefined} onChange={(e) => setDraftStart(e.target.value)} onBlur={applyCustom} />
-          <span>—</span>
-          <input type="date" aria-label="结束日期" value={draftEnd} min={draftStart || undefined} onChange={(e) => setDraftEnd(e.target.value)} onBlur={applyCustom} />
-        </div>
-      </div>
-    </div>
-  </>;
+  return <ProgressRangeControls base={base} period={period} anchor={anchor} rangeSel={rangeSel} draftStart={draftStart} draftEnd={draftEnd} atCurrent={!span || span.end >= today()} onPeriod={onPeriod} onAnchor={onAnchor} onRange={onRange} onDraftStart={setDraftStart} onDraftEnd={setDraftEnd} />;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -527,49 +488,16 @@ function BucketDrawer({ target, start, end, step, onClose }: {
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [target, start, end, step]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
   const meta = PLATFORM_META[target.platform];
-  return <div className="drawer-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-    <aside className="drawer" role="dialog" aria-modal="true" aria-label={`${target.user.user_name} 在 ${target.bucket.label} 档的活动`}>
-      <div className="drawer-head">
-        <div>
-          <small>BUCKET ACTIVITY · {meta.name}</small>
-          <h3>{target.bucket.label}</h3>
-          <span className="drawer-sub">{target.user.user_name} · 仅与该难度柱条相关的活动</span>
-        </div>
-        <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭"><X size={18} /></button>
+  return <DrawerShell open eyebrow={`BUCKET ACTIVITY · ${meta.name}`} title={target.bucket.label} subtitle={`${target.user.user_name} · 仅与该难度柱条相关的活动`} onClose={onClose}>
+    {loading && <div className="loading-block">正在读取档内活动…</div>}
+    {error && <div className="warning">{error}</div>}
+    {activity && <><div className="aggregate-note"><strong>{activity.total} 条记录</strong><span>{activity.metric_note}</span></div>
+      <div className="submission-list">{!activity.items.length && <div className="empty">该难度档在当前区间没有活动。</div>}
+        {activity.items.map((item) => <ActivityRecord key={`${item.record_kind || 'accepted'}-${item.submission_id}`} platform={item.platform} problemId={item.problem_id} problemName={item.problem_name} problemUrl={item.problem_url} epochSecond={item.epoch_second} detail={toDay(item.epoch_second)} kind={item.record_kind === 'attempt' ? item.verdict || '未通过' : 'AC'} difficulty={item.difficulty} language={item.language} />)}
       </div>
-      {loading && <div className="loading-block">正在读取档内活动…</div>}
-      {error && <div className="warning">{error}</div>}
-      {activity && <>
-        <div className="aggregate-note">
-          <strong>{activity.total} 条记录</strong>
-          <span>{activity.metric_note}</span>
-        </div>
-        <div className="submission-list">
-          {!activity.items.length && <div className="empty">该难度档在当前区间没有活动。</div>}
-          {activity.items.map((item) => {
-            const title = item.problem_id || item.problem_name;
-            const showSub = !!item.problem_id && !!item.problem_name && item.problem_id !== item.problem_name;
-            const kind = item.record_kind === 'attempt' ? (item.verdict || '未通过') : 'AC';
-            return <article key={`${item.record_kind || 'accepted'}-${item.submission_id}`}>
-              <span className="oj-badge" style={{ borderColor: meta.accent, color: meta.accent }}>{meta.short}</span>
-              <div className="submission-main">
-                <strong>{title}</strong>
-                {showSub && <span>{item.problem_name}</span>}
-                <small>{toDay(item.epoch_second)} · {kind}{item.difficulty ? ` · ${item.difficulty}` : ''}{item.language ? ` · ${item.language}` : ''}</small>
-              </div>
-              {item.problem_url && <a href={item.problem_url} target="_blank" rel="noreferrer" aria-label={`打开题目 ${title}`}><ExternalLink size={16} /></a>}
-            </article>;
-          })}
-        </div>
-      </>}
-    </aside>
-  </div>;
+    </>}
+  </DrawerShell>;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

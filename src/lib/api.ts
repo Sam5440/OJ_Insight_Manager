@@ -18,6 +18,8 @@ import type {
   TeamFeedItem, ThemeName, TrendData, UpdateInfo, UserLite, WeeklyReport,
   CustomRange, PlatformCompareData, UserPlatformData, SubmissionCode, ProxySettings,
 } from '../types';
+import { groupLocalSubmissions, type SubmissionLike } from './submissions';
+import { toDay } from './date';
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -237,16 +239,28 @@ export const api = isTauri
       teamFeed: async (limit = 100): Promise<TeamFeedItem[]> => (await api.summary(limit)) as TeamFeedItem[],
       ratings: async (): Promise<RatingData> => ({ userId: 'local', latest: {}, rows: [] }),
       customRanges: async (): Promise<CustomRange[]> => [],
-      userPlatforms: async (userId: string, platforms: Platform[], start: string | null, end: string | null, _options: { limit?: number; offset?: number; problemKey?: string; q?: string; grouped?: boolean } = {}): Promise<UserPlatformData> => {
-        const selected = platforms.length ? platforms : LOCAL_PLATFORMS;
-        const rows = await api.records(userId, start, end);
-        return { userId, userName: '本地账号', start_day: start, end_day: end, platforms: selected.map((platform) => {
-          const submissions = rows.filter((row) => row.platform === platform);
-          const unique = new Set(submissions.map((row) => row.problem_key)).size;
+      userPlatforms: async (userId: string, platforms: Platform[], start: string | null, end: string | null, options: { limit?: number; offset?: number; problemKey?: string; q?: string; grouped?: boolean } = {}): Promise<UserPlatformData> => {
+        const selected = platforms.length ? [...new Set(platforms)] : LOCAL_PLATFORMS;
+        const allRows = await api.records(userId, start, end);
+        const rows = allRows.filter((row) => selected.includes(row.platform));
+        const query = (options.q || '').trim().toLocaleLowerCase();
+        const filtered = rows.filter((row) => (!options.problemKey || row.problem_key === options.problemKey) && (!query || [row.problem_id, row.problem_name, row.language, row.verdict].some((value) => String(value || '').toLocaleLowerCase().includes(query))));
+        const userRows = (items: SubmissionLike[]) => items.map((row) => ({ ...row, userName: '本地账号', record_kind: 'accepted' as const, verdict: row.verdict || 'AC' }));
+        const grouped = options.grouped === true;
+        const limit = Math.min(5000, Math.max(1, Number(options.limit) || 500));
+        const offset = Math.max(0, Number(options.offset) || 0);
+        const groups = groupLocalSubmissions(userRows(filtered), false);
+        const platformRows = selected.map((platform) => {
+          const submissions = userRows(rows.filter((row) => row.platform === platform));
+          const unique = new Set(submissions.map((row) => row.problem_key || row.problem_id)).size;
           return { platform, first_ac: unique, unique_ac: unique, accepted_submissions: submissions.length, activity: submissions.length,
-            active_days: new Set(submissions.map((row) => new Date((row.epoch_second + 8 * 3600) * 1000).toISOString().slice(0, 10))).size,
-            rating: null, difficulty: [], submissions, problem_groups: [], daily_points: [], coverage: 'accepted', submission_total: submissions.length };
-        }), records: [], problem_groups: [], total: 0, limit: 0, offset: 0 };
+            active_days: new Set(submissions.map((row) => toDay(row.epoch_second))).size,
+            rating: null, difficulty: [], submissions, problem_groups: groupLocalSubmissions(submissions, false), daily_points: [], coverage: 'accepted' as const, submission_total: submissions.length };
+        });
+        return { userId, userName: '本地账号', start_day: start, end_day: end, platforms: platformRows,
+          records: grouped ? [] : userRows(filtered.sort((a, b) => b.epoch_second - a.epoch_second).slice(offset, offset + limit)),
+          problem_groups: grouped ? groups.slice(offset, offset + limit) : [], total: grouped ? groups.length : filtered.length,
+          limit, offset, record_summary: { total: rows.length, accepted: rows.length, attempts: 0, active_days: new Set(rows.map((row) => toDay(row.epoch_second))).size, coverage: 'partial' } };
       },
       platformCompare: async (platforms: Platform[], userIds: string[], start: string | null, end: string | null): Promise<PlatformCompareData> => {
         const list = platforms.length ? platforms : LOCAL_PLATFORMS;
@@ -347,18 +361,6 @@ export const api = isTauri
         return Promise.resolve();
       },
     };
-
-interface SubmissionLike {
-  platform: Platform;
-  submission_id: string;
-  problem_key: string;
-  problem_id: string;
-  problem_name: string;
-  problem_url: string;
-  epoch_second: number;
-  language: string;
-  difficulty: string | null;
-}
 
 // 管理后台 API（仅 Web 模式可用）
 export const adminApi = {
