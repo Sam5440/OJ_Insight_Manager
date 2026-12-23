@@ -1,6 +1,7 @@
 import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { Store } from './store.mjs';
@@ -23,6 +24,7 @@ const flag = (name, fallback) => {
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 };
 const PORT = Number(flag('--port', process.env.PORT || '36315'));
+const HOST = flag('--host', process.env.HOST || '0.0.0.0');
 const STATIC_DIR = path.resolve(ROOT, flag('--static', 'dist'));
 const OPEN_BROWSER = args.includes('--open') || process.env.OJ_OPEN === '1';
 
@@ -648,11 +650,16 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, HOST, () => {
   const staticDir = fs.existsSync(path.join(STATIC_DIR, 'index.html')) ? STATIC_DIR : null;
   const target = `http://localhost:${PORT}`;
+  const lanTargets = Object.values(os.networkInterfaces())
+    .flat()
+    .filter((iface) => iface && iface.family === 'IPv4' && !iface.internal)
+    .map((iface) => `http://${iface.address}:${PORT}`);
   console.log('OJ Insight Web 服务已启动：');
-  console.log(`  URL        ${target}`);
+  console.log(`  URL        ${target}（监听 ${HOST}:${PORT}）`);
+  if (lanTargets.length) console.log(`  局域网     ${lanTargets.join(' | ')}`);
   console.log(`  管理后台   ${target}/#/admin（默认账号 admin / qwe123）`);
   console.log(`  静态目录   ${staticDir || STATIC_DIR + '（尚未构建，请运行 npm run build）'}`);
   console.log(`  数据目录   ${store.dataDir}`);

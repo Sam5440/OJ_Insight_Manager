@@ -42,8 +42,8 @@ dist/                    # vite 构建产物（gitignore）
 
 ```bash
 npm install                       # 安装前端依赖
-npm run web                       # 构建 + 启动生产服务（默认 :36315，自动开浏览器）
-npm run server                    # 仅启动后端（复用已有 dist/）
+npm run web                       # 构建 + 启动生产服务（默认 0.0.0.0:36315，自动开浏览器）
+npm run server                    # 仅启动后端（复用已有 dist/）；--host / HOST 可覆盖绑定地址
 npm run dev                       # Vite 开发服 :1420（已代理 /api → :36315，需另起 server）
 
 npm run build                     # tsc && vite build —— 提交前必须零错误
