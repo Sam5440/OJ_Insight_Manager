@@ -979,6 +979,39 @@ select:focus-visible, input:not([type='checkbox']):not([type='radio']):focus-vis
 .tip-hint { color: var(--faint); font-size: 9px; margin-top: 2px; }
 
 /* ==========================================================================
+   用户详情弹窗：左侧做题曲线 + 右侧最近 180 天全部提交（含未通过）
+   ========================================================================== */
+.ud-grid { grid-template-columns: minmax(0, 0.95fr) minmax(330px, 1.05fr); padding: 12px 18px 14px; }
+.ud-right { min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line-soft); padding-left: 16px; overflow: hidden; }
+.ud-summary { display: flex; flex-wrap: wrap; gap: 4px 12px; padding-bottom: 9px; border-bottom: 1px solid var(--line-soft); color: var(--muted); font-size: 10.5px; }
+.ud-summary strong { color: var(--ink); font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.ud-summary strong.ok { color: var(--ok); }
+.ud-summary strong.no { color: var(--bad); }
+.ud-list { flex: 1; min-height: 0; overflow-y: auto; margin-top: 10px; padding-right: 4px; display: grid; gap: 10px; align-content: start; }
+.ud-day { border: 1px solid var(--line-soft); border-radius: 8px; padding: 7px 10px 3px; }
+.ud-day.sel { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+.ud-day.flash { animation: ud-flash 3s ease-out both; }
+@keyframes ud-flash {
+  0%, 70% { border-color: var(--ok); box-shadow: 0 0 0 2px var(--ok), 0 0 22px color-mix(in srgb, var(--ok) 30%, transparent); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+.ud-day-head { display: flex; justify-content: space-between; gap: 10px; padding-bottom: 5px; border-bottom: 1px dashed var(--line-soft); color: var(--muted); font-size: 10.5px; font-family: var(--mono); }
+.ud-row { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 9px; align-items: start; padding: 6px 0; border-bottom: 1px dashed var(--line-soft); }
+.ud-row:last-child { border-bottom: 0; }
+.ud-row.ok .ud-line1 a { color: var(--ok); font-weight: 700; }
+.ud-main { min-width: 0; }
+.ud-line1 { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 11.5px; }
+.ud-line1 a { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ud-line1 a:hover { color: var(--ink); }
+.ud-name { flex: 1; min-width: 0; color: var(--faint); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ud-verdict { flex: none; padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: 9.5px; font-family: var(--mono); }
+.ud-verdict.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); background: var(--ok-bg); }
+.ud-verdict.no { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, transparent); background: var(--bad-bg); }
+.ud-line2 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 3px; color: var(--faint); font-size: 9.5px; font-family: var(--mono); }
+.ud-before { font-style: normal; color: var(--warn); }
+.ud-before.zero { color: var(--ok); }
+
+/* ==========================================================================
    当日明细抽屉
    ========================================================================== */
 .drawer-backdrop { position: fixed; inset: 0; background: var(--overlay); z-index: 40; }
@@ -1716,6 +1749,9 @@ select, input, textarea { max-width: 100%; }
 
   .trend-grid { grid-template-columns: 1fr; overflow-y: auto; }
   .trend-right { border-left: 0; padding-left: 0; border-top: 1px solid var(--line-soft); padding-top: 12px; }
+  .ud-right { border-left: 0; padding-left: 0; border-top: 1px solid var(--line-soft); padding-top: 10px; overflow: visible; }
+  .ud-list { overflow: visible; max-height: none; }
+  .ud-row { grid-template-columns: 34px minmax(0, 1fr); gap: 7px; }
 
   /* max-content 的等宽切换器在窄屏会把布局视口撑宽：改为整行换行等分 */
   .insight-filter-line > .segmented.seg-inline { display: flex; flex-wrap: wrap; width: 100%; }

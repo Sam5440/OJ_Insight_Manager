@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { AlertTriangle, Check, ChevronLeft, ChevronRight, ClipboardCopy, Download, ExternalLink, FileSpreadsheet, Github, Menu, Printer, RefreshCw, ShieldCheck, TrendingUp } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, ClipboardCopy, Download, ExternalLink, FileSpreadsheet, Github, Menu, Printer, RefreshCw, ShieldCheck } from 'lucide-react';
 import Sidebar, { type Page } from './components/Sidebar';
 import MonitorBoard from './components/MonitorBoard';
-import TrendModal from './components/TrendModal';
+import UserDetailModal from './components/UserDetailModal';
 import Heatmap from './components/Heatmap';
 import StatCards from './components/StatCards';
 import DayDrawer from './components/DayDrawer';
@@ -16,7 +16,7 @@ import { currentYear, formatDateTime, today } from './lib/date';
 import { PERIODS, customDays, insightPresets, isDayStr, queryFromRange, rangeFromQuery, semesterYear, semesterSpan, shiftAnchor, type InsightRange } from './lib/range';
 import { COUNT_MODES, METRICS, PLATFORM_META, PLATFORM_ORDER, ratingTone } from './lib/platforms';
 import { useTheme, userHue } from './lib/theme';
-import type { CardCell, CardPeriod, CountMode, CustomRange, DayDetail, GroupInfo, LeaderboardData, Metric, Platform, RatingData, RecordItem, Snapshot, SummaryCards, SummaryItem, SyncStatus, TeamFeedItem, TrendData, UserLite } from './types';
+import type { CardCell, CardPeriod, CountMode, CustomRange, DayDetail, GroupInfo, LeaderboardData, Metric, Platform, RatingData, Snapshot, SummaryCards, SummaryItem, SyncStatus, TeamFeedItem, UserLite } from './types';
 
 type TimeKind = 'until' | 'year' | 'custom';
 
@@ -587,13 +587,12 @@ function rangeLine(cards: SummaryCards): string {
 }
 
 /** 用户做题卡片网格：全站汇总与自定义统计共用。showPrev=false 时隐藏对照列（总计口径） */
-function UserCards({ data, mode, showPrev, selectedUserId, onPick, onTrend }: {
+function UserCards({ data, mode, showPrev, selectedUserId, onPick }: {
   data: SummaryCards;
   mode: CountMode;
   showPrev: boolean;
   selectedUserId?: string;
   onPick: (u: { id: string; name: string }) => void;
-  onTrend?: (u: { id: string; name: string }) => void;
 }) {
   return <div className="sum-cards">
     {data.cards.map((c) => {
@@ -603,21 +602,10 @@ function UserCards({ data, mode, showPrev, selectedUserId, onPick, onTrend }: {
       const isSelected = selectedUserId === c.userId;
       return (
         <article className={`sum-card${isSelected ? ' selected' : ''}`} key={c.userId}>
-          <header className="sum-card-head" onClick={() => onPick({ id: c.userId, name: c.userName })} title="点击展开该用户在当前区间内的全部提交">
+          <header className="sum-card-head" onClick={() => onPick({ id: c.userId, name: c.userName })} title="点击打开详情弹窗：做题曲线 + 最近 180 天全部提交">
             <span className="user-chip" style={userChipStyle(c.userId)}>{c.userName}</span>
-            <small>{c.groupName} · 查看提交</small>
+            <small>{c.groupName} · 查看详情</small>
             <strong><CountNum value={totalMain} sub={totalSub} /><small> {data.curLabel}</small></strong>
-            {onTrend && (
-              <button
-                type="button"
-                className="icon-btn card-trend-btn"
-                title="查看 30 / 180 天曲线"
-                aria-label={`查看 ${c.userName} 做题曲线`}
-                onClick={(e) => { e.stopPropagation(); onTrend({ id: c.userId, name: c.userName }); }}
-              >
-                <TrendingUp size={13} />
-              </button>
-            )}
           </header>
           <div className="sum-card-cols">
             <span />
@@ -693,7 +681,6 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [pick, setPick] = useState<{ id: string; name: string } | null>(null);
-  const [trendUser, setTrendUser] = useState<{ id: string; name: string } | null>(null);
   const [savedRanges, setSavedRanges] = useState<CustomRange[]>([]);
   const [rangeName, setRangeName] = useState('');
   const [rangeMessage, setRangeMessage] = useState('');
@@ -892,18 +879,17 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
       <span className="insight-range-note">{cards ? rangeLine(cards) : '读取中…'} · {modeInfo?.note}</span>
     </div>
 
-    {pick && <UserSubmissionsPanel userId={pick.id} userName={pick.name} start={statsRange?.[0] ?? null} end={statsRange?.[1] ?? null} onClose={() => setPick(null)} />}
-    {trendUser && <TrendModal userId={trendUser.id} userName={trendUser.name} initialMode={mode} onClose={() => setTrendUser(null)} />}
+    {pick && <UserDetailModal userId={pick.id} userName={pick.name} initialMode={mode} onClose={() => setPick(null)} />}
 
     {tab === 'cards' && <section className="panel sum-cards-panel">
-      <div className="panel-head"><div><small>PER-USER CARDS{cards ? ` · ${cards.label}` : ''}</small><h2>用户做题卡片{shownCards ? ` · ${shownCards.cards.length} 人` : ''}</h2><p>点击卡片展开该用户在当前区间内的全部提交，点击右上角图标直接查看做题曲线</p></div></div>
+      <div className="panel-head"><div><small>PER-USER CARDS{cards ? ` · ${cards.label}` : ''}</small><h2>用户做题卡片{shownCards ? ` · ${shownCards.cards.length} 人` : ''}</h2><p>点击卡片打开详情弹窗：做题曲线与最近 180 天的全部提交明细（含未通过），点击曲线某天可跳转并高亮该日</p></div></div>
       {shownCards && <div className="custom-summary">
         <span>区间合计<strong><CountNum value={mainTotal} sub={subTotal} /></strong>题</span>
         <span>参与用户<strong>{activeUsers}</strong>人</span>
         <span>统计天数<strong>{dayCount ?? '全部'}</strong>{dayCount ? ' 天' : ''}</span>
       </div>}
       {!shownCards?.cards.length && !loading && <div className="empty">当前筛选下没有数据。</div>}
-      {shownCards && <UserCards data={shownCards} mode={mode} showPrev={base === 'range' || period !== 'total'} selectedUserId={pick?.id} onPick={setPick} onTrend={setTrendUser} />}
+      {shownCards && <UserCards data={shownCards} mode={mode} showPrev={base === 'range' || period !== 'total'} selectedUserId={pick?.id} onPick={setPick} />}
     </section>}
 
     {tab === 'rank' && <section className="panel">
@@ -933,101 +919,6 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
     </section>}
   </>;
 }
-
-/** 用户全部提交面板：按日分组；点击逐日柱子滚动定位并高亮当天 */
-function UserSubmissionsPanel({ userId, userName, start, end, onClose }: {
-  userId: string; userName: string; start: string | null; end: string | null; onClose: () => void;
-}) {
-  const [records, setRecords] = useState<RecordItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [activeDay, setActiveDay] = useState<string | null>(null);
-  const [trendOpen, setTrendOpen] = useState(false);
-  const dayRefs = useRef<Record<string, HTMLDivElement | null>>({});
-  const panelRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }, [userId]);
-
-  useEffect(() => {
-    let alive = true;
-    setLoading(true);
-    setRecords([]);
-    setActiveDay(null);
-    api.userPlatforms(userId, [], start, end, { limit: 5000, offset: 0 })
-      .then((data) => { if (alive) { setRecords(data.records || []); setError(''); } })
-      .catch((e) => { if (alive) setError(errText(e)); })
-      .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
-  }, [userId, start, end]);
-
-  const days = useMemo(() => {
-    const map = new Map<string, RecordItem[]>();
-    for (const row of records) {
-      const day = new Date((row.epoch_second + 8 * 3600) * 1000).toISOString().slice(0, 10);
-      const list = map.get(day);
-      if (list) list.push(row); else map.set(day, [row]);
-    }
-    return [...map.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1));
-  }, [records]);
-  const peak = useMemo(() => Math.max(1, ...days.map(([, list]) => list.length)), [days]);
-  const chartDays = useMemo(() => [...days].reverse(), [days]);
-  const labelEvery = chartDays.length <= 14 ? 1 : Math.ceil(chartDays.length / 10);
-
-  useEffect(() => {
-    if (!activeDay) return;
-    const node = dayRefs.current[activeDay];
-    if (node) node.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [activeDay]);
-
-  const stamp = (epoch: number) => new Date((epoch + 8 * 3600) * 1000).toISOString().slice(0, 16).replace('T', ' ');
-
-  return <section ref={panelRef} className="panel user-sub-panel">
-    <div className="panel-head">
-      <div><small>USER SUBMISSIONS · {start || '全部历史'} — {end || '至今'}</small><h2>{userName} · 全部提交</h2><p>按日分组列出区间内的全部提交；点击上方逐日柱子可定位并高亮当天</p></div>
-      <div className="topbar-actions"><button className="btn-ghost" onClick={() => setTrendOpen(true)}>30 / 180 天曲线</button><button className="btn-ghost" onClick={onClose}>关闭</button></div>
-    </div>
-    {loading && <div className="loading-block">读取提交记录…</div>}
-    {error && <div className="warning"><AlertTriangle size={16} />{error}</div>}
-    {!loading && !records.length && !error && <div className="empty">该区间内没有提交记录。</div>}
-    {!!records.length && <>
-      <div className="user-sub-toolbar"><span>{records.length.toLocaleString()} 条提交 · {days.length} 个活跃日</span><span>点击柱子定位当天</span></div>
-      <div className="user-sub-chart" role="group" aria-label="逐日提交柱状图">
-        {chartDays.map(([day, list], idx) => {
-          const showLabel = idx === 0 || idx === chartDays.length - 1 || idx % labelEvery === 0 || activeDay === day;
-          const showCount = chartDays.length <= 18 || activeDay === day;
-          return (
-            <button key={day} type="button" className={`user-sub-bar${activeDay === day ? ' active' : ''}`} title={`${day} ${wd(day)} · ${list.length} 条`} onClick={() => setActiveDay(day)}>
-              {showCount && <b>{list.length}</b>}
-              <i style={{ height: `${Math.max(8, (list.length / peak) * 78)}%` }} />
-              {showLabel && <span>{day.slice(5)}</span>}
-            </button>
-          );
-        })}
-      </div>
-      <div className="user-sub-days">
-        {days.map(([day, list]) => (
-          <div className={`user-sub-day${activeDay === day ? ' active' : ''}`} key={day} ref={(node) => { dayRefs.current[day] = node; }}>
-            <div className="user-sub-day-head"><strong>{day} {wd(day)}</strong><span>{list.length} 条</span></div>
-            {list.map((row) => (
-              <div className="user-sub-row" key={`${row.platform}-${row.submission_id}`}>
-                <span className="oj-badge" style={{ borderColor: PLATFORM_META[row.platform].accent, color: PLATFORM_META[row.platform].accent }}>{PLATFORM_META[row.platform].short}</span>
-                <a href={row.problem_url || undefined} target={row.problem_url ? '_blank' : undefined} rel="noreferrer">{row.problem_id || row.problem_name}</a>
-                <span className="user-sub-name" title={row.problem_name}>{row.problem_name}</span>
-                <small>{stamp(row.epoch_second)}</small>
-                <small>{row.language || '—'}</small>
-                <small>{row.difficulty || ''}</small>
-              </div>
-            ))}
-          </div>
-        ))}
-      </div>
-    </>}
-    {trendOpen && <TrendModal userId={userId} userName={userName} initialMode="both" onClose={() => setTrendOpen(false)} />}
-  </section>;
-}
-
 
 function AdminRequired() {
   return <section className="panel admin-required">

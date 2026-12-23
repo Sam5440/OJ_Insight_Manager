@@ -58,6 +58,8 @@ export interface SubmissionItem {
   verdict?: string;
   /** 记录来源：submissions（AC） / attempts（非 AC 尝试） */
   record_kind?: 'accepted' | 'attempt';
+  /** 该次 AC 之前同一题目的非 AC 尝试次数（仅 CF / AtCoder 可获取，其余平台为 0） */
+  attempts_before?: number;
 }
 
 export interface SnapshotStats {

@@ -1575,7 +1575,10 @@ export class Store {
         ? (this.data.attempts || []).filter((s) => s.userId === userId && s.platform === platform &&
           (!startDay || dayUtc8(s.epoch_second) >= startDay) && (!endDay || dayUtc8(s.epoch_second) <= endDay))
         : [];
-      allRows.push(...accepted, ...attemptRows);
+      allRows.push(
+        ...accepted.map((s) => ({ ...s, record_kind: 'accepted' })),
+        ...attemptRows.map((s) => ({ ...s, record_kind: 'attempt' })),
+      );
       const firstMap = this._firstSolveMap(userId).get(platform) || new Map();
       const first = [...firstMap.values()].filter((ts) => (!startDay || dayUtc8(ts) >= startDay) && (!endDay || dayUtc8(ts) <= endDay)).length;
       const unique = new Set(accepted.map((s) => s.problem_key)).size;
@@ -1592,10 +1595,24 @@ export class Store {
     });
     const filtered = allRows.filter((row) => this._recordMatchesQuery(row, query)).sort((a, b) => b.epoch_second - a.epoch_second);
     const recordGroups = this._recordGroups(filtered);
+    // 「通过前错误次数」：同一题目在该次 AC 之前的所有非 AC 尝试（含区间之外的历史尝试；
+    // 只有 CF / AtCoder 保留 attempts，其余平台恒为 0）。
+    const attemptTimes = new Map();
+    for (const a of (this.data.attempts || [])) {
+      if (a.userId !== userId) continue;
+      const key = a.platform + '\u0000' + a.problem_key;
+      const list = attemptTimes.get(key);
+      if (list) list.push(a.epoch_second); else attemptTimes.set(key, [a.epoch_second]);
+    }
+    const annotated = filtered.map((row) => {
+      if (row.record_kind !== 'accepted') return row;
+      const times = attemptTimes.get(row.platform + '\u0000' + row.problem_key) || [];
+      return { ...row, attempts_before: times.filter((ts) => ts < row.epoch_second).length };
+    });
     const output = { userId, user_id: userId, userName: user.name, start_day: startDay, end_day: endDay, platforms: rows,
       total: grouped ? recordGroups.length : filtered.length, submission_total: filtered.length, limit, offset };
     if (grouped) output.problem_groups = recordGroups.slice(offset, offset + limit);
-    else output.records = filtered.slice(offset, offset + limit).map((s) => ({ ...s, userName: user.name }));
+    else output.records = annotated.slice(offset, offset + limit).map((s) => ({ ...s, userName: user.name }));
     return output;
   }
 

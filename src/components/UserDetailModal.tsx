@@ -1,34 +1,47 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CalendarDays, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, X } from 'lucide-react';
 import { api, isTauri } from '../lib/api';
 import { COUNT_MODES, PLATFORM_META, PLATFORM_ORDER } from '../lib/platforms';
-import type { CountMode, DayDetail, Platform, TrendData, TrendPoint } from '../types';
+import { toDay, today } from '../lib/date';
+import type { CountMode, RecordItem, TrendData, TrendPoint } from '../types';
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const wd = (d: string) => WEEKDAYS[new Date(`${d}T00:00:00Z`).getUTCDay()];
-
+const ACCEPTED = ['AC', 'OK', 'ACCEPTED', 'ACTIVITY'];
+/** 是否通过：优先用后端标注的记录来源（attempts 一律未通过），旧数据回落到 verdict */
+const isAccepted = (row: RecordItem) => (row.record_kind ? row.record_kind === 'accepted' : ACCEPTED.includes(String(row.verdict || 'AC').toUpperCase()));
+const clock = (epoch: number) => new Date((epoch + 8 * 3600) * 1000).toISOString().slice(11, 16);
+const shiftDay = (day: string, delta: number) => new Date(Date.parse(`${day}T00:00:00Z`) + delta * 86400000).toISOString().slice(0, 10);
 /** tooltip 内的数值文本：一并显示时输出「主值 (本期值)」，相等时省略括号 */
 const cnt = (v: number, sub?: number) => (sub !== undefined && sub !== v ? `${v.toLocaleString()} (${sub.toLocaleString()})` : v.toLocaleString());
 
-export default function TrendModal({ userId, userName, initialMode = 'both', onClose }: {
+/**
+ * 用户详情弹窗：做题曲线 + 最近 N 天全部提交明细（含未通过）。
+ * 点击曲线某天会滚动到该日并高亮 3 秒。
+ */
+export default function UserDetailModal({ userId, userName, initialMode = 'both', onClose }: {
   userId: string;
   userName: string;
   initialMode?: CountMode;
   onClose: () => void;
 }) {
-  const [days, setDays] = useState<30 | 180>(30);
-  // 打开时跟随页面当前口径；弹窗内可独立切换（数据一次请求带双口径，无需重新拉取）
+  // 默认最近 180 天
+  const [days, setDays] = useState<30 | 180>(180);
   const [mode, setMode] = useState<CountMode>(initialMode);
   const [data, setData] = useState<TrendData | null>(null);
-  const [error, setError] = useState('');
+  const [records, setRecords] = useState<RecordItem[]>([]);
+  const [trendError, setTrendError] = useState('');
+  const [recordError, setRecordError] = useState('');
+  const [loadingRecords, setLoadingRecords] = useState(true);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
-  const [detail, setDetail] = useState<DayDetail | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
+  const [flashDay, setFlashDay] = useState<string | null>(null);
+  const dayRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const flashTimer = useRef<number | null>(null);
 
   useEffect(() => {
     let alive = true;
-    setData(null); setSelectedDay(null); setError('');
+    setData(null); setSelectedDay(null); setTrendError('');
     api.userTrend(userId, days)
       .then((d) => {
         if (!alive) return;
@@ -36,20 +49,28 @@ export default function TrendModal({ userId, userName, initialMode = 'both', onC
         const lastActive = [...d.points].reverse().find((p) => p.count > 0) || d.points[d.points.length - 1];
         setSelectedDay(lastActive?.day ?? null);
       })
-      .catch((e) => { if (alive) setError(String((e as Error)?.message || e)); });
+      .catch((e) => { if (alive) setTrendError(String((e as Error)?.message || e)); });
     return () => { alive = false; };
   }, [userId, days]);
 
   useEffect(() => {
-    if (!selectedDay) { setDetail(null); return; }
     let alive = true;
-    setDetailLoading(true);
-    api.dayDetail(selectedDay, userId, null)
-      .then((d) => { if (alive) setDetail(d); })
-      .catch(() => { if (alive) setDetail(null); })
-      .finally(() => { if (alive) setDetailLoading(false); });
+    setLoadingRecords(true);
+    setRecordError('');
+    const end = today();
+    const start = shiftDay(end, -(days - 1));
+    api.userPlatforms(userId, [], start, end, { limit: 5000, offset: 0 })
+      .then((d) => { if (alive) setRecords(d.records || []); })
+      .catch((e) => {
+        if (!alive) return;
+        setRecords([]);
+        setRecordError(String((e as Error)?.message || e));
+      })
+      .finally(() => { if (alive) setLoadingRecords(false); });
     return () => { alive = false; };
-  }, [selectedDay, userId]);
+  }, [userId, days]);
+
+  useEffect(() => () => { if (flashTimer.current) window.clearTimeout(flashTimer.current); }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -57,16 +78,45 @@ export default function TrendModal({ userId, userName, initialMode = 'both', onC
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  // 默认选中：数据里最后一个有记录的日子（在 trend 加载回调中设置）
+  /** 按 UTC+8 日期分组，新日期在前；每组内按时间倒序 */
+  const groups = useMemo(() => {
+    const map = new Map<string, RecordItem[]>();
+    for (const row of records) {
+      const day = toDay(row.epoch_second);
+      const list = map.get(day);
+      if (list) list.push(row); else map.set(day, [row]);
+    }
+    return [...map.entries()]
+      .sort((a, b) => (a[0] < b[0] ? 1 : -1))
+      .map(([day, list]) => {
+        const items = [...list].sort((a, b) => b.epoch_second - a.epoch_second);
+        return { day, items, total: items.length, ac: items.filter(isAccepted).length };
+      });
+  }, [records]);
+
+  const stats = useMemo(() => {
+    const ac = records.filter(isAccepted).length;
+    return { total: records.length, ac, failed: records.length - ac };
+  }, [records]);
+
+  /** 点击曲线某天：选中 + 滚动到该日 + 高亮 3 秒 */
+  const jumpToDay = (day: string) => {
+    setSelectedDay(day);
+    const node = dayRefs.current[day];
+    if (node) node.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setFlashDay(day);
+    if (flashTimer.current) window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setFlashDay(null), 3000);
+  };
 
   return (
     <div className="trend-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="trend-card">
         <button className="icon-btn trend-close" onClick={onClose} aria-label="关闭"><X size={17} /></button>
         <header className="trend-card-head">
-          <small>PROBLEM SOLVING TREND</small>
-          <h3>{userName} · 做题曲线</h3>
-          <p className="muted">悬停查看当日各平台去重题数 · 点击某天在右侧查看当日全部 AC 明细（UTC+8）</p>
+          <small>USER INSIGHT · {days} DAYS</small>
+          <h3>{userName} · 提交明细与做题曲线</h3>
+          <p className="muted">默认最近 180 天；绿色为通过提交，并标注该题此前的错误次数 · 点击曲线某天跳转并高亮该日 3 秒（UTC+8）</p>
           <div className="trend-toggles">
             <div className="segmented seg-inline seg-mini trend-toggle">
               <button className={days === 30 ? 'active' : ''} onClick={() => setDays(30)}>30 天</button>
@@ -81,8 +131,8 @@ export default function TrendModal({ userId, userName, initialMode = 'both', onC
             )}
           </div>
         </header>
-        {error && <div className="admin-error"><AlertTriangle size={14} />{error}</div>}
-        <div className="trend-grid">
+        {trendError && <div className="admin-error"><AlertTriangle size={14} />{trendError}</div>}
+        <div className="trend-grid ud-grid">
           <div className="trend-left">
             {data && <TrendChart
               points={data.points}
@@ -90,51 +140,55 @@ export default function TrendModal({ userId, userName, initialMode = 'both', onC
               hoverIdx={hoverIdx}
               selectedDay={selectedDay}
               onHover={setHoverIdx}
-              onSelect={(day) => setSelectedDay(day)}
+              onSelect={jumpToDay}
             />}
-            {!data && !error && <div className="loading-block">读取中…</div>}
+            {!data && !trendError && <div className="loading-block">读取中…</div>}
           </div>
-          <aside className="trend-right">
-            <div className="trend-day-head">
-              <CalendarDays size={14} />
-              <strong>{selectedDay ? `${selectedDay} ${wd(selectedDay)}` : '选择日期'}</strong>
-              <span className="muted">{detail ? `AC ${detail.items.length} 条` : ''}</span>
+          <aside className="ud-right">
+            <div className="ud-summary">
+              <span>提交 <strong>{stats.total.toLocaleString()}</strong> 条</span>
+              <span>通过 <strong className="ok">{stats.ac.toLocaleString()}</strong> 条</span>
+              <span>未通过 <strong className="no">{stats.failed.toLocaleString()}</strong> 条</span>
+              <span>{groups.length} 个活跃日</span>
             </div>
-            {detail && detail.aggregates.map((a, i) => (
-              <div className="aggregate-note" key={`agg-${i}`}>
-                <strong>{PLATFORM_META[a.platform as Platform]?.name || a.platform}</strong>
-                <span>{a.count} · {a.note}</span>
-              </div>
-            ))}
-            <div className="submission-list">
-              {detailLoading && <div className="loading-block">读取当日记录…</div>}
-              {detail && detail.items.length === 0 && !detailLoading && (!detail || detail.aggregates.length === 0) && (
-                <div className="empty">这一天没有可显示的记录。</div>
-              )}
-              {detail && detail.items.map((it) => (
-                <article key={`${it.platform}-${it.submission_id}`}>
-                  <a
-                    className="oj-badge"
-                    style={{ borderColor: PLATFORM_META[it.platform].accent, color: PLATFORM_META[it.platform].accent }}
-                    href={it.problem_url || undefined}
-                    target={it.problem_url ? '_blank' : undefined}
-                    rel="noreferrer"
-                    onClick={(e) => { if (!it.problem_url) e.preventDefault(); }}
-                  >
-                    {PLATFORM_META[it.platform].short}
-                  </a>
-                  <div className="submission-main">
-                    <strong title={it.problem_name}>{it.problem_name || it.problem_id}</strong>
-                    <small>
-                      {new Date(it.epoch_second * 1000).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
-                      {it.difficulty ? ` · ${it.difficulty}` : ''}{it.language ? ` · ${it.language}` : ''}
-                    </small>
+            {recordError && <div className="warning"><AlertTriangle size={14} />{recordError}</div>}
+            <div className="ud-list">
+              {loadingRecords && <div className="loading-block">读取提交记录…</div>}
+              {!loadingRecords && !recordError && !groups.length && <div className="empty">最近 {days} 天没有提交记录。</div>}
+              {groups.map((group) => (
+                <div
+                  className={`ud-day${selectedDay === group.day ? ' sel' : ''}${flashDay === group.day ? ' flash' : ''}`}
+                  key={group.day}
+                  ref={(node) => { dayRefs.current[group.day] = node; }}
+                >
+                  <div className="ud-day-head">
+                    <strong>{group.day} {wd(group.day)}</strong>
+                    <span>{group.total} 条 · 通过 {group.ac}</span>
                   </div>
-                </article>
+                  {group.items.map((row) => {
+                    const ok = isAccepted(row);
+                    const before = Number(row.attempts_before || 0);
+                    return (
+                      <div className={`ud-row${ok ? ' ok' : ''}`} key={`${row.platform}-${row.submission_id}`}>
+                        <span className="oj-badge" style={{ borderColor: PLATFORM_META[row.platform].accent, color: PLATFORM_META[row.platform].accent }}>{PLATFORM_META[row.platform].short}</span>
+                        <div className="ud-main">
+                          <div className="ud-line1">
+                            <a href={row.problem_url || undefined} target={row.problem_url ? '_blank' : undefined} rel="noreferrer" onClick={(e) => { if (!row.problem_url) e.preventDefault(); }}>{row.problem_id || row.problem_name}</a>
+                            <span className="ud-name" title={row.problem_name}>{row.problem_name}</span>
+                            <span className={`ud-verdict${ok ? ' ok' : ' no'}`}>{ok ? 'AC' : (row.verdict || '未通过')}</span>
+                          </div>
+                          <div className="ud-line2">
+                            <span>{clock(row.epoch_second)}</span>
+                            {row.language && <span>{row.language}</span>}
+                            {row.difficulty && <span>{row.difficulty}</span>}
+                            {ok && <em className={`ud-before${before ? '' : ' zero'}`}>{before ? `AC 前 ${before} 次错误` : '一次通过'}</em>}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               ))}
-              {detail && detail.items.length === 0 && detail.aggregates.length > 0 && (
-                <div className="empty">该平台当日仅有活动量统计，无逐题明细。</div>
-              )}
             </div>
           </aside>
         </div>
@@ -197,7 +251,7 @@ function TrendChart({ points, mode, hoverIdx, selectedDay, onHover, onSelect }: 
             );
           })}
           {tipMain === 0 && tipSub === undefined && <div className="tip-row muted">当日无记录</div>}
-          <div className="tip-hint">点击查看当日明细 →</div>
+          <div className="tip-hint">点击跳转到该日明细 →</div>
         </div>
       )}
       <svg viewBox={`0 0 ${W} ${H}`} className="trend-svg">
@@ -211,7 +265,7 @@ function TrendChart({ points, mode, hoverIdx, selectedDay, onHover, onSelect }: 
         <text x={4} y={pad.t + ih} className="rating-tick">0</text>
         <path d={area} className="trend-area" />
         <path d={line} className="trend-line" />
-        {/* 每天的热区：悬停显示 tooltip、点击选中 */}
+        {/* 每天的热区：悬停显示 tooltip、点击跳转到该日明细 */}
         {points.map((p, i) => (
           <rect
             key={p.day}
