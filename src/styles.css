@@ -519,6 +519,9 @@ select:focus-visible, input:focus-visible { outline: none; }
 }
 .segmented button:hover { color: var(--ink); }
 .segmented button.active { background: var(--panel-2); color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1px var(--line); }
+/* 互斥的两组筛选器：未生效的一组保留上次选择，用描边提示「预设值」 */
+.segmented button.preset { color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-soft); }
+.segmented button.preset:hover { color: var(--ink); }
 .seg-inline { display: inline-grid; grid-auto-flow: column; width: max-content; }
 .seg-mini button { padding: 4px 9px; font-size: 10px; }
 

@@ -901,7 +901,7 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
         <span className="insight-filter-label">1 · 周期进度</span>
         <div className="insight-filter-line">
           <div className="segmented seg-inline">
-            {PERIODS.map((p) => <button key={p.value} className={base === 'period' && period === p.value ? 'active' : ''} onClick={() => applyPeriod(p.value)}>{p.label}进度</button>)}
+            {PERIODS.map((p) => <button key={p.value} className={base === 'period' && period === p.value ? 'active' : base === 'range' && period === p.value ? 'preset' : ''} onClick={() => applyPeriod(p.value)}>{p.label}进度</button>)}
           </div>
           {base === 'period' && period !== 'total' && <div className="range-nav">
             <button className="nav-arrow" aria-label="上一周期" title="查看上一周期" onClick={() => setAnchor(shiftAnchor(period, anchor, -1))}><ChevronLeft size={15} /></button>
@@ -915,8 +915,8 @@ function InsightsPage({ groups, users }: { groups: GroupInfo[]; users: UserLite[
         <span className="insight-filter-label">2 · 区间进度</span>
         <div className="insight-filter-line">
           <div className="segmented seg-inline range-presets">
-            {presets.map((p) => <button key={p.key} className={base === 'range' && rangeSel.key === p.key ? 'active' : ''} title={p.hint} onClick={() => applyRange(p)}>{p.label}</button>)}
-            <button className={base === 'range' && rangeSel.key === 'custom' ? 'active' : ''} onClick={() => applyRange({ key: 'custom', start: draftStart, end: draftEnd })}>自定义</button>
+            {presets.map((p) => <button key={p.key} className={base === 'range' && rangeSel.key === p.key ? 'active' : base === 'period' && rangeSel.key === p.key ? 'preset' : ''} title={p.hint} onClick={() => applyRange(p)}>{p.label}</button>)}
+            <button className={base === 'range' && rangeSel.key === 'custom' ? 'active' : base === 'period' && rangeSel.key === 'custom' ? 'preset' : ''} onClick={() => applyRange({ key: 'custom', start: draftStart, end: draftEnd })}>自定义</button>
           </div>
           <div className="range-row">
             <input type="date" aria-label="开始日期" value={draftStart} max={draftEnd || undefined} onChange={(e) => setDraftStart(e.target.value)} onBlur={applyCustom} />
