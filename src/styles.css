@@ -1529,6 +1529,30 @@ select:focus-visible, input:not([type='checkbox']):not([type='radio']):focus-vis
 .compare-card-sub { margin: 5px 0 10px; color: var(--muted); font-size: 10.5px; }
 .compare-cards-hint { color: var(--faint); font-size: 10px; font-family: var(--mono); }
 
+/* ---- 分档与显示设置（难度卡片下方） ---- */
+.compare-cards-controls { display: grid; gap: 12px; padding: 14px 16px 16px; }
+.ccc-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ccc-head h2 { margin: 2px 0 0; font-size: 14px; }
+.ccc-head small { color: var(--faint); font-size: 9.5px; letter-spacing: 0.08em; font-family: var(--mono); }
+.ccc-schemes { display: grid; gap: 8px; padding: 10px 0 2px; border-top: 1px dashed var(--line-soft); }
+.ccc-toggles { display: flex; flex-wrap: wrap; gap: 10px 22px; padding-top: 10px; border-top: 1px dashed var(--line-soft); }
+.ccc-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ccc-row > strong { display: inline-flex; align-items: center; gap: 6px; min-width: 92px; color: var(--ink-2); font-size: 11.5px; font-weight: 600; }
+.ccc-row .segmented button { white-space: nowrap; }
+.ccc-toggles small { margin-left: auto; }
+
+/* ---- 右侧浮动模块导航 ---- */
+.cmp-rail { position: fixed; right: 18px; top: 50%; transform: translateY(-50%); z-index: 40; display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid var(--line); border-radius: 99px; background: color-mix(in srgb, var(--panel) 88%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: var(--shadow); }
+.cmp-rail button { position: relative; border: 0; background: transparent; color: var(--faint); padding: 0; width: 9px; height: 9px; border-radius: 99px; cursor: pointer; transition: background 0.15s ease, width 0.15s ease; }
+.cmp-rail button::before { content: ''; position: absolute; inset: 0; border-radius: 99px; background: var(--line-strong); transition: background 0.15s ease; }
+.cmp-rail button:hover::before { background: var(--muted); }
+.cmp-rail button.active { width: 9px; height: 18px; }
+.cmp-rail button.active::before { background: var(--ink); }
+.cmp-rail button > span { position: absolute; right: 18px; top: 50%; transform: translateY(-50%); white-space: nowrap; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel-2); color: var(--ink-2); font-size: 10.5px; opacity: 0; pointer-events: none; transition: opacity 0.12s ease; }
+.cmp-rail button:hover > span, .cmp-rail button:focus-visible > span { opacity: 1; }
+@media (max-width: 1180px) { .cmp-rail { display: none; } }
+@media (max-width: 700px) { .ccc-row > strong { min-width: 0; } }
+
 /* ---- 横向柱状图（难度对比）：Y 轴为难度档，每档内每成员一条，绝不堆叠 ---- */
 .hcmp { display: grid; gap: 6px; --hcmp-label: 96px; }
 .hcmp-head { display: grid; grid-template-columns: var(--hcmp-label) 1fr; align-items: end; }
@@ -1540,7 +1564,10 @@ select:focus-visible, input:not([type='checkbox']):not([type='radio']):focus-vis
 .hcmp-body { display: grid; gap: 10px; }
 .hcmp-group { display: grid; grid-template-columns: var(--hcmp-label) 1fr; align-items: center; gap: 8px; }
 .hcmp-label { color: var(--muted); font-size: 10px; font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hcmp-lines { display: grid; gap: 3px; padding: 2px 0; background-image: linear-gradient(to right, var(--line-soft) 0 1px, transparent 1px); background-size: 25% 100%; border-left: 1px solid var(--line); }
+.hcmp-lines { position: relative; display: grid; gap: 3px; padding: 2px 0; border-left: 1px solid var(--line); }
+.hcmp-gridlayer { position: absolute; inset: 0; pointer-events: none; }
+.hcmp-gridlayer i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line-soft); }
+.hcmp-bars { position: relative; display: grid; gap: 3px; }
 .hcmp-line { position: relative; height: 14px; display: flex; align-items: center; }
 .hcmp-line > i { display: block; height: 10px; border-radius: 0 3px 3px 0; min-width: 0; transition: width 0.18s ease; }
 .hcmp-tag { position: absolute; top: 50%; transform: translateY(-50%); margin-left: 5px; display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; color: var(--ink-2); font-size: 9.5px; font-family: var(--mono); pointer-events: none; }
