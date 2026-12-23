@@ -592,7 +592,7 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
     return init;
   });
   /** 柱长比例：普通（线性）/ 对数 */
-  const [barScale, setBarScale] = useState<BarScale>('linear');
+  const [barScale, setBarScale] = useState<BarScale>('log');
   /** 每档内成员排序：按名字（默认）/ 按数量 */
   const [barOrder, setBarOrder] = useState<BarOrder>('name');
   /** 是否显示该档 0 题的成员：默认不显示 */
@@ -800,7 +800,7 @@ export default function PlatformCompare({ users, groups }: { users: UserLite[]; 
               <button className={showZero ? 'active' : ''} title="该难度档 0 题的成员也保留一行（数量为 0），可核对全部成员" onClick={() => setShowZero(true)}>显示</button>
             </div>
           </div>
-          <small className="compare-cards-hint">默认：官方分档 + 按名字排序 + 普通长度 + 不显示零题成员</small>
+          <small className="compare-cards-hint">默认：官方分档 + 按名字排序 + 对数长度 + 不显示零题成员</small>
         </div>
       </section>}
     </div>
