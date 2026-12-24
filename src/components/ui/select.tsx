@@ -132,7 +132,7 @@ export function Select({
                 />
               </div>
             )}
-            <BaseSelect.ScrollUpArrow className="flex h-6 items-center justify-center text-muted-foreground">
+            <BaseSelect.ScrollUpArrow className="flex h-6 items-center justify-center text-muted-foreground [&[hidden]]:hidden">
               <ChevronUpIcon size={14} trigger="none" />
             </BaseSelect.ScrollUpArrow>
             <BaseSelect.List className="flex flex-col gap-0.5 overflow-y-auto p-2 outline-none">
@@ -157,7 +157,7 @@ export function Select({
                 ))
               )}
             </BaseSelect.List>
-            <BaseSelect.ScrollDownArrow className="flex h-6 items-center justify-center text-muted-foreground">
+            <BaseSelect.ScrollDownArrow className="flex h-6 items-center justify-center text-muted-foreground [&[hidden]]:hidden">
               <ChevronDownIcon size={14} trigger="none" />
             </BaseSelect.ScrollDownArrow>
           </BaseSelect.Popup>

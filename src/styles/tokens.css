@@ -76,7 +76,7 @@
   --ctrl-sm: 32px;
   --ctrl-md: 36px;
   --ctrl-lg: 44px;
-  --sidebar-w: 240px;
+  --sidebar-w: 256px;
   --sidebar-w-collapsed: 64px;
   --topbar-mobile-h: 56px;
   --bottom-nav-h: 64px;
@@ -129,6 +129,7 @@
   /* Surfaces (subtle 3-tier elevation) */
   --bg: #ffffff;
   --bg-raise: #fafafa;
+  --sidebar-bg: #f6f6f8;
   --panel: #ffffff;
   --panel-2: #f4f4f5;
   --panel-3: #e4e4e7;
@@ -259,6 +260,7 @@
   /* Layered Dark Surfaces */
   --bg: #09090b;
   --bg-raise: #111114;
+  --sidebar-bg: #0e0e12;
   --panel: #141417;
   --panel-2: #1f1f24;
   --panel-3: #2c2c34;
