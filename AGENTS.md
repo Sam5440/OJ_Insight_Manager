@@ -116,6 +116,7 @@ PUT  /api/admin/users/:id/accounts {platform,account,secret}
 POST /api/admin/clear {userId, platform|null}
 PUT  /api/admin/settings {schedule?, summary?:{defaultPeriod}, proxy?, theme?, difficulty?:{scheme}, clist?:{api_key?|clear_api_key?}}
 POST /api/admin/clist_refresh {force?}   // 手动重跑缺失的 Clist 题目评分补全（需方案 B + API Key；运行中 409）
+POST /api/admin/clist_test | luogu_test    // 测试已保存的 Clist API Key / 洛谷 Cookie 可用性（经 gate 与代理，成功/失败会更新 runtime 状态；失败 400）
 POST /api/admin/password {oldPassword,newPassword}     POST /api/admin/sync {userId,platform|null,full}
 POST /api/admin/sync_all {full}     // 一键刷新全部用户：入队后立即返回 {enqueued, skipped}；一轮未完成时 409；剩余数见 /api/health 的 scheduler.sync_all_remaining
 POST /api/admin/logout

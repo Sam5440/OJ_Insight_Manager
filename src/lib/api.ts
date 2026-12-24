@@ -453,6 +453,10 @@ export const adminApi = {
   }) => adminReq<{ schedule?: unknown; summary?: unknown; notify?: unknown; theme?: unknown; proxy?: ProxySettings; difficulty?: { scheme: DifficultyScheme }; query?: { maxRangeDays: number }; clist?: unknown; luogu?: unknown }>('PUT', '/api/admin/settings', payload),
   clistRefresh: (force = true) =>
     adminReq<ClistStatus>('POST', '/api/admin/clist_refresh', { force }),
+  testClistKey: () =>
+    adminReq<{ ok: boolean; latency_ms: number; sample_count: number }>('POST', '/api/admin/clist_test', {}),
+  testLuoguCookie: () =>
+    adminReq<{ ok: boolean; latency_ms: number; sample_count: number }>('POST', '/api/admin/luogu_test', {}),
   listCustomRanges: () => adminReq<CustomRange[]>('GET', '/api/admin/custom_ranges'),
   saveCustomRange: (payload: Omit<CustomRange, 'created_at' | 'updated_at' | 'id'> & { id?: string | null }) =>
     adminReq<CustomRange>('POST', '/api/admin/custom_ranges', payload),

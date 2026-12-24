@@ -8,11 +8,11 @@ import { Store } from './store.mjs';
 import { Auth, bearerToken } from './auth.mjs';
 import { Scheduler } from './scheduler.mjs';
 import { Monitor, monitor, monitorSnapshot } from './monitor.mjs';
-import { ClistBackfill } from './clist.mjs';
-import { fetchPlatform, fetchRatingHistory, fetchSubmissionCode, withOutbound, SyncError } from './sync.mjs';
+import { ClistBackfill, clistErrorMessage } from './clist.mjs';
+import { fetchPlatform, fetchRatingHistory, fetchSubmissionCode, testClistKey, testLuoguCookie, withOutbound, SyncError } from './sync.mjs';
 import { describeProxy } from './proxy.mjs';
 import { gate } from './gate.mjs';
-import { PLATFORMS } from './util.mjs';
+import { PLATFORMS, nowEpoch } from './util.mjs';
 import { generateWeeklyReport, reportToText, pushWebhook, weekStartUtc8 } from './report.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -513,6 +513,32 @@ async function handleAdmin(req, res, urlPath, query, body) {
         else clistBackfill.stop();
       }
       return ok(res, out);
+    }
+    if (req.method === 'POST' && urlPath === '/api/admin/clist_test') {
+      const key = store.clistKey();
+      if (!key) return fail(res, 400, '请先配置 Clist API Key');
+      try {
+        const result = await testClistKey(key, store.proxySettings());
+        store.setClistRuntime({ last_error: null, last_error_at: null, last_success_at: nowEpoch() });
+        return ok(res, result);
+      } catch (e) {
+        const message = clistErrorMessage(e);
+        store.setClistRuntime({ last_error: message, last_error_at: nowEpoch() });
+        return fail(res, 400, message);
+      }
+    }
+    if (req.method === 'POST' && urlPath === '/api/admin/luogu_test') {
+      const cookie = store.luoguCookie();
+      if (!cookie) return fail(res, 400, '请先配置洛谷 Cookie');
+      try {
+        const result = await testLuoguCookie(cookie, store.proxyForPlatform('luogu'));
+        store.setLuoguRuntime({ last_error: null, last_error_at: null, last_success_at: nowEpoch() });
+        return ok(res, result);
+      } catch (e) {
+        const message = String(e?.message || e);
+        store.setLuoguRuntime({ last_error: message, last_error_at: nowEpoch() });
+        return fail(res, 400, message);
+      }
     }
     if (req.method === 'POST' && urlPath === '/api/admin/clist_refresh') {
       if (!store.clistKey()) return fail(res, 400, '请先配置 Clist API Key');

@@ -511,6 +511,19 @@ export async function fetchClistProblemPayload(platform, problem, apiKey, proxy)
 }
 
 
+/** 测试 Clist API Key 是否可用（走全局 gate 与代理，不写入同步轨迹） */
+export async function testClistKey(apiKey, proxy) {
+  const authValue = clistKeyValue(apiKey);
+  const params = new URLSearchParams({ limit: '1' });
+  const url = `https://clist.by/api/v4/problem/?${params.toString()}`;
+  const headers = { ...BROWSER_HEADERS, accept: 'application/json', authorization: authValue };
+  const t0 = Date.now();
+  const payload = await getJson(url, headers, { proxy, resourceLabel: 'Clist API', trace: null });
+  const count = Array.isArray(payload?.objects) ? payload.objects.length : 0;
+  return { ok: true, latency_ms: Date.now() - t0, sample_count: count };
+}
+
+
 // AtCoder
 // ---------------------------------------------------------------------------
 
@@ -765,6 +778,47 @@ function parsePayload(text) {
     throw syncError('洛谷触发访问限制或验证页面');
   }
   throw syncError('洛谷返回格式异常');
+}
+
+/**
+ * 测试洛谷登录 Cookie 是否可用：用该 Cookie 请求 record/list（未登录返回 HTTP 401/请先登录），
+ * 走全局 gate 与代理。仅取第 1 页，不写入任何本地数据。
+ */
+export async function testLuoguCookie(cookie, proxy) {
+  const c = String(cookie || '').trim();
+  if (!c) throw syncAuth('尚未配置洛谷 Cookie');
+  if (!/__client_id\s*=/.test(c) || !/_uid\s*=/.test(c)) {
+    throw syncError('洛谷 Cookie 不完整：需包含 __client_id 与 _uid（请重新提取完整登录 Cookie）');
+  }
+  const uidMatch = /(?:^|;\s*)_uid=([^;]*)/.exec(c);
+  const uidRaw = uidMatch ? uidMatch[1].trim() : '';
+  const uid = /^\d+$/.test(uidRaw) && uidRaw !== '0' ? uidRaw : '1';
+  const url = `https://www.luogu.com.cn/record/list?user=${encodeURIComponent(uid)}&page=1`;
+  const t0 = Date.now();
+  let text;
+  try {
+    text = await getText(url, luoguLentilleHeaders(c), { proxy, resourceLabel: '洛谷评测记录', trace: null, maxBytes: 4 * 1024 * 1024 });
+  } catch (err) {
+    const msg = String(err?.message || err);
+    if (/HTTP 401|请先登录/i.test(msg)) throw syncError('洛谷 Cookie 无效或已过期（HTTP 401，请重新登录洛谷后提取完整 Cookie）');
+    if (/HTTP 403|验证|captcha|限制/i.test(msg)) throw syncError('洛谷触发访问限制或验证：' + msg);
+    throw syncError('洛谷 Cookie 测试失败：' + msg);
+  }
+  let payload;
+  try {
+    payload = parsePayload(text);
+  } catch (err) {
+    const msg = String(err?.message || err);
+    if (/验证|限制/.test(msg)) throw syncError('洛谷触发访问限制或验证：' + msg);
+    throw syncError('洛谷返回格式异常：Cookie 可能无效或已过期');
+  }
+  if (payload?.status && payload.status !== 200) {
+    if (payload.status === 401) throw syncError('洛谷 Cookie 无效或已过期（请重新登录洛谷后提取完整 Cookie）');
+    throw syncError('洛谷评测记录接口返回异常（status ' + payload.status + '）');
+  }
+  const rec = payload?.data?.records;
+  if (!Array.isArray(rec?.result)) throw syncError('洛谷返回格式异常：Cookie 可能无效或已过期');
+  return { ok: true, latency_ms: Date.now() - t0, sample_count: rec.result.length };
 }
 
 async function resolveUid(input) {

@@ -1092,6 +1092,19 @@ function ScheduleTab({
   const luoguHasAuthPair = settings.luogu?.has_auth_pair !== false;
   const luoguSource = settings.luogu?.source || 'none';
 
+  const testLuoguCookie = async () => {
+    setLuoguBusy(true);
+    setLuoguFeedback(null);
+    try {
+      const r = await adminApi.testLuoguCookie();
+      setLuoguFeedback({ text: t('admin.luogu.testOk', { ms: r.latency_ms }), ok: true });
+    } catch (e) {
+      setLuoguFeedback({ text: errText(e), ok: false });
+    } finally {
+      setLuoguBusy(false);
+    }
+  };
+
   const saveLuoguCookie = async () => {
     if (!luoguCookie.trim()) return;
     setLuoguBusy(true);
@@ -1144,6 +1157,19 @@ function ScheduleTab({
       setSchemeFeedback({ text: errText(e), ok: false });
     } finally {
       setSchemeBusy(false);
+    }
+  };
+
+  const testClistKey = async () => {
+    setClistBusy(true);
+    setClistFeedback(null);
+    try {
+      const r = await adminApi.testClistKey();
+      setClistFeedback({ text: t('admin.diff.clistTestOk', { ms: r.latency_ms }), ok: true });
+    } catch (e) {
+      setClistFeedback({ text: errText(e), ok: false });
+    } finally {
+      setClistBusy(false);
     }
   };
 
@@ -1523,6 +1549,10 @@ function ScheduleTab({
               <SaveIcon size={14} trigger="parent" />
               <span>{t('admin.luogu.save')}</span>
             </Button>
+            <Button variant="outline" size="sm" loading={luoguBusy} disabled={!luoguConfigured} onClick={() => void testLuoguCookie()}>
+              <ActivityIcon size={14} trigger="parent" />
+              <span>{t('admin.luogu.test')}</span>
+            </Button>
             {luoguConfigured && luoguSource !== 'env' && (
               <Button variant="ghost" size="sm" disabled={luoguBusy} onClick={() => void clearLuoguCookie()}>
                 {t('admin.luogu.clear')}
@@ -1570,6 +1600,16 @@ function ScheduleTab({
             >
               <RefreshIcon size={14} trigger="parent" />
               <span>{clist?.running ? t('admin.diff.clistRunning') : t('admin.diff.clistRefresh')}</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              loading={clistBusy}
+              disabled={!clistConfigured}
+              onClick={() => void testClistKey()}
+            >
+              <ActivityIcon size={14} trigger="parent" />
+              <span>{t('admin.diff.clistTest')}</span>
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
