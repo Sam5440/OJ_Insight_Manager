@@ -14,6 +14,7 @@ import {
   dayDiff,
 } from './util.mjs';
 import { atcoderRatingColor } from './platforms.mjs';
+import { computeHallOfFame } from './hall.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -39,7 +40,7 @@ function maskSecret(value) {
   return s.length <= 4 ? '••••' : `••••${s.slice(-4)}`;
 }
 /** 支持保留非 AC 尝试记录的平台：可逐条还原每一次提交 */
-const ATTEMPT_PLATFORMS = new Set(['codeforces', 'atcoder', 'nowcoder', 'luogu']);
+export const ATTEMPT_PLATFORMS = new Set(['codeforces', 'atcoder', 'nowcoder', 'luogu']);
 
 /**
  * 洛谷官方 8 级难度（API difficulty 0..7）：
@@ -73,7 +74,7 @@ export const LUOGU_DIFFICULTY_SCORE = Object.freeze({
   7: 2900,
 });
 
-const LUOGU_LABEL_TO_ORDER = Object.freeze(
+export const LUOGU_LABEL_TO_ORDER = Object.freeze(
   Object.fromEntries(Object.entries(LUOGU_DIFFICULTY_LABELS).map(([k, v]) => [v, Number(k)]))
 );
 
@@ -2568,6 +2569,10 @@ export class Store {
         cells: c.cells,
       })),
     };
+  }
+
+  hallOfFame(opts = {}) {
+    return computeHallOfFame(this, opts);
   }
 
   // ---------------------------------------------------------------- 团队动态

@@ -43,6 +43,7 @@ import {
 } from '@/components/ui';
 import Sidebar, { MobileBottomNav, type Page } from './components/Sidebar';
 import MonitorBoard from './components/MonitorBoard';
+import HallOfFamePage from './components/HallOfFame';
 import UserDetailModal from './components/UserDetailModal';
 import DifficultyTrendPanel from './components/DifficultyTrendPanel';
 import Heatmap from './components/Heatmap';
@@ -122,7 +123,7 @@ type TimeState = {
   draftEnd: string;
 };
 
-const HASH_PAGES: Page[] = ['overview', 'insights', 'feed', 'monitor', 'submissions', 'compare', 'export', 'report', 'data', 'settings', 'about', ...PLATFORM_ORDER];
+const HASH_PAGES: Page[] = ['overview', 'insights', 'hall', 'feed', 'monitor', 'submissions', 'compare', 'export', 'report', 'data', 'settings', 'about', ...PLATFORM_ORDER];
 const LEGACY_HASH: Record<string, Page> = { summary: 'insights', customstats: 'insights', leaderboard: 'insights' };
 const isStandaloneHash = (hash: string) => /^#\/(admin|share\/)/.test(hash);
 
@@ -522,6 +523,8 @@ export default function App() {
             <AdminRequired />
           ) : page === 'insights' ? (
             <InsightsPage groups={groups} users={users} isAdmin={isAdmin} time={timeControls} />
+          ) : page === 'hall' ? (
+            <HallOfFamePage groups={groups} users={users} time={timeControls} />
           ) : page === 'feed' ? (
             <TeamFeedPage groups={groups} users={users} time={timeControls} />
           ) : page === 'monitor' ? (

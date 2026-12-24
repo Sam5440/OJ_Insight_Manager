@@ -29,6 +29,7 @@ import {
   SunIcon,
   Tooltip,
   TrendingUpIcon,
+  TrophyIcon,
   UserIcon,
   XIcon,
 } from '@/components/ui';
@@ -43,6 +44,7 @@ import type { GroupInfo, Platform, ThemeName, UserLite } from '@/types';
 export type Page =
   | 'overview'
   | 'insights'
+  | 'hall'
   | 'feed'
   | 'monitor'
   | 'submissions'
@@ -481,6 +483,7 @@ export default function Sidebar({
 
   const globalItems: Array<{ page: Page; label: string; icon: typeof BarChartIcon }> = [
     { page: 'insights', label: t('nav.insights'), icon: BarChartIcon },
+    { page: 'hall', label: t('nav.hall'), icon: TrophyIcon },
     { page: 'compare', label: t('nav.compare'), icon: ChartCombinedIcon },
     { page: 'feed', label: t('nav.feed'), icon: TrendingUpIcon },
     { page: 'monitor', label: t('nav.monitor'), icon: ActivityIcon },
@@ -1062,7 +1065,8 @@ export function MobileBottomNav({
   ];
 
   const matchedItem = items.find((i) => i.page === page);
-  const fallbackIcon = page === 'feed' ? TrendingUpIcon
+  const fallbackIcon = page === 'hall' ? TrophyIcon
+    : page === 'feed' ? TrendingUpIcon
     : page === 'monitor' ? ActivityIcon
       : page === 'export' ? DownloadIcon
         : page === 'data' ? DatabaseIcon

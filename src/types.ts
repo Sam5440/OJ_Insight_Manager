@@ -657,3 +657,95 @@ export interface IdleUser {
   idle_days: number | null;
   threshold_days: number;
 }
+
+export type HallCategory = 'grit' | 'burst' | 'peak' | 'precision' | 'fun';
+
+export type HallAwardId =
+  | 'grit_solved'
+  | 'grit_unsolved'
+  | 'daily_best_ac'
+  | 'daily_grinder'
+  | 'hourly_blitz'
+  | 'weekly_king'
+  | 'streak_master'
+  | 'hardest_problem'
+  | 'rating_peak'
+  | 'rating_surge'
+  | 'long_comeback'
+  | 'daily_wrong_grit'
+  | 'oneshot_streak'
+  | 'repeat_ac'
+  | 'midnight_owl'
+  | 'early_bird'
+  | 'tle_master'
+  | 'ce_slayer'
+  | 're_collector';
+
+export interface HallAwardEntry {
+  rank: number;
+  user_id: string;
+  user_name: string;
+  group_name: string;
+  value: number;
+  platform: Platform | null;
+  platforms: Platform[] | null;
+  day: string | null;
+  end_day: string | null;
+  time_label: string | null;
+  problem_id: string | null;
+  problem_name: string | null;
+  problem_url: string | null;
+  submission_url: string | null;
+  contest_name: string | null;
+  meta: {
+    total_attempts?: number;
+    total_ac_subs?: number;
+    ac_count?: number;
+    wrong_count?: number;
+    old_rating?: number | null;
+    new_rating?: number | null;
+    delta?: number | null;
+    rank?: number | null;
+    diff_label?: string;
+    is_estimated?: boolean;
+    solved?: boolean;
+  };
+}
+
+export interface HallAward {
+  id: HallAwardId;
+  category: HallCategory;
+  entries: HallAwardEntry[];
+}
+
+export interface HallMedalHighlight {
+  award_id: HallAwardId;
+  rank: number;
+  count: number;
+}
+
+export interface HallMedalRow {
+  rank: number;
+  user_id: string;
+  user_name: string;
+  group_name: string;
+  gold: number;
+  silver: number;
+  bronze: number;
+  medals: number;
+  top10: number;
+  highlights: HallMedalHighlight[];
+}
+
+export interface HallOfFameData {
+  generated_at: number;
+  start_day: string | null;
+  end_day: string | null;
+  group_id: string | null;
+  platform: Platform | null;
+  limit: number;
+  difficulty_scheme: DifficultyScheme;
+  total_awards: number;
+  medal_table: HallMedalRow[];
+  awards: HallAward[];
+}

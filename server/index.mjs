@@ -319,6 +319,19 @@ async function handlePublic(req, res, urlPath, query, body) {
       } catch (e) {
         return fail(res, 400, e.message);
       }
+    case 'GET /api/hall_of_fame':
+      try {
+        return ok(res, store.hallOfFame({
+          startDay: query.get('start') || null,
+          endDay: query.get('end') || null,
+          groupId: query.get('groupId') || null,
+          platform: query.get('platform') || null,
+          adminView,
+          limit: Number(query.get('limit')) || 10,
+        }));
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
     case 'GET /api/team_feed':
       try {
         return ok(res, store.teamFeed(Number(query.get('limit')) || 100, query.get('userId') || null, query.get('groupId') || null, adminView, query.get('start') || null, query.get('end') || null));

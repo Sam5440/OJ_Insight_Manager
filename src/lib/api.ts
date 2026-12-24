@@ -17,7 +17,7 @@ import type {
   Platform, RatingData, RecordItem, ShareInfo, ShareView, Snapshot, SummaryCards, SummaryItem, SyncResult, SyncStatus, BucketActivity,
   TeamFeedItem, ThemeName, TrendData, UpdateInfo, UserLite, WeeklyReport,
   CustomRange, PlatformCompareData, UserPlatformData, SubmissionCode, ProxySettings,
-  PublicSettings, DifficultyScheme, DifficultyTrendData, ClistStatus,
+  PublicSettings, DifficultyScheme, DifficultyTrendData, ClistStatus, HallOfFameData,
 } from '../types';
 import { groupLocalSubmissions, type SubmissionLike } from './submissions';
 import { toDay, today as todayUtc8 } from './date';
@@ -280,6 +280,18 @@ export const api = isTauri
         return { period: period, label: cards.label, curLabel: cards.curLabel, prevLabel: cards.prevLabel, ranges: cards.ranges, generated_at: cards.generatedAt, rows };
       },
       teamFeed: async (limit = 100, _userId: string | null = null, _groupId: string | null = null, startDay: string | null = null, endDay: string | null = null): Promise<TeamFeedItem[]> => (await api.summary(limit, startDay, endDay)) as TeamFeedItem[],
+      hallOfFame: async (options: { start?: string | null; end?: string | null; groupId?: string | null; platform?: Platform | null; limit?: number } = {}): Promise<HallOfFameData> => ({
+        generated_at: Math.floor(Date.now() / 1000),
+        start_day: options.start || null,
+        end_day: options.end || null,
+        group_id: options.groupId || null,
+        platform: options.platform || null,
+        limit: options.limit || 10,
+        difficulty_scheme: 'native',
+        total_awards: 0,
+        medal_table: [],
+        awards: [],
+      }),
       ratings: async (): Promise<RatingData> => ({ userId: 'local', latest: {}, rows: [] }),
       customRanges: async (): Promise<CustomRange[]> => [],
       userPlatforms: async (userId: string, platforms: Platform[], start: string | null, end: string | null, options: { limit?: number; offset?: number; problemKey?: string; q?: string; grouped?: boolean; acceptedOnly?: boolean } = {}): Promise<UserPlatformData> => {
@@ -416,6 +428,19 @@ export const api = isTauri
         req<LeaderboardData>('GET', `/api/leaderboard?${new URLSearchParams({ period, ...(groupId ? { groupId } : {}), ...(mode !== 'period' ? { mode } : {}), ...(options.anchor ? { anchor: options.anchor } : {}), ...(options.startDay ? { start: options.startDay } : {}), ...(options.endDay ? { end: options.endDay } : {}) })}`),
       teamFeed: (limit = 100, userId: string | null = null, groupId: string | null = null, startDay: string | null = null, endDay: string | null = null) =>
         req<TeamFeedItem[]>('GET', `/api/team_feed?${new URLSearchParams({ limit: String(limit), ...(userId ? { userId } : {}), ...(groupId ? { groupId } : {}), ...(startDay ? { start: startDay } : {}), ...(endDay ? { end: endDay } : {}) })}`),
+      hallOfFame: (
+        options: { start?: string | null; end?: string | null; groupId?: string | null; platform?: Platform | null; limit?: number } = {},
+        signal?: AbortSignal,
+      ) => {
+        const params = new URLSearchParams();
+        if (options.start) params.set('start', options.start);
+        if (options.end) params.set('end', options.end);
+        if (options.groupId) params.set('groupId', options.groupId);
+        if (options.platform) params.set('platform', options.platform);
+        if (options.limit != null) params.set('limit', String(options.limit));
+        const qs = params.toString();
+        return req<HallOfFameData>('GET', `/api/hall_of_fame${qs ? `?${qs}` : ''}`, undefined, signal);
+      },
       ratings: (userId: string) => req<RatingData>('GET', `/api/ratings?${new URLSearchParams({ userId })}`),
       share: (token: string) => req<ShareView>('GET', `/api/share/${encodeURIComponent(token)}`),
       openExternal: (url: string) => {
