@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
   ActivityIcon,
   CalendarDaysIcon,
+  ChevronRightIcon,
   EmptyState,
   FlameIcon,
   LayersIcon,
@@ -244,6 +245,9 @@ export function PlatformSummaryList({
               {t('dash.cachedRecords', { n: formatNumber(row.cached_records) })}
               {row.status ? ` · ${row.status}` : ''}
             </span>
+            {interactive && (
+              <ChevronRightIcon size={14} trigger="none" className="shrink-0 text-subtle transition-colors group-hover:text-foreground" />
+            )}
           </>
         );
         return interactive ? (
@@ -251,7 +255,7 @@ export function PlatformSummaryList({
             key={row.platform}
             type="button"
             onClick={() => onSelect?.(row.platform)}
-            className="flex min-h-11 w-full items-center gap-3 rounded-[var(--radius-sm)] px-2 py-2 whitespace-normal hover:bg-secondary/60 transition-colors cursor-pointer"
+            className="group flex min-h-11 w-full items-center gap-3 rounded-[var(--radius-sm)] px-2 py-2 whitespace-normal hover:bg-secondary/60 transition-colors cursor-pointer"
           >
             {inner}
           </button>

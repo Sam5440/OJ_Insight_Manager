@@ -3,11 +3,13 @@ import {
   ActivityIcon,
   BarChartIcon,
   ChartCombinedIcon,
+  ChevronRightIcon,
   DashboardIcon,
   DatabaseIcon,
   DownloadIcon,
   FileTextIcon,
   HelpIcon,
+  LayersIcon,
   LockIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
@@ -15,7 +17,7 @@ import {
   SettingsIcon,
   ShieldCheckIcon,
   TrendingUpIcon,
-  UsersIcon,
+  UserIcon,
   XIcon,
   Select,
   Tooltip,
@@ -102,6 +104,11 @@ export default function Sidebar({
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem(COLLAPSE_KEY) === '1'; } catch { return false; }
   });
+  const [platformsOpen, setPlatformsOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (PLATFORM_ORDER.includes(page as Platform)) setPlatformsOpen(true);
+  }, [page]);
 
   const toggleCollapse = () => {
     setCollapsed((prev) => {
@@ -202,8 +209,8 @@ export default function Sidebar({
           collapsed && 'lg:justify-center lg:px-0',
         )}
       >
-        <Icon size={16} trigger="parent" className={active ? 'text-foreground' : 'text-muted-foreground'} />
-        <span className={cn('truncate transition-opacity duration-[var(--dur-fast)]', collapsed && 'lg:sr-only')}>
+        <Icon size={16} trigger="parent" className={cn('shrink-0', active ? 'text-foreground' : 'text-muted-foreground')} />
+        <span className={cn('truncate leading-none transition-opacity duration-[var(--dur-fast)]', collapsed && 'lg:sr-only')}>
           {item.label}
         </span>
       </button>
@@ -281,85 +288,127 @@ export default function Sidebar({
           </button>
         </div>
 
-        {/* Scrollable Navigation */}
-        <nav className="flex flex-1 flex-col gap-1 overflow-y-auto p-3" aria-label={t('nav.section.global')}>
-          <div className={cn('px-3 pb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-subtle', collapsed && 'lg:h-5 lg:px-0 lg:text-transparent lg:select-none')}>
-            {t('nav.section.global')}
-          </div>
-          {globalItems.map(renderNavBtn)}
+        {/* Scrollable Navigation (centered vertically via my-auto without clipping overflow) */}
+        <nav className="flex flex-1 flex-col overflow-y-auto p-3" aria-label={t('nav.section.global')}>
+          <div className="my-auto flex w-full flex-col gap-1">
+            <div className={cn('flex h-7 items-center gap-1.5 px-3 text-[0.6875rem] font-semibold uppercase tracking-wider text-subtle', collapsed && 'lg:justify-center lg:px-0')}>
+              <LayersIcon size={13} trigger="none" className="shrink-0" />
+              <span className={cn('truncate leading-none', collapsed && 'lg:sr-only')}>{t('nav.section.global')}</span>
+            </div>
+            {globalItems.map(renderNavBtn)}
 
-          <div className="my-2 border-t border-border-soft" />
+            <div className="my-2 border-t border-border-soft" />
 
-          <div className={cn('px-3 pt-1 pb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-subtle', collapsed && 'lg:h-5 lg:px-0 lg:text-transparent lg:select-none')}>
-            {t('nav.section.personal')}
-          </div>
+            <div className={cn('flex h-7 items-center gap-1.5 px-3 text-[0.6875rem] font-semibold uppercase tracking-wider text-subtle', collapsed && 'lg:justify-center lg:px-0')}>
+              <UserIcon size={13} trigger="none" className="shrink-0" />
+              <span className={cn('truncate leading-none', collapsed && 'lg:sr-only')}>{t('nav.section.personal')}</span>
+            </div>
 
-          {/* Member switcher inside Personal Data section */}
-          <div className={cn('mb-2 px-1', collapsed && 'lg:hidden')}>
-            <div className="mb-1.5 flex items-center gap-1.5 px-2 text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
-              <UsersIcon size={12} trigger="none" />
-              <span>{t('nav.currentUser')}</span>
+            {/* Member switcher inside Personal Data section (compact, no label text) */}
+            <div className={cn('my-1 flex items-center gap-1.5 px-1', collapsed && 'lg:hidden')}>
+              <div className="min-w-0 flex-1">
+                <Select
+                  ariaLabel={t('nav.currentUser')}
+                  value={currentUserId}
+                  onValueChange={pick}
+                  options={userOptions}
+                  placeholder={t('nav.selectUser')}
+                  size="sm"
+                />
+              </div>
               {currentUser?.pinned && (
-                <PinIcon size={11} className="text-[var(--ok)]" trigger="none" />
+                <PinIcon size={12} className="shrink-0 text-[var(--ok)]" trigger="none" />
               )}
               {currentUser?.adminOnly && (
-                <LockIcon size={12} className="ml-auto text-[var(--warn)]" trigger="none" />
+                <LockIcon size={12} className="shrink-0 text-[var(--warn)]" trigger="none" />
               )}
             </div>
-            <Select
-              ariaLabel={t('nav.currentUser')}
-              value={currentUserId}
-              onValueChange={pick}
-              options={userOptions}
-              placeholder={t('nav.selectUser')}
-              size="sm"
-            />
-          </div>
 
-          {personalItems.map(renderNavBtn)}
+            {personalItems.map(renderNavBtn)}
 
-          <div className={cn('px-3 pt-3 pb-1 text-[0.6875rem] font-medium uppercase tracking-wider text-subtle/80', collapsed && 'lg:h-6 lg:px-0 lg:text-transparent lg:select-none')}>
-            {t('nav.section.platforms')}
-          </div>
-          {PLATFORM_ORDER.map((p) => {
-            const active = page === p;
-            const label = getPlatformName(p, locale);
-            const btn = (
-              <button
-                key={p}
-                type="button"
-                aria-current={active ? 'page' : undefined}
-                onClick={() => go(p)}
-                className={cn(
-                  'flex h-9 w-full items-center gap-3 rounded-[var(--radius-sm)] px-3 text-sm font-medium transition-colors duration-[var(--dur-fast)] cursor-pointer',
-                  active
-                    ? 'bg-secondary text-foreground shadow-[var(--shadow-xs)]'
-                    : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
-                  collapsed && 'lg:justify-center lg:px-0',
-                )}
-              >
-                <PlatformDot platform={p} />
-                <span className={cn('truncate', collapsed && 'lg:sr-only')}>{label}</span>
-              </button>
-            );
-            return collapsed ? (
-              <Tooltip key={p} content={label} side="right">{btn}</Tooltip>
-            ) : btn;
-          })}
+            {/* Collapsible secondary directory: Platforms */}
+            {(() => {
+              const platformActive = PLATFORM_ORDER.includes(page as Platform);
+              const trigger = (
+                <button
+                  type="button"
+                  aria-expanded={platformsOpen}
+                  onClick={() => setPlatformsOpen((v) => !v)}
+                  className={cn(
+                    'flex h-9 w-full items-center gap-3 rounded-[var(--radius-sm)] px-3 text-sm font-medium transition-colors duration-[var(--dur-fast)] cursor-pointer',
+                    platformActive && !platformsOpen
+                      ? 'bg-secondary text-foreground shadow-[var(--shadow-xs)]'
+                      : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
+                    collapsed && 'lg:justify-center lg:px-0',
+                  )}
+                >
+                  <DatabaseIcon size={16} trigger="none" className={cn('shrink-0', platformActive ? 'text-foreground' : 'text-muted-foreground')} />
+                  <span className={cn('min-w-0 flex-1 truncate text-left leading-none', collapsed && 'lg:sr-only')}>
+                    {t('nav.section.platforms')}
+                  </span>
+                  <ChevronRightIcon
+                    size={14}
+                    trigger="none"
+                    className={cn(
+                      'shrink-0 text-subtle transition-transform duration-[var(--dur-fast)] ease-[var(--ease-out)]',
+                      platformsOpen && 'rotate-90 text-foreground',
+                      collapsed && 'lg:hidden',
+                    )}
+                  />
+                </button>
+              );
+              return collapsed ? (
+                <Tooltip content={t('nav.section.platforms')} side="right">{trigger}</Tooltip>
+              ) : trigger;
+            })()}
 
-          <div className={cn('px-3 pt-4 pb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-subtle', collapsed && 'lg:h-8 lg:px-0 lg:text-transparent lg:select-none')}>
-            {t('nav.section.public')}
-          </div>
-          {renderNavBtn({ page: 'about', label: t('nav.about'), icon: HelpIcon })}
-
-          {isAdmin && (
-            <>
-              <div className={cn('px-3 pt-4 pb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-subtle', collapsed && 'lg:h-8 lg:px-0 lg:text-transparent lg:select-none')}>
-                {t('nav.section.admin')}
+            {platformsOpen && (
+              <div className={cn('flex flex-col gap-0.5', !collapsed && 'ml-4 border-l border-border-soft pl-2')}>
+                {PLATFORM_ORDER.map((p) => {
+                  const active = page === p;
+                  const label = getPlatformName(p, locale);
+                  const btn = (
+                    <button
+                      key={p}
+                      type="button"
+                      aria-current={active ? 'page' : undefined}
+                      onClick={() => go(p)}
+                      className={cn(
+                        'flex h-8 w-full items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 text-xs font-medium transition-colors duration-[var(--dur-fast)] cursor-pointer',
+                        active
+                          ? 'bg-secondary text-foreground shadow-[var(--shadow-xs)]'
+                          : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
+                        collapsed && 'lg:h-9 lg:justify-center lg:px-0',
+                      )}
+                    >
+                      <PlatformDot platform={p} />
+                      <span className={cn('truncate leading-none', collapsed && 'lg:sr-only')}>{label}</span>
+                    </button>
+                  );
+                  return collapsed ? (
+                    <Tooltip key={p} content={label} side="right">{btn}</Tooltip>
+                  ) : btn;
+                })}
               </div>
-              {adminItems.map(renderNavBtn)}
-            </>
-          )}
+            )}
+
+            <div className="my-2 border-t border-border-soft" />
+
+            <div className={cn('flex h-7 items-center px-3 text-[0.6875rem] font-semibold uppercase tracking-wider text-subtle', collapsed && 'lg:h-4 lg:px-0 lg:text-transparent lg:select-none')}>
+              <span className="truncate leading-none">{t('nav.section.public')}</span>
+            </div>
+            {renderNavBtn({ page: 'about', label: t('nav.about'), icon: HelpIcon })}
+
+            {isAdmin && (
+              <>
+                <div className="my-2 border-t border-border-soft" />
+                <div className={cn('flex h-7 items-center px-3 text-[0.6875rem] font-semibold uppercase tracking-wider text-subtle', collapsed && 'lg:h-4 lg:px-0 lg:text-transparent lg:select-none')}>
+                  <span className="truncate leading-none">{t('nav.section.admin')}</span>
+                </div>
+                {adminItems.map(renderNavBtn)}
+              </>
+            )}
+          </div>
         </nav>
 
         {/* Pinned Footer */}

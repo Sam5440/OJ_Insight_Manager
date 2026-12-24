@@ -1191,7 +1191,7 @@ function DashboardPage({
       </Card>
 
       <Card>
-        <CardHeader><CardTitleGroup eyebrow="PLATFORMS" title={t('dash.platforms')} /></CardHeader>
+        <CardHeader><CardTitleGroup eyebrow="PLATFORMS" title={t('dash.platforms')} description={t('dash.platformsHint')} /></CardHeader>
         <PlatformSummaryList rows={snapshot.platforms} onSelect={onPlatform} />
       </Card>
 
