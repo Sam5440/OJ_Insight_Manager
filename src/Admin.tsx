@@ -1000,7 +1000,7 @@ function ScheduleTab({
   const confirm = useConfirm();
   const [form, setForm] = useState<ScheduleSettings>(settings.schedule);
   const [defaultPeriod, setDefaultPeriod] = useState<CardPeriod>(settings.summary?.defaultPeriod || 'week');
-  const [maxRangeDays, setMaxRangeDays] = useState<number>(settings.query?.maxRangeDays || 1800);
+  const [maxRangeDays, setMaxRangeDays] = useState<number>(settings.query?.maxRangeDays ?? 0);
   const [difficultyScheme, setDifficultyScheme] = useState<DifficultyScheme>(settings.difficulty?.scheme || 'clist');
   const [schemeBusy, setSchemeBusy] = useState(false);
   const [schemeFeedback, setSchemeFeedback] = useState<{ text: string; ok: boolean } | null>(null);
@@ -1395,10 +1395,11 @@ function ScheduleTab({
         <Field label={t('admin.schedule.maxRangeDays')} hint={t('admin.schedule.maxRangeDaysHint')}>
           <Input
             type="number"
-            min={1}
+            min={0}
             max={36500}
             value={maxRangeDays}
-            onChange={(e) => setMaxRangeDays(Math.min(36500, Math.max(1, Math.floor(Number(e.target.value) || 1))))}
+            placeholder="0"
+            onChange={(e) => setMaxRangeDays(Math.min(36500, Math.max(0, Math.floor(Number(e.target.value) || 0))))}
             className="font-mono"
           />
         </Field>

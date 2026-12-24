@@ -26,8 +26,9 @@ export const DEFAULT_PROXY_SETTINGS = { ...DEFAULT_PROXY, by_platform: {} };
 export const THEMES = ['light', 'dark'];
 export const DIFFICULTY_SCHEMES = ['native', 'clist'];
 export const DEFAULT_DIFFICULTY = { scheme: 'clist' };
-export const DEFAULT_QUERY = { maxRangeDays: 1800 };
+export const DEFAULT_QUERY = { maxRangeDays: 0 }; // 0 = 无限制
 export const MAX_RANGE_DAYS_LIMIT = 36500;
+const TOTAL_RANGE_START_DAY = '2000-01-01'; // 前端「总计」周期用于全量查询的起始日期
 const CLIST_PLATFORMS = new Set(['codeforces', 'atcoder', 'nowcoder']);
 const CLIST_UNRESOLVED_TTL_SECONDS = 7 * 86400;
 export const MAX_BACKUPS = 20;
@@ -162,9 +163,12 @@ export class Store {
     if (!d.settings.difficulty || !DIFFICULTY_SCHEMES.includes(d.settings.difficulty.scheme)) {
       d.settings.difficulty = { ...DEFAULT_DIFFICULTY };
     }
-    const maxRangeDays = Number(d.settings.query?.maxRangeDays);
-    d.settings.query = Number.isInteger(maxRangeDays) && maxRangeDays >= 1 && maxRangeDays <= MAX_RANGE_DAYS_LIMIT
-      ? { maxRangeDays }
+    const q = d.settings.query;
+    const maxRangeDays = Number(q?.maxRangeDays);
+    // 兼容上一版默认值 1800：未显式设置过时迁移为无限制（0）
+    const legacyDefault = maxRangeDays === 1800 && q?.explicit !== true;
+    d.settings.query = Number.isInteger(maxRangeDays) && maxRangeDays >= 0 && maxRangeDays <= MAX_RANGE_DAYS_LIMIT && !legacyDefault
+      ? { maxRangeDays, ...(q?.explicit === true ? { explicit: true } : {}) }
       : { ...DEFAULT_QUERY };
     if (!d.settings.clist || typeof d.settings.clist !== 'object') {
       d.settings.clist = { api_key: '', last_error: null, last_error_at: null, last_success_at: null };
@@ -1532,7 +1536,7 @@ export class Store {
   querySettings() {
     const days = Number(this.data.settings.query?.maxRangeDays);
     return {
-      maxRangeDays: Number.isInteger(days) && days >= 1 && days <= MAX_RANGE_DAYS_LIMIT
+      maxRangeDays: Number.isInteger(days) && days >= 0 && days <= MAX_RANGE_DAYS_LIMIT
         ? days
         : DEFAULT_QUERY.maxRangeDays,
     };
@@ -1540,10 +1544,10 @@ export class Store {
 
   setQuerySettings(input) {
     const days = Number(input?.maxRangeDays);
-    if (!Number.isInteger(days) || days < 1 || days > MAX_RANGE_DAYS_LIMIT) {
-      throw new Error('查询范围上限必须是 1–' + MAX_RANGE_DAYS_LIMIT + ' 之间的整数');
+    if (!Number.isInteger(days) || days < 0 || days > MAX_RANGE_DAYS_LIMIT) {
+      throw new Error('查询范围上限必须是 0–' + MAX_RANGE_DAYS_LIMIT + ' 之间的整数（0 表示无限制）');
     }
-    this.data.settings.query = { maxRangeDays: days };
+    this.data.settings.query = { maxRangeDays: days, explicit: true };
     this.persist();
     return this.querySettings();
   }
@@ -1979,6 +1983,14 @@ export class Store {
     return { rating: value, contest_name: row.contest_name || '', epoch_second: row.epoch_second || null, tone };
   }
 
+  /** 日序列跨度：0 = 无限制；「总计」全量区间不受上限截断 */
+  _rangeSpanDays(startDay, endDay) {
+    const span = Math.max(0, Math.floor((dayStartEpoch(endDay) - dayStartEpoch(startDay)) / 86400) + 1);
+    const limit = this.querySettings().maxRangeDays;
+    if (limit <= 0 || String(startDay) === TOTAL_RANGE_START_DAY) return span;
+    return Math.min(limit, span);
+  }
+
   _dailySubmissionPoints(rows, startDay, endDay, userId) {
     const map = new Map();
     for (const row of rows) {
@@ -1988,7 +2000,7 @@ export class Store {
     if (startDay && endDay) {
       const start = dayStartEpoch(startDay);
       const end = dayStartEpoch(endDay);
-      const span = Math.max(0, Math.min(this.querySettings().maxRangeDays, Math.floor((end - start) / 86400) + 1));
+      const span = this._rangeSpanDays(startDay, endDay);
       const points = [];
       for (let i = 0; i < span; i++) {
         const day = dayUtc8(start + i * 86400);
@@ -2010,7 +2022,7 @@ export class Store {
     if (startDay && endDay) {
       const start = dayStartEpoch(startDay);
       const end = dayStartEpoch(endDay);
-      const span = Math.max(0, Math.min(this.querySettings().maxRangeDays, Math.floor((end - start) / 86400) + 1));
+      const span = this._rangeSpanDays(startDay, endDay);
       const points = [];
       for (let i = 0; i < span; i++) {
         const day = dayUtc8(start + i * 86400);
@@ -2047,8 +2059,12 @@ export class Store {
     if (endDay != null && !valid(String(endDay))) throw new Error('结束日期格式错误');
     if (startDay != null && endDay != null) {
       if (startDay > endDay) throw new Error('开始日期不能晚于结束日期');
-      const span = Math.floor((Date.parse(String(endDay) + 'T00:00:00Z') - Date.parse(String(startDay) + 'T00:00:00Z')) / 86400000) + 1;
-      if (span > limitDays) throw new Error('查询范围不能超过 ' + limitDays + ' 天');
+      // 「总计」区间直接拉取全部数据，不受自定义上限约束
+      if (String(startDay) === TOTAL_RANGE_START_DAY) return;
+      if (limitDays > 0) {
+        const span = Math.floor((Date.parse(String(endDay) + 'T00:00:00Z') - Date.parse(String(startDay) + 'T00:00:00Z')) / 86400000) + 1;
+        if (span > limitDays) throw new Error('查询范围不能超过 ' + limitDays + ' 天');
+      }
     }
   }
 
