@@ -1367,6 +1367,53 @@ function ScheduleTab({
           {luoguConfigured && !luoguHasAuthPair && (
             <InlineNotice tone="warning">{t('admin.luogu.partialNotice')}</InlineNotice>
           )}
+          <div className="flex flex-col gap-2 rounded-[var(--radius-sm)] border border-border-soft bg-surface/60 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-foreground">{t('admin.luogu.scriptTitle')}</div>
+                <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{t('admin.luogu.scriptDesc')}</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href="/luogu-cookie-helper.user.js"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] bg-primary px-3 text-xs font-medium text-primary-foreground shadow-[var(--shadow-xs)] transition-opacity hover:opacity-90"
+              >
+                <FileTextIcon size={14} />
+                <span>{t('admin.luogu.scriptInstall')}</span>
+              </a>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const url = `${window.location.origin}/luogu-cookie-helper.user.js`;
+                  void (async () => {
+                    try {
+                      await navigator.clipboard.writeText(url);
+                      showToast(t('admin.luogu.scriptUrlCopied'), { tone: 'success' });
+                    } catch {
+                      window.prompt(t('admin.luogu.scriptCopyUrl'), url);
+                    }
+                  })();
+                }}
+              >
+                <CopyIcon size={14} trigger="parent" />
+                <span>{t('admin.luogu.scriptCopyUrl')}</span>
+              </Button>
+              <a
+                href="https://www.luogu.com.cn/"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] border border-border bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+              >
+                <Link2Icon size={14} />
+                <span>{t('admin.luogu.scriptOpenLuogu')}</span>
+              </a>
+            </div>
+            <p className="text-[0.6875rem] leading-relaxed text-subtle">{t('admin.luogu.scriptSteps')}</p>
+          </div>
           <Field label={t('admin.luogu.cookie')} hint={t('admin.luogu.help')}>
             <PasswordInput
               value={luoguCookie}

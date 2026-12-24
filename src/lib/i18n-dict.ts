@@ -625,6 +625,13 @@ export const zhCN = {
   'admin.luogu.clearConfirmTitle': '清除已保存的洛谷 Cookie？',
   'admin.luogu.clearConfirmDesc': '清除后，后续洛谷自动同步会回退为 dailyCounts 汇总模式（已抓取的逐条记录不会被删除）。',
   'admin.luogu.partialNotice': '当前 Cookie 未同时包含 __client_id 与 _uid，服务端直连 record/list 可能会返回 401，请粘贴完整请求头 Cookie。',
+  'admin.luogu.scriptTitle': '油猴快速提取脚本',
+  'admin.luogu.scriptDesc': '安装后会在洛谷页面右下角显示「OJ Cookie」按钮，一键提取含 __client_id / _uid（HttpOnly）在内的 Cookie 并直接复制。脚本纯本地运行，不上传任何数据。',
+  'admin.luogu.scriptInstall': '安装油猴脚本',
+  'admin.luogu.scriptCopyUrl': '复制脚本地址',
+  'admin.luogu.scriptUrlCopied': '脚本安装地址已复制',
+  'admin.luogu.scriptOpenLuogu': '打开洛谷',
+  'admin.luogu.scriptSteps': '步骤：1. 点击「安装油猴脚本」确认安装（需支持 GM_cookie 的 Tampermonkey v5+/Beta 或 ScriptCat） → 2. 打开洛谷任意已登录页面，点击右下角「OJ Cookie」复制 → 3. 粘贴到下方输入框并保存。',
 } as const;
 
 export type I18nKey = keyof typeof zhCN;
@@ -1254,6 +1261,13 @@ export const enUS: Record<I18nKey, string> = {
   'admin.luogu.clearConfirmTitle': 'Clear the saved Luogu cookie?',
   'admin.luogu.clearConfirmDesc': 'Future Luogu syncs will fall back to dailyCounts summaries (existing records will not be deleted).',
   'admin.luogu.partialNotice': 'The cookie does not contain both __client_id and _uid; server-side requests to record/list may return 401.',
+  'admin.luogu.scriptTitle': 'Tampermonkey Cookie Helper',
+  'admin.luogu.scriptDesc': 'Adds an "OJ Cookie" button on Luogu pages to extract cookies including HttpOnly __client_id / _uid for quick copying. Runs strictly locally with no uploads.',
+  'admin.luogu.scriptInstall': 'Install userscript',
+  'admin.luogu.scriptCopyUrl': 'Copy script URL',
+  'admin.luogu.scriptUrlCopied': 'Userscript URL copied',
+  'admin.luogu.scriptOpenLuogu': 'Open Luogu',
+  'admin.luogu.scriptSteps': 'Steps: 1. Click "Install userscript" (requires Tampermonkey v5+/Beta or ScriptCat with GM_cookie) → 2. Open any logged-in Luogu page, click "OJ Cookie" and copy → 3. Paste below and save.',
 };
 
 export const DICTS: Record<Locale, Record<I18nKey, string>> = {

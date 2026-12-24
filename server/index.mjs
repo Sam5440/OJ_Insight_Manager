@@ -615,8 +615,9 @@ function serveStatic(req, res, urlPath) {
   }
   fs.stat(filePath, (err, stat) => {
     const isHtml = filePath.endsWith('.html');
-    // index.html 不缓存（保证发新版后立即生效）；带 hash 的静态资源可长缓存
-    const cacheControl = isHtml ? 'no-cache' : 'public, max-age=31536000, immutable';
+    const isUserScript = filePath.endsWith('.user.js');
+    // index.html 与油猴脚本不长缓存（保证发新版后立即生效）；带 hash 的静态资源可长缓存
+    const cacheControl = (isHtml || isUserScript) ? 'no-cache' : 'public, max-age=31536000, immutable';
     if (!err && stat.isFile()) {
       res.writeHead(200, { 'content-type': MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream', 'cache-control': cacheControl });
       fs.createReadStream(filePath).pipe(res);
