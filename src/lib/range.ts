@@ -1,4 +1,4 @@
-import { currentYear, today } from './date';
+import { today } from './date';
 import { translate, type Locale } from './i18n';
 import type { CardPeriod } from '../types';
 
@@ -126,7 +126,7 @@ export function insightPresets(locale: Locale = 'zh-CN'): Array<InsightRange & {
     { key: 'semester-prev', label: translate(locale, 'range.preset.semesterPrev'), hint: `${sem - 1} · ${prev.start} ~ ${prev.end}`, ...prev },
     { key: 'last30', label: translate(locale, 'range.preset.last30'), hint: `${rolling(30).start} ~ ${today()}`, ...rolling(30) },
     { key: 'last90', label: translate(locale, 'range.preset.last90'), hint: `${rolling(90).start} ~ ${today()}`, ...rolling(90) },
-    { key: 'last-year', label: translate(locale, 'range.preset.lastYear'), hint: `${currentYear() - 1}`, ...yearSpan(currentYear() - 1) },
+    { key: 'last365', label: translate(locale, 'range.preset.last365'), hint: `${rolling(365).start} ~ ${today()}`, ...rolling(365) },
   ];
 }
 

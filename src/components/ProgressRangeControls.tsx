@@ -89,10 +89,6 @@ function computeSpanProgress(filter: TimeFilter): {
     const sy = semesterYear(start);
     fullStart = `${sy}-09-01`;
     fullEnd = `${sy + 1}-01-31`;
-  } else if (rangeSel.key === 'last-year') {
-    const y = Number(start.slice(0, 4));
-    fullStart = `${y}-01-01`;
-    fullEnd = `${y}-12-31`;
   }
 
   const total = Math.max(1, Math.round(customDays(fullStart, fullEnd)));
