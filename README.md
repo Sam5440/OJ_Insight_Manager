@@ -234,6 +234,7 @@ npm run server     # 只启动 Web 服务（复用已有 dist/，配合 npm run 
 - 管理后台：访问 `http://localhost:36315/#/admin`（默认 `admin / qwe123`，登录后可修改密码），可管理用户组、用户平台绑定、手动/自动同步与清空数据。
 - 自动同步计划默认每天 00:00 起、每 4 小时执行一次（含 00:00），同一时刻多个用户按顺序错开 10 分钟；均可在后台「同步计划」中自定义。
 - 开发模式：`npm run dev` 启动 Vite（端口 1420），并在 `vite.config.ts` 里把 `/api` 代理到后端 36315。
+- 服务器 / 无桌面环境部署：使用 `npm install --include=dev --include=optional && npm run build && npm run server`（或 Windows 双击 `start.bat`）。不要只把 `dist/` 部署到静态服务器——前端依赖同一 Node 服务提供的 `/api`，需确保 36315 端口可访问并已放行防火墙；`npm run web` 仅适合有桌面的环境，无桌面时会跳过自动打开浏览器。
 - 桌面 Tauri 模式不受影响；检测到 Tauri 环境时前端仍然走 `invoke`（管理员后台与多用户功能仅 Web 模式提供）。
 
 开发模式数据位置：

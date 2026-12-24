@@ -24,7 +24,7 @@ const flag = (name, fallback) => {
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 };
 const PORT = Number(flag('--port', process.env.PORT || '36315'));
-const HOST = flag('--host', process.env.HOST || '0.0.0.0');
+const HOST = flag('--host', process.env.HOST || '');
 const STATIC_DIR = path.resolve(ROOT, flag('--static', 'dist'));
 const OPEN_BROWSER = args.includes('--open') || process.env.OJ_OPEN === '1';
 
@@ -710,30 +710,66 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
+function openBrowser(target) {
+  if (process.platform !== 'win32' && process.platform !== 'darwin' &&
+      !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+    return; // 无桌面环境（部署服务器）直接跳过，避免 xdg-open 不存在导致服务异常
+  }
+  let command;
+  let args;
+  if (process.platform === 'win32') {
+    command = 'cmd';
+    args = ['/c', 'start', '', target];
+  } else if (process.platform === 'darwin') {
+    command = 'open';
+    args = [target];
+  } else {
+    command = 'xdg-open';
+    args = [target];
+  }
+  try {
+    const child = spawn(command, args, { detached: true, stdio: 'ignore' });
+    child.on('error', () => { /* 忽略无法打开浏览器的情况 */ });
+    child.unref();
+  } catch {
+    /* 浏览器打开失败不应影响 Web 服务 */
+  }
+}
+
+const onListening = () => {
   const staticDir = fs.existsSync(path.join(STATIC_DIR, 'index.html')) ? STATIC_DIR : null;
+  const address = server.address();
+  const bindHost = HOST || (address && typeof address === 'object' ? address.address : '0.0.0.0');
+  const shownHost = bindHost === '::' ? '[::]（IPv4/IPv6 双栈）' : bindHost;
   const target = `http://localhost:${PORT}`;
   const lanTargets = Object.values(os.networkInterfaces())
     .flat()
     .filter((iface) => iface && iface.family === 'IPv4' && !iface.internal)
     .map((iface) => `http://${iface.address}:${PORT}`);
   console.log('OJ Insight Web 服务已启动：');
-  console.log(`  URL        ${target}（监听 ${HOST}:${PORT}）`);
+  console.log(`  URL        ${target}（监听 ${shownHost}:${PORT}）`);
   if (lanTargets.length) console.log(`  局域网     ${lanTargets.join(' | ')}`);
   console.log(`  管理后台   ${target}/#/admin（默认账号 admin / qwe123）`);
   console.log(`  静态目录   ${staticDir || STATIC_DIR + '（尚未构建，请运行 npm run build）'}`);
   console.log(`  数据目录   ${store.dataDir}`);
   const s = store.scheduleSettings();
   console.log(`  自动同步   ${s.enabled ? `每天 ${String(s.startHour).padStart(2, '0')}:00 起、每 ${s.intervalHours} 小时、用户间隔 ${s.userStaggerMinutes} 分钟` : '已停用'}`);
-  if (OPEN_BROWSER) {
-    if (process.platform === 'win32') {
-      spawn('cmd', ['/c', 'start', target], { detached: true, stdio: 'ignore' });
-    } else {
-      const cmd = process.platform === 'darwin' ? 'open' : 'xdg-open';
-      spawn(cmd, [target], { detached: true, stdio: 'ignore' });
-    }
+  if (OPEN_BROWSER) openBrowser(target);
+};
+
+server.on('error', (error) => {
+  if (error?.code === 'EADDRINUSE') {
+    console.error(`[ERROR] 端口 ${PORT} 已被占用：请关闭占用该端口的程序，或通过 --port / PORT 指定其他端口。`);
+  } else if (error?.code === 'EACCES') {
+    console.error(`[ERROR] 无权监听端口 ${PORT}：请更换高位端口，或以具备权限的用户运行。`);
+  } else {
+    console.error(`[ERROR] Web 服务启动失败：${error?.message || error}`);
   }
+  process.exit(1);
 });
+
+if (HOST) server.listen(PORT, HOST, onListening);
+else server.listen(PORT, onListening);
 
 process.on('SIGINT', () => {
   scheduler.stop();

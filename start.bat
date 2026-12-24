@@ -17,10 +17,14 @@ if errorlevel 1 (
     exit /b 1
 )
 
-rem ---- install dependencies if needed ----
-if not exist "node_modules\" (
-    echo [INFO] node_modules not found, running npm install ...
-    call npm install
+rem ---- install dependencies if missing or incomplete ----
+set "NEED_INSTALL=0"
+if not exist "node_modules\" set "NEED_INSTALL=1"
+if not exist "node_modules\vite\bin\vite.js" set "NEED_INSTALL=1"
+if not exist "node_modules\typescript\bin\tsc" set "NEED_INSTALL=1"
+if "%NEED_INSTALL%"=="1" (
+    echo [INFO] Dependencies missing or incomplete, running npm install ...
+    call npm install --include=dev --include=optional --no-audit --no-fund
     if errorlevel 1 (
         echo [ERROR] npm install failed.
         pause
@@ -36,9 +40,17 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
+if not exist "dist\index.html" (
+    echo [ERROR] Build output dist\index.html is missing.
+    pause
+    exit /b 1
+)
 
-rem ---- start server (opens browser automatically) ----
+rem ---- start server (opens browser only after the server is listening) ----
 echo [INFO] Starting server at http://localhost:36315 ...
-call npm run server
-
+rem Do not serve dist separately with a static server: the SPA needs same-origin /api.
+call npm run server -- --open
+if errorlevel 1 (
+    echo [ERROR] Server exited unexpectedly. Check the output above.
+)
 pause
