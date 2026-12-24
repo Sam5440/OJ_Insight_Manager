@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpIcon,
   Badge,
   Button,
   Dialog,
@@ -57,10 +58,28 @@ export default function UserDetailModal({
   const [recordError, setRecordError] = useState('');
   const [loadingRecords, setLoadingRecords] = useState(true);
   const [headerScrolled, setHeaderScrolled] = useState(false);
+  const [showBackTop, setShowBackTop] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [flashDay, setFlashDay] = useState<string | null>(null);
   const dayRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const bodyScrollRef = useRef<HTMLDivElement | null>(null);
+  const leftScrollRef = useRef<HTMLDivElement | null>(null);
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
   const flashTimer = useRef<number | null>(null);
+
+  const syncScrollState = () => {
+    const bodyTop = bodyScrollRef.current?.scrollTop ?? 0;
+    const leftTop = leftScrollRef.current?.scrollTop ?? 0;
+    const listTop = listScrollRef.current?.scrollTop ?? 0;
+    setHeaderScrolled(Math.max(bodyTop, leftTop, listTop) > 4);
+    setShowBackTop(Math.max(bodyTop, leftTop, listTop) > 160);
+  };
+
+  const scrollToTop = () => {
+    bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    leftScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    listScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   useEffect(() => {
     let alive = true;
@@ -206,11 +225,16 @@ export default function UserDetailModal({
         )}
 
         <div
-          className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:overflow-hidden"
-          onScroll={(e) => setHeaderScrolled(e.currentTarget.scrollTop > 4)}
+          ref={bodyScrollRef}
+          className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 pb-[calc(16px+var(--safe-bottom))] lg:grid lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:overflow-hidden lg:pb-4"
+          onScroll={syncScrollState}
         >
           {/* Left: Trend Chart */}
-          <div className="flex min-w-0 flex-col gap-3 rounded-[var(--radius-md)] border border-border-soft bg-surface/50 p-3 sm:p-4 lg:overflow-y-auto">
+          <div
+            ref={leftScrollRef}
+            onScroll={syncScrollState}
+            className="flex shrink-0 min-w-0 flex-col gap-3 rounded-[var(--radius-md)] border border-border-soft bg-surface/50 p-3 sm:p-4 lg:min-h-0 lg:shrink lg:overflow-y-auto"
+          >
             {data ? (
               <TrendChart
                 points={data.points}
@@ -252,7 +276,7 @@ export default function UserDetailModal({
           </div>
 
           {/* Right: Summary & Daily Submission List */}
-          <aside className="flex min-h-0 min-w-0 flex-col gap-3 lg:overflow-hidden">
+          <aside className="flex shrink-0 min-w-0 flex-col gap-3 lg:min-h-0 lg:shrink lg:overflow-hidden">
             <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-4">
               <div className="flex flex-col gap-0.5 rounded-[var(--radius-sm)] border border-border-soft bg-surface p-2">
                 <span className="text-[0.6875rem] text-subtle">{t('ud.stat.total')}</span>
@@ -290,8 +314,9 @@ export default function UserDetailModal({
             {recordError && <InlineNotice tone="error">{t('ud.recordError', { msg: recordError })}</InlineNotice>}
 
             <div
-              className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1"
-              onScroll={(e) => setHeaderScrolled(e.currentTarget.scrollTop > 4)}
+              ref={listScrollRef}
+              className="flex flex-col gap-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-1"
+              onScroll={syncScrollState}
             >
               {loadingRecords && (
                 <div className="flex flex-col gap-2">
@@ -334,6 +359,26 @@ export default function UserDetailModal({
             </div>
           </aside>
         </div>
+
+        {/* Floating Back-to-Top button (bottom-right of modal) */}
+        <button
+          type="button"
+          aria-label={t('common.backToTop')}
+          title={t('common.backToTop')}
+          onClick={scrollToTop}
+          tabIndex={showBackTop ? 0 : -1}
+          aria-hidden={!showBackTop}
+          className={cn(
+            'absolute right-4 bottom-[max(16px,var(--safe-bottom))] z-20 inline-flex h-10 w-10 items-center justify-center rounded-full',
+            'border border-border bg-card/95 text-foreground shadow-[var(--shadow-md)] backdrop-blur-md',
+            'hover:bg-secondary active:scale-95 transition-[opacity,transform,background-color] duration-[var(--dur-base)] ease-[var(--ease-out)] cursor-pointer touch-target',
+            showBackTop
+              ? 'opacity-100 translate-y-0 scale-100 pointer-events-auto'
+              : 'opacity-0 translate-y-2 scale-90 pointer-events-none',
+          )}
+        >
+          <ArrowUpIcon size={16} trigger="parent" />
+        </button>
       </DialogContent>
     </Dialog>
   );
