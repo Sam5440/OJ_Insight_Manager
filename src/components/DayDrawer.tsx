@@ -11,11 +11,13 @@ export default function DayDrawer({
   detail,
   loading,
   error,
+  aboveModal = false,
   onClose,
 }: {
   detail: DayDetail | null;
   loading: boolean;
   error?: string | null;
+  aboveModal?: boolean;
   onClose: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -37,6 +39,7 @@ export default function DayDrawer({
       eyebrow={t('dash.dayDetail.eyebrow')}
       title={shown?.day || (loading ? t('common.loading') : '—')}
       subtitle={shown ? `${shown.items.length} ${t('common.itemsUnit')}` : undefined}
+      aboveModal={aboveModal}
       onClose={onClose}
     >
       {loading && (

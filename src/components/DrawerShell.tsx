@@ -7,6 +7,7 @@ export default function DrawerShell({
   title,
   eyebrow,
   subtitle,
+  aboveModal = false,
   onClose,
   children,
   className = '',
@@ -15,6 +16,7 @@ export default function DrawerShell({
   title: string;
   eyebrow: string;
   subtitle?: string;
+  aboveModal?: boolean;
   onClose: () => void;
   children: ReactNode;
   className?: string;
@@ -26,6 +28,7 @@ export default function DrawerShell({
       eyebrow={eyebrow}
       title={title}
       subtitle={subtitle}
+      aboveModal={aboveModal}
       className={className}
     >
       {children}

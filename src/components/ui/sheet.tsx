@@ -17,6 +17,7 @@ export function Sheet({
   eyebrow,
   title,
   subtitle,
+  aboveModal = false,
   className,
   children,
 }: {
@@ -26,6 +27,7 @@ export function Sheet({
   eyebrow?: string;
   title: string;
   subtitle?: string;
+  aboveModal?: boolean;
   className?: string;
   children: ReactNode;
 }) {
@@ -35,12 +37,18 @@ export function Sheet({
       <BaseDialog.Portal>
         <BaseDialog.Backdrop
           className={cn(
-            'fixed inset-0 z-[var(--z-overlay)] bg-[var(--overlay)] backdrop-blur-[2px]',
+            'fixed inset-0 bg-[var(--overlay)] backdrop-blur-[2px]',
+            aboveModal ? 'z-[74]' : 'z-[var(--z-overlay)]',
             'transition-opacity duration-[var(--dur-base)] ease-[var(--ease-out)]',
             'data-[starting-style]:opacity-0 data-[ending-style]:opacity-0',
           )}
         />
-        <BaseDialog.Viewport className="fixed inset-0 z-[var(--z-drawer)] pointer-events-none">
+        <BaseDialog.Viewport
+          className={cn(
+            'fixed inset-0 pointer-events-none',
+            aboveModal ? 'z-[75]' : 'z-[var(--z-drawer)]',
+          )}
+        >
           <BaseDialog.Popup
             className={cn(
               'pointer-events-auto fixed flex flex-col bg-card text-card-foreground border-border shadow-[var(--shadow)] outline-none',

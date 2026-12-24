@@ -8,14 +8,20 @@ import {
   CardTitleGroup,
   CheckIcon,
   ClipboardCopyIcon,
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
   DownloadIcon,
   EmptyState,
   ExternalLinkIcon,
   Field,
   FileSpreadsheetIcon,
   GithubBrandIcon,
+  InfoIcon,
   InlineNotice,
   Input,
+  MaximizeIcon,
   MenuIcon,
   PinIcon,
   PrinterIcon,
@@ -33,6 +39,7 @@ import {
   TabsTrigger,
   TrashIcon,
   useConfirm,
+  XIcon,
 } from '@/components/ui';
 import Sidebar, { MobileBottomNav, type Page } from './components/Sidebar';
 import MonitorBoard from './components/MonitorBoard';
@@ -214,6 +221,7 @@ export default function App() {
   const [dayDetail, setDayDetail] = useState<DayDetail | null>(null);
   const [dayLoading, setDayLoading] = useState(false);
   const [dayError, setDayError] = useState<string | null>(null);
+  const [modalPlatform, setModalPlatform] = useState<Platform | null>(null);
   const [navOpen, setNavOpen] = useState(false);
   const [isAdmin, setIsAdmin] = useState(isTauri);
   const [adminChecked, setAdminChecked] = useState(isTauri);
@@ -305,7 +313,7 @@ export default function App() {
     }).catch(() => { /* ignore */ });
   }, [bootHasTimeQuery]);
 
-  useEffect(() => { setDayDetail(null); setDayError(null); }, [page, currentUserId]);
+  useEffect(() => { setDayDetail(null); setDayError(null); setModalPlatform(null); }, [page, currentUserId]);
 
   useEffect(() => {
     if (isStandaloneHash(window.location.hash)) return;
@@ -441,13 +449,14 @@ export default function App() {
     }
   };
 
-  const openDay = async (day: string) => {
+  const openDay = async (day: string, platformOverride?: Platform | null) => {
     if (!currentUserId) return;
+    const targetPlatform = platformOverride !== undefined ? platformOverride : selectedPlatform;
     setDayLoading(true);
     setDayError(null);
     setDayDetail({ day, items: [], aggregates: [] });
     try {
-      setDayDetail(await api.dayDetail(day, currentUserId, selectedPlatform));
+      setDayDetail(await api.dayDetail(day, currentUserId, targetPlatform));
     } catch (e) {
       const msg = errText(e);
       setDayError(msg);
@@ -541,8 +550,8 @@ export default function App() {
               syncing={syncing}
               syncProgress={syncProgress}
               onSync={() => (selectedPlatform ? syncOne(selectedPlatform) : syncAll())}
-              onDay={openDay}
-              onPlatform={changePage}
+              onDay={(day) => openDay(day)}
+              onPlatform={(p) => setModalPlatform(p)}
               userName={currentUser?.name || ''}
               userId={currentUserId}
             />
@@ -551,10 +560,30 @@ export default function App() {
       </div>
 
       <MobileBottomNav page={page} onChange={changePage} activeLabel={pageTitle} />
+      {modalPlatform && (
+        <PlatformDetailModal
+          platform={modalPlatform}
+          userId={currentUserId}
+          userName={currentUser?.name || ''}
+          time={timeControls}
+          metric={metric}
+          setMetric={setMetric}
+          syncing={syncing}
+          onSync={syncOne}
+          onDay={(day) => openDay(day, modalPlatform)}
+          onOpenFull={(p) => {
+            setModalPlatform(null);
+            changePage(p);
+          }}
+          onClose={() => setModalPlatform(null)}
+          notify={notify}
+        />
+      )}
       <DayDrawer
         detail={dayDetail}
         loading={dayLoading}
         error={dayError}
+        aboveModal={modalPlatform !== null}
         onClose={() => { setDayDetail(null); setDayError(null); }}
       />
     </div>
@@ -1083,6 +1112,7 @@ function DashboardPage({
   onPlatform,
   userName,
   userId,
+  embedded = false,
 }: {
   platform: Platform | null;
   time: TimeFilterControls;
@@ -1094,9 +1124,10 @@ function DashboardPage({
   syncProgress: { done: number; total: number; added: number; failed: number } | null;
   onSync: () => void;
   onDay: (day: string) => void;
-  onPlatform: (p: Platform) => void;
+  onPlatform?: (p: Platform) => void;
   userName: string;
   userId: string;
+  embedded?: boolean;
 }) {
   const { t, locale, formatNumber } = useI18n();
   const title = platform ? getPlatformName(platform, locale) : t('dash.overviewTitle', { name: userName || '—' });
@@ -1191,8 +1222,17 @@ function DashboardPage({
       </Card>
 
       <Card>
-        <CardHeader><CardTitleGroup eyebrow="PLATFORMS" title={t('dash.platforms')} description={t('dash.platformsHint')} /></CardHeader>
-        <PlatformSummaryList rows={snapshot.platforms} onSelect={onPlatform} />
+        <CardHeader>
+          <CardTitleGroup
+            eyebrow="PLATFORMS"
+            title={t('dash.platforms')}
+            description={!embedded && platform === null && onPlatform ? t('dash.platformsHint') : undefined}
+          />
+        </CardHeader>
+        <PlatformSummaryList
+          rows={snapshot.platforms}
+          onSelect={!embedded && platform === null ? onPlatform : undefined}
+        />
       </Card>
 
       <Card>
@@ -1204,6 +1244,147 @@ function DashboardPage({
 
       <UserSubmissionsPanel userId={userId} lockPlatform={platform} rangeStart={range.start} rangeEnd={range.end} />
     </div>
+  );
+}
+
+/** 90% viewport floating modal for previewing a single platform sub-page from Personal Overview */
+function PlatformDetailModal({
+  platform,
+  userId,
+  userName,
+  time,
+  metric,
+  setMetric,
+  syncing,
+  onSync,
+  onDay,
+  onOpenFull,
+  onClose,
+  notify,
+}: {
+  platform: Platform;
+  userId: string;
+  userName: string;
+  time: TimeFilterControls;
+  metric: Metric;
+  setMetric: (m: Metric) => void;
+  syncing: string | null;
+  onSync: (p: Platform) => Promise<void>;
+  onDay: (day: string) => void;
+  onOpenFull: (p: Platform) => void;
+  onClose: () => void;
+  notify: (msg: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
+}) {
+  const { t, locale } = useI18n();
+  const [modalSnapshot, setModalSnapshot] = useState<Snapshot>(emptySnapshot);
+  const [modalLoading, setModalLoading] = useState(true);
+  const [scrolled, setScrolled] = useState(false);
+  const seqRef = useRef(0);
+
+  const loadModalSnapshot = useCallback(async () => {
+    if (!userId) return;
+    const seq = ++seqRef.current;
+    setModalLoading(true);
+    try {
+      const data = await api.snapshot(userId, platform, time.filter.start, time.filter.end, metric);
+      if (seq === seqRef.current) setModalSnapshot(data);
+    } catch (e) {
+      if (seq === seqRef.current) notify(errText(e), 'error');
+    } finally {
+      if (seq === seqRef.current) setModalLoading(false);
+    }
+  }, [userId, platform, time.filter.start, time.filter.end, metric, notify]);
+
+  useEffect(() => {
+    void loadModalSnapshot();
+  }, [loadModalSnapshot]);
+
+  const handleSync = async () => {
+    await onSync(platform);
+    await loadModalSnapshot();
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent
+        showClose={false}
+        className={cn(
+          'h-[90dvh] max-h-[90dvh] w-[90vw] max-w-[90vw]',
+          'max-sm:my-auto max-sm:h-[90dvh] max-sm:max-h-[90dvh] max-sm:w-[90vw] max-sm:max-w-[90vw] max-sm:rounded-[var(--radius-2xl)] max-sm:border-b max-sm:pb-0',
+        )}
+      >
+        {/* Pinned Top Bar: Left (Open Full Page) · Center (Return Hint) · Right (Close ×) */}
+        <div
+          className={cn(
+            'flex shrink-0 flex-col gap-1.5 border-b border-border bg-surface/90 px-4 py-2.5 backdrop-blur-sm transition-shadow duration-[var(--dur-fast)]',
+            scrolled && 'shadow-[var(--shadow-xs)]',
+          )}
+        >
+          <div className="flex items-center justify-between gap-2 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:gap-3">
+            <Button
+              variant="outline"
+              size="sm"
+              className="justify-self-start"
+              onClick={() => onOpenFull(platform)}
+            >
+              <MaximizeIcon size={14} trigger="parent" />
+              <span>{t('dash.platformModal.openFull')}</span>
+            </Button>
+
+            <div className="hidden sm:inline-flex items-center justify-center gap-1.5 justify-self-center rounded-full border border-border-soft bg-secondary/80 px-3 py-1 text-xs text-muted-foreground select-none whitespace-nowrap">
+              <InfoIcon size={13} trigger="none" className="shrink-0 text-subtle" />
+              <span>{t('dash.platformModal.returnHintBefore')}</span>
+              <kbd className="rounded-[var(--radius-xs)] border border-border bg-card px-1.5 py-0.5 font-mono text-[0.6875rem] font-medium leading-none text-foreground shadow-[0_1px_0_var(--line)]">
+                Esc
+              </kbd>
+              <span>{t('dash.platformModal.returnHintAfter')}</span>
+            </div>
+
+            <DialogClose
+              aria-label={t('common.close')}
+              data-kubai-trigger=""
+              className={cn(
+                'inline-flex h-8 w-8 shrink-0 items-center justify-center justify-self-end rounded-[var(--radius-sm)]',
+                'text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors cursor-pointer touch-target',
+              )}
+            >
+              <XIcon size={16} trigger="parent" />
+            </DialogClose>
+          </div>
+
+          <div className="flex sm:hidden items-center justify-center gap-1 text-[0.6875rem] text-muted-foreground select-none">
+            <InfoIcon size={12} trigger="none" className="shrink-0 text-subtle" />
+            <span className="truncate">{t('dash.platformModal.returnHintMobile')}</span>
+          </div>
+
+          <DialogTitle className="sr-only">
+            {t('dash.platformModal.title', { platform: getPlatformName(platform, locale) })}
+          </DialogTitle>
+        </div>
+
+        {/* Scrollable platform detail sub-page body */}
+        <div
+          className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5"
+          onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}
+        >
+          <DashboardPage
+            embedded
+            platform={platform}
+            time={time}
+            metric={metric}
+            setMetric={setMetric}
+            snapshot={modalSnapshot}
+            loading={modalLoading}
+            syncing={syncing}
+            syncProgress={null}
+            onSync={handleSync}
+            onDay={onDay}
+            userName={userName}
+            userId={userId}
+          />
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
