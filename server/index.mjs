@@ -447,6 +447,7 @@ async function handleAdmin(req, res, urlPath, query, body) {
           theme: store.themeSettings(),
           proxy: store.proxySettings(),
           difficulty: store.difficultySettings(),
+          query: store.querySettings(),
           clist: store.clistConfig(),
           luogu: store.luoguConfig(),
         },
@@ -504,6 +505,7 @@ async function handleAdmin(req, res, urlPath, query, body) {
       if (body.theme) out.theme = store.setThemeSettings(body.theme);
       if (body.proxy) out.proxy = store.setProxySettings(body.proxy);
       if (body.difficulty) out.difficulty = store.setDifficultySettings(body.difficulty);
+      if (body.query) out.query = store.setQuerySettings(body.query);
       if (body.clist) out.clist = store.setClistSettings(body.clist);
       if (body.luogu) out.luogu = store.setLuoguSettings(body.luogu);
       if (body.difficulty || body.clist) {

@@ -26,6 +26,8 @@ export const DEFAULT_PROXY_SETTINGS = { ...DEFAULT_PROXY, by_platform: {} };
 export const THEMES = ['light', 'dark'];
 export const DIFFICULTY_SCHEMES = ['native', 'clist'];
 export const DEFAULT_DIFFICULTY = { scheme: 'clist' };
+export const DEFAULT_QUERY = { maxRangeDays: 1800 };
+export const MAX_RANGE_DAYS_LIMIT = 36500;
 const CLIST_PLATFORMS = new Set(['codeforces', 'atcoder', 'nowcoder']);
 const CLIST_UNRESOLVED_TTL_SECONDS = 7 * 86400;
 export const MAX_BACKUPS = 20;
@@ -160,6 +162,10 @@ export class Store {
     if (!d.settings.difficulty || !DIFFICULTY_SCHEMES.includes(d.settings.difficulty.scheme)) {
       d.settings.difficulty = { ...DEFAULT_DIFFICULTY };
     }
+    const maxRangeDays = Number(d.settings.query?.maxRangeDays);
+    d.settings.query = Number.isInteger(maxRangeDays) && maxRangeDays >= 1 && maxRangeDays <= MAX_RANGE_DAYS_LIMIT
+      ? { maxRangeDays }
+      : { ...DEFAULT_QUERY };
     if (!d.settings.clist || typeof d.settings.clist !== 'object') {
       d.settings.clist = { api_key: '', last_error: null, last_error_at: null, last_success_at: null };
     }
@@ -1523,6 +1529,25 @@ export class Store {
 
   // 难度分数方案与 Clist Rating（Codeforces Better! / AtCoder Better! 同源）
 
+  querySettings() {
+    const days = Number(this.data.settings.query?.maxRangeDays);
+    return {
+      maxRangeDays: Number.isInteger(days) && days >= 1 && days <= MAX_RANGE_DAYS_LIMIT
+        ? days
+        : DEFAULT_QUERY.maxRangeDays,
+    };
+  }
+
+  setQuerySettings(input) {
+    const days = Number(input?.maxRangeDays);
+    if (!Number.isInteger(days) || days < 1 || days > MAX_RANGE_DAYS_LIMIT) {
+      throw new Error('查询范围上限必须是 1–' + MAX_RANGE_DAYS_LIMIT + ' 之间的整数');
+    }
+    this.data.settings.query = { maxRangeDays: days };
+    this.persist();
+    return this.querySettings();
+  }
+
   difficultySettings() {
     const scheme = this.data.settings.difficulty?.scheme;
     return { scheme: DIFFICULTY_SCHEMES.includes(scheme) ? scheme : DEFAULT_DIFFICULTY.scheme };
@@ -1963,7 +1988,7 @@ export class Store {
     if (startDay && endDay) {
       const start = dayStartEpoch(startDay);
       const end = dayStartEpoch(endDay);
-      const span = Math.max(0, Math.min(366, Math.floor((end - start) / 86400) + 1));
+      const span = Math.max(0, Math.min(this.querySettings().maxRangeDays, Math.floor((end - start) / 86400) + 1));
       const points = [];
       for (let i = 0; i < span; i++) {
         const day = dayUtc8(start + i * 86400);
@@ -1985,7 +2010,7 @@ export class Store {
     if (startDay && endDay) {
       const start = dayStartEpoch(startDay);
       const end = dayStartEpoch(endDay);
-      const span = Math.max(0, Math.min(366, Math.floor((end - start) / 86400) + 1));
+      const span = Math.max(0, Math.min(this.querySettings().maxRangeDays, Math.floor((end - start) / 86400) + 1));
       const points = [];
       for (let i = 0; i < span; i++) {
         const day = dayUtc8(start + i * 86400);
@@ -2011,7 +2036,7 @@ export class Store {
     return days.size;
   }
 
-  _validateQueryRange(startDay, endDay, limitDays = 366) {
+  _validateQueryRange(startDay, endDay, limitDays = this.querySettings().maxRangeDays) {
     const valid = (value) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
       const [year, month, day] = value.split('-').map(Number);

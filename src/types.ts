@@ -196,6 +196,10 @@ export interface ClistStatus extends ClistSettingsConfig {
   error?: string | null;
 }
 
+export interface QuerySettings {
+  maxRangeDays: number;
+}
+
 export interface PublicSettings {
   summaryDefaultPeriod: CardPeriod;
   theme?: ThemeName;
@@ -214,6 +218,7 @@ export interface AdminOverview {
     theme: ThemeName;
     proxy?: ProxySettings;
     difficulty?: { scheme: DifficultyScheme };
+    query?: QuerySettings;
     clist?: ClistSettingsConfig;
     luogu?: LuoguSettingsConfig;
   };

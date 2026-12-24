@@ -75,6 +75,7 @@ clistRatings{}      "platform:problem_key" -> { rating:number|null, checked_at, 
 settings{}          { schedule:{enabled,startHour,intervalHours,userStaggerMinutes},
                       summary:{defaultPeriod:'week'|'month'|'year'|'total'},
                       difficulty:{scheme:'native'|'clist'},   // 方案 A / 方案 B（默认 clist）
+                      query:{maxRangeDays},                    // 自定义查询范围上限，默认 1800（后台「默认周期」卡片可改）
                       clist:{api_key,last_error,last_error_at,last_success_at} }
 auth                { username, salt, hash }   // scrypt(password, salt)
 ```
@@ -133,6 +134,7 @@ POST /api/admin/logout
 ### 3. 统计口径
 - **难度分数双方案（全局，`settings.difficulty.scheme`，后台「同步与代理」可切换）**：方案 B = `clist`（默认，参考 Codeforces Better! / AtCoder Better!）通过 `server/clist.mjs` 的 `ClistBackfill` 队列向 clist.by `/api/v4/problem/` 按题目 URL 精确匹配评分（`gate` 固定 6.5s 间隔 ≈ 10 次/分钟；需在后台填 API Key 或环境变量 `CLIST_API_KEY`），按 `clistRatings` 全成员共享缓存；未收录/未配置时回退平台可用值（CF 官方 rating、AtCoder 用 kenkoooo 原值做 `400/e^((400-d)/400)` 非负换算、其余 null）。方案 A = `native` 原样返回存储值（AtCoder 可为负数）。**原始 difficulty 始终存储在 submissions/attempts 中，不随方案切换改写**；所有对外读取路径统一走 `store._effectiveDifficulty()`，切换后即时生效。洛谷/LeetCode 仅有聚合 difficultyStats，仍沿用原生标签。
 - **提交详情链接与源码读取**：`store._withDifficulty()` 为所有对外记录附加派生的 `submission_url`（`util.submissionPageUrl`：CF `/{contest|gym}/{id}/submission/{sid}`、AtCoder `/contests/{contest}/submissions/{sid}`、牛客 `view-submission?submissionId=...`、QOJ `/submission/{sid}`、洛谷数字 ID `/record/{id}`、LeetCode `/submissions/detail/{id}/`）；洛谷按天合成行（`lg-*`）无法映射真实提交，回退到 `_submissionListUrl()` 的该用户平台提交记录页。前端所有记录跳转统一用 `preferredRecordUrl(row) = submission_url || problem_url`（`src/lib/submissions.ts`）。管理员源码查看（`GET /api/submission_code`）保留 CF/AtCoder/QOJ（QOJ 需 UOJSESSID Cookie），实测直连时 CF 被 Cloudflare 403、AtCoder 需登录、牛客/洛谷/LeetCode 无公开逐条源码，失败时对话框展示「打开提交」回退链接。
+- 查询范围上限：`settings.query.maxRangeDays`（默认 1800，后台可设 1–36500），由 `store._validateQueryRange()` 统一校验（超出报「查询范围不能超过 N 天」），日序列生成上限同步使用该值。
 - 卡片（`store.cards`）：提交类平台统计**唯一 AC 题数**（按 `problem_key` 去重，`_countUniqueInRange`）；`activity_only` 平台（洛谷/LeetCode）回退为 dailyCounts 活动量并在 cell 上标 `approx:true`（前端渲染黄色 ＊）。
 - 曲线（`store.userTrend`）：逐日逐平台同样去重；approx 平台用活动量。返回 `points[].by[platform] = {n, n_first, approx}`。
 - 生涯解题数：优先 `platform_stats.solved_count`，否则 distinct problem_key。

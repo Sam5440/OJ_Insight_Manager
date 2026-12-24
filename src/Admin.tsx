@@ -1000,6 +1000,7 @@ function ScheduleTab({
   const confirm = useConfirm();
   const [form, setForm] = useState<ScheduleSettings>(settings.schedule);
   const [defaultPeriod, setDefaultPeriod] = useState<CardPeriod>(settings.summary?.defaultPeriod || 'week');
+  const [maxRangeDays, setMaxRangeDays] = useState<number>(settings.query?.maxRangeDays || 1800);
   const [difficultyScheme, setDifficultyScheme] = useState<DifficultyScheme>(settings.difficulty?.scheme || 'clist');
   const [schemeBusy, setSchemeBusy] = useState(false);
   const [schemeFeedback, setSchemeFeedback] = useState<{ text: string; ok: boolean } | null>(null);
@@ -1207,7 +1208,7 @@ function ScheduleTab({
     setBusy(true);
     setFeedback(null);
     try {
-      await adminApi.saveSettings({ schedule: form, summary: { defaultPeriod }, proxy, difficulty: { scheme: difficultyScheme } });
+      await adminApi.saveSettings({ schedule: form, summary: { defaultPeriod }, query: { maxRangeDays }, proxy, difficulty: { scheme: difficultyScheme } });
       setFeedback({ text: t('common.saved'), ok: true });
       showToast(t('common.saved'), { tone: 'success' });
       await reload();
@@ -1391,6 +1392,16 @@ function ScheduleTab({
           onValueChange={(v) => setDefaultPeriod(v as CardPeriod)}
           options={PERIODS.map((p) => ({ value: p.value, label: getPeriodLabel(p.value, locale) }))}
         />
+        <Field label={t('admin.schedule.maxRangeDays')} hint={t('admin.schedule.maxRangeDaysHint')}>
+          <Input
+            type="number"
+            min={1}
+            max={36500}
+            value={maxRangeDays}
+            onChange={(e) => setMaxRangeDays(Math.min(36500, Math.max(1, Math.floor(Number(e.target.value) || 1))))}
+            className="font-mono"
+          />
+        </Field>
         <div className="flex flex-wrap items-center gap-3 border-t border-border-soft pt-3">
           <Button variant="default" size="sm" loading={busy} onClick={() => void saveAll()}>
             <SaveIcon size={14} trigger="parent" />
