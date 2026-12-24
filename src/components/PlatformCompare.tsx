@@ -28,7 +28,9 @@ import {
   applyScheme,
   applySchemeToBuckets,
   defaultScheme,
+  difficultyBandColor,
   formatDifficultyLabel,
+  getLuoguScoreFormula,
   getSchemeLabel,
   getSchemeNote,
   hasSchemeChoice,
@@ -63,8 +65,10 @@ type CompareMetric = 'first_ac' | 'unique_ac' | 'accepted_submissions' | 'submis
 type CompareChart = 'grouped' | 'merged' | 'line';
 type BarScale = 'linear' | 'log';
 type BarOrder = 'name' | 'count';
-const PREFS_KEY = 'oj_compare_prefs_v1';
-const DEFAULT_DIFFICULTY_PLATFORMS: Platform[] = ['atcoder', 'codeforces', 'luogu'];
+const PREFS_KEY = 'oj_compare_prefs_v2';
+const DEFAULT_COMPARE_PLATFORMS: Platform[] = ['codeforces', 'atcoder', 'luogu'];
+const DEFAULT_DIFFICULTY_PLATFORMS: Platform[] = ['codeforces', 'atcoder', 'luogu'];
+const COUNT_FALLBACK_METRICS: ReadonlySet<CompareMetric> = new Set(['first_ac', 'unique_ac', 'accepted_submissions']);
 const PANEL_WIDTH = 860;
 const seriesColor = (index: number) => SERIES_PALETTE[index % SERIES_PALETTE.length];
 
@@ -86,20 +90,42 @@ function readPrefs(): {
   }
 }
 
-function metricValue(user: PlatformCompareUser, platform: Platform, metric: CompareMetric): number {
+function metricInfo(
+  user: PlatformCompareUser,
+  platform: Platform,
+  metric: CompareMetric,
+): { value: number; raw: number | null; approx: boolean; estimated: boolean } {
   const slice: ComparePlatformSlice | undefined = user.by_platform?.[platform];
-  if (slice) return Number((slice as unknown as Record<string, unknown>)[metric]) || 0;
-  return Number((user as unknown as Record<string, unknown>)[metric]) || 0;
+  if (slice) {
+    const rawField = (slice as unknown as Record<string, unknown>)[metric];
+    const num = rawField !== null && rawField !== undefined && rawField !== '' ? Number(rawField) : NaN;
+    if (Number.isFinite(num)) {
+      return {
+        value: num,
+        raw: num,
+        approx: false,
+        estimated: metric === 'avg_difficulty' && !!slice.avg_difficulty_estimated,
+      };
+    }
+    // 仅活动量平台（洛谷 / LeetCode）：在 AC 题量口径下回退为每日活动量并标记估算 *
+    if (slice.coverage === 'activity' && COUNT_FALLBACK_METRICS.has(metric)) {
+      const act = Number(slice.activity) || 0;
+      return { value: act, raw: act, approx: true, estimated: false };
+    }
+    return { value: 0, raw: null, approx: false, estimated: false };
+  }
+  const rawUser = (user as unknown as Record<string, unknown>)[metric];
+  const num = rawUser !== null && rawUser !== undefined && rawUser !== '' ? Number(rawUser) : NaN;
+  return { value: Number.isFinite(num) ? num : 0, raw: Number.isFinite(num) ? num : null, approx: false, estimated: false };
 }
 
-function metricRaw(user: PlatformCompareUser, platform: Platform, metric: CompareMetric): number | null {
-  const slice: ComparePlatformSlice | undefined = user.by_platform?.[platform];
-  const raw = slice
-    ? (slice as unknown as Record<string, unknown>)[metric]
-    : (user as unknown as Record<string, unknown>)[metric];
-  if (raw === null || raw === undefined || raw === '') return null;
-  const num = Number(raw);
-  return Number.isFinite(num) ? num : null;
+function metricValue(user: PlatformCompareUser, platform: Platform, metric: CompareMetric): number {
+  return metricInfo(user, platform, metric).value;
+}
+
+function metricSuffix(info: { approx: boolean; estimated: boolean }): string {
+  if (info.approx || info.estimated) return '*';
+  return '';
 }
 
 const shortName = (name: string) => (name.length > 7 ? `${name.slice(0, 6)}…` : name);
@@ -252,11 +278,12 @@ function MetricChart({
   const pad = { l: 48, r: 16, t: 28, b: 56 };
   const iw = W - pad.l - pad.r;
   const ih = H - pad.t - pad.b;
+  const effectiveChart: CompareChart = metric === 'avg_difficulty' && chartType === 'merged' ? 'grouped' : chartType;
   const valueOf = (u: PlatformCompareUser, p: Platform) => metricValue(u, p, metric);
   const { totals, max, ticks, slot, barW, showBarValue } = useMemo(() => {
     const tots = users.map((u) => platforms.reduce((sum, p) => sum + valueOf(u, p), 0));
     let rawMax = 1;
-    if (chartType === 'merged') {
+    if (effectiveChart === 'merged') {
       for (const v of tots) if (v > rawMax) rawMax = v;
     } else {
       for (const u of users) {
@@ -268,7 +295,7 @@ function MetricChart({
     }
     const scale = niceScale(rawMax);
     const sl = iw / Math.max(1, users.length);
-    const bw = chartType === 'merged'
+    const bw = effectiveChart === 'merged'
       ? Math.min(48, sl * 0.5)
       : Math.min(44, (sl * 0.74) / Math.max(1, platforms.length));
     return {
@@ -279,11 +306,12 @@ function MetricChart({
       barW: bw,
       showBarValue: (sl * 0.74) / Math.max(1, platforms.length) >= 22,
     };
-  }, [users, platforms, metric, chartType, iw]);
+  }, [users, platforms, metric, effectiveChart, iw]);
   const y = (v: number) => pad.t + (1 - Math.max(0, v) / max) * ih;
 
-  const showTip = (cxSvg: number, label: string, v: number, color: string) => {
-    setTip({ xPct: Math.min(82, Math.max(18, (cxSvg / W) * 100)), label, value: formatNumber(v), color });
+  const showTip = (cxSvg: number, label: string, info: { value: number; raw: number | null; approx: boolean; estimated: boolean }, color: string) => {
+    const text = info.raw == null ? '—' : `${formatNumber(info.raw)}${metricSuffix(info)}`;
+    setTip({ xPct: Math.min(82, Math.max(18, (cxSvg / W) * 100)), label, value: text, color });
   };
 
   return (
@@ -314,13 +342,15 @@ function MetricChart({
           })}
           {users.map((user, ui) => {
             const cx = pad.l + slot * ui + slot / 2;
-            const values = platforms.map((p) => valueOf(user, p));
+            const infos = platforms.map((p) => metricInfo(user, p, metric));
             return (
               <g key={user.user_id}>
-                {chartType === 'grouped' && values.map((v, pi) => {
+                {effectiveChart === 'grouped' && infos.map((info, pi) => {
                   const p = platforms[pi];
+                  const v = info.value;
                   const x = cx - (platforms.length * barW) / 2 + pi * barW;
                   const bw = Math.max(2, barW - 2);
+                  const suffix = metricSuffix(info);
                   return (
                     <g key={p}>
                       <rect
@@ -329,33 +359,32 @@ function MetricChart({
                         width={bw}
                         height={Math.max(0, pad.t + ih - y(v))}
                         fill={PLATFORM_META[p].accent}
+                        fillOpacity={info.approx || info.estimated ? 0.82 : 1}
                         rx="3"
                         style={{ cursor: 'pointer' }}
-                        onMouseEnter={() => showTip(x + bw / 2, `${user.user_name} · ${getPlatformName(p, locale)}`, v, PLATFORM_META[p].accent)}
-                        onClick={() => showTip(x + bw / 2, `${user.user_name} · ${getPlatformName(p, locale)}`, v, PLATFORM_META[p].accent)}
+                        onMouseEnter={() => showTip(x + bw / 2, `${user.user_name} · ${getPlatformName(p, locale)}`, info, PLATFORM_META[p].accent)}
+                        onClick={() => showTip(x + bw / 2, `${user.user_name} · ${getPlatformName(p, locale)}`, info, PLATFORM_META[p].accent)}
                       />
-                      {showBarValue && (() => {
-                        const raw = metricRaw(user, p, metric);
-                        return (
-                          <text
-                            x={x + bw / 2}
-                            y={Math.max(pad.t + 10, y(v) - 4)}
-                            textAnchor="middle"
-                            fill="var(--muted)"
-                            fontSize="10"
-                            fontFamily="var(--font-mono)"
-                          >
-                            {raw == null ? '—' : formatNumber(raw)}
-                          </text>
-                        );
-                      })()}
+                      {showBarValue && (
+                        <text
+                          x={x + bw / 2}
+                          y={Math.max(pad.t + 10, y(v) - 4)}
+                          textAnchor="middle"
+                          fill={suffix ? 'var(--warn)' : 'var(--muted)'}
+                          fontSize="10"
+                          fontFamily="var(--font-mono)"
+                        >
+                          {info.raw == null ? '—' : `${formatNumber(info.raw)}${suffix}`}
+                        </text>
+                      )}
                     </g>
                   );
                 })}
-                {chartType === 'merged' && (() => {
+                {effectiveChart === 'merged' && (() => {
                   let base = 0;
-                  return values.map((v, pi) => {
+                  return infos.map((info, pi) => {
                     const p = platforms[pi];
+                    const v = info.value;
                     const y0 = y(base + v);
                     const height = Math.max(0, y(base) - y0);
                     base += v;
@@ -367,10 +396,11 @@ function MetricChart({
                         width={barW}
                         height={height}
                         fill={PLATFORM_META[p].accent}
+                        fillOpacity={info.approx || info.estimated ? 0.82 : 1}
                         rx="2"
                         style={{ cursor: 'pointer' }}
-                        onMouseEnter={() => showTip(cx, `${user.user_name} · ${getPlatformName(p, locale)}`, v, PLATFORM_META[p].accent)}
-                        onClick={() => showTip(cx, `${user.user_name} · ${getPlatformName(p, locale)}`, v, PLATFORM_META[p].accent)}
+                        onMouseEnter={() => showTip(cx, `${user.user_name} · ${getPlatformName(p, locale)}`, info, PLATFORM_META[p].accent)}
+                        onClick={() => showTip(cx, `${user.user_name} · ${getPlatformName(p, locale)}`, info, PLATFORM_META[p].accent)}
                       />
                     );
                   });
@@ -378,7 +408,7 @@ function MetricChart({
                 <text x={cx} y={H - pad.b + 20} textAnchor="middle" fill="var(--ink-2)" fontSize="12" fontWeight="500">
                   {shortName(user.user_name)}
                 </text>
-                {chartType === 'merged' && (
+                {effectiveChart === 'merged' && (
                   <text x={cx} y={Math.max(pad.t + 10, y(totals[ui]) - 6)} textAnchor="middle" fill="var(--ink)" fontSize="11" fontWeight="700" fontFamily="var(--font-mono)">
                     {formatNumber(totals[ui])}
                   </text>
@@ -386,24 +416,24 @@ function MetricChart({
               </g>
             );
           })}
-          {chartType === 'line' && platforms.map((p) => {
+          {effectiveChart === 'line' && platforms.map((p) => {
             const pts = users.map((u, ui) => `${(pad.l + slot * ui + slot / 2).toFixed(1)},${y(valueOf(u, p)).toFixed(1)}`).join(' ');
             return (
               <g key={p}>
                 <polyline points={pts} fill="none" stroke={PLATFORM_META[p].accent} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
                 {users.map((u, ui) => {
                   const cx = pad.l + slot * ui + slot / 2;
-                  const v = valueOf(u, p);
+                  const info = metricInfo(u, p, metric);
                   return (
                     <circle
                       key={u.user_id}
                       cx={cx}
-                      cy={y(v)}
+                      cy={y(info.value)}
                       r="4"
                       fill={PLATFORM_META[p].accent}
                       style={{ cursor: 'pointer' }}
-                      onMouseEnter={() => showTip(cx, `${u.user_name} · ${getPlatformName(p, locale)}`, v, PLATFORM_META[p].accent)}
-                      onClick={() => showTip(cx, `${u.user_name} · ${getPlatformName(p, locale)}`, v, PLATFORM_META[p].accent)}
+                      onMouseEnter={() => showTip(cx, `${u.user_name} · ${getPlatformName(p, locale)}`, info, PLATFORM_META[p].accent)}
+                      onClick={() => showTip(cx, `${u.user_name} · ${getPlatformName(p, locale)}`, info, PLATFORM_META[p].accent)}
                     />
                   );
                 })}
@@ -431,6 +461,7 @@ function MetricChart({
  * Uses high-contrast chip backing when label sits outside or inside short/bright bars.
  */
 function DifficultyBarChart({
+  platform,
   buckets,
   users,
   scale,
@@ -440,6 +471,7 @@ function DifficultyBarChart({
   onPick,
   onDetail,
 }: {
+  platform: Platform;
   buckets: BucketRow[];
   users: PlatformCompareUser[];
   scale: BarScale;
@@ -510,7 +542,7 @@ function DifficultyBarChart({
 
   return (
     <div className="flex flex-col gap-2 min-w-0">
-      <div className="grid grid-cols-[76px_minmax(0,1fr)] sm:grid-cols-[104px_minmax(0,1fr)] items-center gap-3 pb-1 text-[0.6875rem] font-mono text-subtle">
+      <div className="grid grid-cols-[92px_minmax(0,1fr)] sm:grid-cols-[120px_minmax(0,1fr)] items-center gap-3 px-3 pb-1 text-[0.6875rem] font-mono text-subtle">
         <span className="truncate">{t('dash.difficulty')}</span>
         <div className="relative h-4">
           {tickPos.map(({ tick, pct }) => (
@@ -525,25 +557,43 @@ function DifficultyBarChart({
         </div>
       </div>
 
-      <div className="flex flex-col divide-y divide-border-soft">
+      <div className="flex flex-col gap-2">
         {renderedBuckets.map(({ bucket, bars }, gi) => {
           const displayLabel = formatDifficultyLabel(bucket.label, locale);
+          const bandColor = difficultyBandColor(platform, bucket.order, bucket.label, gi);
+          const washPct = gi % 2 === 0 ? 9 : 4;
+          const borderPct = gi % 2 === 0 ? 32 : 20;
 
           return (
             <div
               key={`${bucket.order}\0${bucket.label}`}
-              className="grid grid-cols-[76px_minmax(0,1fr)] sm:grid-cols-[104px_minmax(0,1fr)] items-start gap-3 py-2"
+              className="grid grid-cols-[92px_minmax(0,1fr)] sm:grid-cols-[120px_minmax(0,1fr)] items-start gap-3 rounded-[var(--radius-sm)] border border-l-4 px-3 py-2.5"
+              style={{
+                borderColor: `color-mix(in srgb, ${bandColor} ${borderPct}%, var(--line))`,
+                borderLeftColor: bandColor,
+                backgroundColor: `color-mix(in srgb, ${bandColor} ${washPct}%, var(--panel))`,
+              }}
             >
-              <span className="truncate pt-1 font-mono text-xs font-medium text-foreground" title={displayLabel}>
-                {displayLabel}
-              </span>
+              <div className="flex min-w-0 items-center gap-1.5 pt-0.5" title={displayLabel}>
+                <span
+                  aria-hidden="true"
+                  className="h-2.5 w-2.5 shrink-0 rounded-[3px]"
+                  style={{ backgroundColor: bandColor }}
+                />
+                <span className="truncate font-mono text-xs font-semibold text-foreground">
+                  {displayLabel}
+                </span>
+              </div>
               <div className="relative flex flex-col gap-1" ref={gi === 0 ? trackRef : undefined}>
                 <div className="pointer-events-none absolute inset-0" aria-hidden="true">
                   {tickPos.map(({ tick, pct }) => (
                     <i
                       key={tick}
-                      className="absolute inset-y-0 w-px bg-border-soft"
-                      style={{ left: `${pct}%` }}
+                      className="absolute inset-y-0 w-px"
+                      style={{
+                        left: `${pct}%`,
+                        backgroundColor: 'color-mix(in srgb, var(--ink) 8%, transparent)',
+                      }}
                     />
                   ))}
                 </div>
@@ -699,7 +749,9 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
   const start = time.filter.start;
   const end = time.filter.end;
   const span = time.filter.base === 'period' && time.filter.period === 'total' ? null : { start, end };
-  const [platforms, setPlatforms] = useState<Platform[]>(savedPrefs.platforms?.length ? savedPrefs.platforms : ['codeforces']);
+  const [platforms, setPlatforms] = useState<Platform[]>(
+    savedPrefs.platforms?.length ? savedPrefs.platforms : DEFAULT_COMPARE_PLATFORMS,
+  );
   const [group, setGroup] = useState('');
   const [selected, setSelected] = useState<string[]>(users.map((u) => u.id));
   const [metric, setMetric] = useState<CompareMetric>(savedPrefs.metric ?? 'unique_ac');
@@ -820,6 +872,26 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
     }
     return map;
   }, [rows, metricPlatforms, schemes]);
+
+  const avgDiffSummary = useMemo(() => {
+    return metricPlatforms.map((p) => {
+      const vals = rows
+        .map((u) => u.by_platform?.[p]?.avg_difficulty)
+        .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+      const mean = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
+      const estimated = rows.some((u) => u.by_platform?.[p]?.avg_difficulty_estimated);
+      return { platform: p, mean, count: vals.length, estimated };
+    });
+  }, [metricPlatforms, rows]);
+
+  const hasActivityOnlyMetricPlatform = useMemo(
+    () => rows.some((u) => metricPlatforms.some((p) => u.by_platform?.[p]?.coverage === 'activity')),
+    [rows, metricPlatforms],
+  );
+  const hasEstimatedDiffPlatform = useMemo(
+    () => avgDiffSummary.some((s) => s.estimated),
+    [avgDiffSummary],
+  );
 
   const metricOptions: Array<{ value: CompareMetric; label: string }> = [
     { value: 'first_ac', label: t('cmp.metric.first_ac') },
@@ -1041,6 +1113,7 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
 
                 {rowsOf.length ? (
                   <DifficultyBarChart
+                    platform={p}
                     buckets={rowsOf}
                     users={rows}
                     scale={barScale}
@@ -1129,12 +1202,77 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
           <EmptyState icon="chart" size="md" title={t('cmp.emptyMembers')} />
         ) : (
           <>
+            {/* Platform average difficulty summary bar placed directly above the metrics chart */}
+            <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-sm)] border border-border-soft bg-surface/60 px-3 py-2">
+              <span className="text-xs font-semibold text-foreground">{t('cmp.avgDiffStrip')}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                {avgDiffSummary.map((item) => (
+                  <button
+                    key={item.platform}
+                    type="button"
+                    aria-pressed={metric === 'avg_difficulty'}
+                    title={item.estimated ? getLuoguScoreFormula(locale) : undefined}
+                    onClick={() => setMetric('avg_difficulty')}
+                    className={cn(
+                      'inline-flex h-7 items-center gap-1.5 rounded-[var(--radius-xs)] border px-2 font-mono text-xs tabular-nums transition-colors cursor-pointer',
+                      metric === 'avg_difficulty'
+                        ? 'border-border-strong bg-card text-foreground shadow-[var(--shadow-xs)]'
+                        : 'border-border-soft bg-card/70 text-muted-foreground hover:border-border-strong hover:text-foreground',
+                    )}
+                  >
+                    <span className="oj-dot" style={{ background: PLATFORM_META[item.platform].accent }} />
+                    <span className="font-sans font-medium">{PLATFORM_META[item.platform].short}</span>
+                    <strong className="font-bold text-foreground">
+                      {item.mean != null ? `${formatNumber(item.mean)}${item.estimated ? '*' : ''}` : '—'}
+                    </strong>
+                  </button>
+                ))}
+              </div>
+              {hasEstimatedDiffPlatform && (
+                <span className="text-[0.6875rem] text-subtle" title={getLuoguScoreFormula(locale)}>
+                  {t('cmp.avgDiffEstimatedNote')}
+                </span>
+              )}
+            </div>
+
+            {metric === 'avg_difficulty' && chartType === 'merged' && (
+              <InlineNotice tone="info">{t('cmp.avgDiffNoMerge')}</InlineNotice>
+            )}
+            {COUNT_FALLBACK_METRICS.has(metric) && hasActivityOnlyMetricPlatform && (
+              <InlineNotice tone="warning">{t('cmp.approxActivityNote')}</InlineNotice>
+            )}
+
             <MetricChart users={rows} platforms={metricPlatforms} metric={metric} chartType={chartType} />
 
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {rows.map((user, index) => {
                 const isSingleAtCoder = metricPlatforms.length === 1 && metricPlatforms[0] === 'atcoder';
                 const tone = isSingleAtCoder ? (user.rating?.tone ?? ratingTone('atcoder', user.rating?.rating, locale)) : null;
+                const sumMetric = (key: CompareMetric): { total: number; approx: boolean; hasData: boolean } => {
+                  let total = 0;
+                  let approx = false;
+                  let hasData = false;
+                  for (const p of metricPlatforms) {
+                    const info = metricInfo(user, p, key);
+                    if (info.raw != null) {
+                      total += info.raw;
+                      hasData = true;
+                      if (info.approx) approx = true;
+                    }
+                  }
+                  return { total, approx, hasData };
+                };
+                const firstAcInfo = sumMetric('first_ac');
+                const uniqueAcInfo = sumMetric('unique_ac');
+                const acceptedInfo = sumMetric('accepted_submissions');
+                const avgBreakdown = metricPlatforms
+                  .map((p) => ({
+                    platform: p,
+                    val: user.by_platform?.[p]?.avg_difficulty ?? null,
+                    estimated: !!user.by_platform?.[p]?.avg_difficulty_estimated,
+                  }))
+                  .filter((x) => x.val != null);
+
                 return (
                   <article key={user.user_id} className="flex flex-col gap-3 rounded-[var(--radius-md)] border border-border-soft bg-surface/60 p-3">
                     <div className="flex items-center justify-between gap-2">
@@ -1151,18 +1289,53 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
                       </Badge>
                     </div>
                     <div className="grid grid-cols-2 gap-2 font-mono text-xs tabular-nums">
-                      <span className="text-muted-foreground">{t('cmp.metric.first_ac')}: <strong className="text-foreground">{user.first_ac ?? '—'}</strong></span>
-                      <span className="text-muted-foreground">{t('cmp.metric.unique_ac')}: <strong className="text-foreground">{user.unique_ac ?? '—'}</strong></span>
-                      <span className="text-muted-foreground">{t('cmp.metric.accepted_submissions')}: <strong className="text-foreground">{user.accepted_submissions ?? '—'}</strong></span>
-                      <span className="text-muted-foreground">{t('cmp.metric.submission_total')}: <strong className="text-foreground">{user.submission_total ?? '—'}</strong></span>
-                      <span className="text-muted-foreground">{t('cmp.metric.active_days')}: <strong className="text-foreground">{user.active_days}</strong></span>
-                      <span className="text-muted-foreground">{t('cmp.metric.avg_difficulty')}: <strong className="text-foreground">{user.avg_difficulty ?? '—'}</strong></span>
+                      <span className="text-muted-foreground">
+                        {t('cmp.metric.first_ac')}:{' '}
+                        <strong className="text-foreground">
+                          {firstAcInfo.hasData ? formatNumber(firstAcInfo.total) : '—'}
+                          {firstAcInfo.approx && <em className="ml-0.5 not-italic text-[var(--warn)]">*</em>}
+                        </strong>
+                      </span>
+                      <span className="text-muted-foreground">
+                        {t('cmp.metric.unique_ac')}:{' '}
+                        <strong className="text-foreground">
+                          {uniqueAcInfo.hasData ? formatNumber(uniqueAcInfo.total) : '—'}
+                          {uniqueAcInfo.approx && <em className="ml-0.5 not-italic text-[var(--warn)]">*</em>}
+                        </strong>
+                      </span>
+                      <span className="text-muted-foreground">
+                        {t('cmp.metric.accepted_submissions')}:{' '}
+                        <strong className="text-foreground">
+                          {acceptedInfo.hasData ? formatNumber(acceptedInfo.total) : '—'}
+                          {acceptedInfo.approx && <em className="ml-0.5 not-italic text-[var(--warn)]">*</em>}
+                        </strong>
+                      </span>
+                      <span className="text-muted-foreground">{t('cmp.metric.submission_total')}: <strong className="text-foreground">{user.submission_total != null ? formatNumber(user.submission_total) : '—'}</strong></span>
+                      <span className="text-muted-foreground">{t('cmp.metric.active_days')}: <strong className="text-foreground">{formatNumber(user.active_days)}</strong></span>
+                      <span className="text-muted-foreground">{t('cmp.metric.avg_difficulty')}: <strong className="text-foreground">{user.avg_difficulty != null ? formatNumber(user.avg_difficulty) : '—'}</strong></span>
                     </div>
+                    {avgBreakdown.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {avgBreakdown.map((item) => (
+                          <span
+                            key={item.platform}
+                            title={item.estimated ? getLuoguScoreFormula(locale) : undefined}
+                            className="inline-flex items-center gap-1 rounded-[var(--radius-xs)] border border-border-soft bg-card px-1.5 py-0.5 font-mono text-[0.6875rem] tabular-nums text-muted-foreground"
+                          >
+                            <i className="h-1.5 w-1.5 rounded-full" style={{ background: PLATFORM_META[item.platform].accent }} />
+                            <span>{PLATFORM_META[item.platform].short}</span>
+                            <strong className="text-foreground">
+                              {formatNumber(item.val!)}{item.estimated ? '*' : ''}
+                            </strong>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     {(memberDifficulty.get(user.user_id) ?? []).length > 0 && (
                       <div className="flex flex-wrap gap-1">
                         {(memberDifficulty.get(user.user_id) ?? []).map((item: DifficultyBucket) => (
                           <span
-                            key={item.label}
+                            key={`${item.platform}-${item.order}-${item.label}`}
                             className="inline-flex items-center gap-1 rounded-[var(--radius-xs)] bg-card border border-border-soft px-1.5 py-0.5 font-mono text-[0.6875rem] tabular-nums text-muted-foreground"
                           >
                             {formatDifficultyLabel(item.label, locale)}

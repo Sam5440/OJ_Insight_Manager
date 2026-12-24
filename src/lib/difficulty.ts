@@ -76,6 +76,96 @@ export function formatDifficultyLabel(label: string, locale: Locale): string {
   return LUOGU_LABEL_EN[label] || label;
 }
 
+/**
+ * 洛谷难度等级 → CF/CP 等效参考分映射（与 server/store.mjs LUOGU_DIFFICULTY_SCORE 保持一致）。
+ * 未知/特殊（order 7）不参与平均难度计算。
+ */
+export const LUOGU_DIFFICULTY_SCORE: Record<number, number> = {
+  0: 600,
+  1: 900,
+  2: 1200,
+  3: 1600,
+  4: 2000,
+  5: 2400,
+  6: 2900,
+};
+
+export function getLuoguScoreFormula(locale: Locale): string {
+  return locale === 'zh-CN'
+    ? '洛谷难度折算分（生涯已通过题库）：入门 600 · 普及- 900 · 普及/提高- 1200 · 普及+/提高 1600 · 提高+/省选- 2000 · 省选/NOI- 2400 · NOI/CTSC 2900（未知/特殊不计）'
+    : 'Luogu estimated rating (lifetime passed list): Intro 600 · Basic- 900 · Basic/Med- 1200 · Basic+/Med 1600 · Med+/Prov- 2000 · Prov/NOI- 2400 · NOI/CTSC 2900 (Unknown excluded)';
+}
+
+/**
+ * 各平台难度分档语义色（单源，亮/暗主题通过 CSS token 自动适配）：
+ * - 洛谷：官方红/橙/黄/绿/蓝/紫/黑/灰
+ * - 数值评分平台（CF / AtCoder / 牛客）：按分数段映射灰/棕/绿/青/蓝/黄/橙/红
+ * - 其他标签平台：按档位循环色板区分相邻分档
+ */
+const LUOGU_TIER_COLORS: Record<string, string> = {
+  '入门': 'var(--lg-red)',
+  '普及-': 'var(--lg-orange)',
+  '普及/提高-': 'var(--lg-yellow)',
+  '普及+/提高': 'var(--lg-green)',
+  '提高+/省选-': 'var(--lg-blue)',
+  '省选/NOI-': 'var(--lg-purple)',
+  'NOI/NOI+/CTSC': 'var(--lg-black)',
+  '未知/特殊': 'var(--lg-gray)',
+  '暂无评定': 'var(--lg-gray)',
+  // 合并 5 档 / 3 档语义色
+  '普及~提高': 'var(--lg-yellow)',
+  '提高~省选': 'var(--lg-blue)',
+  '省选~NOI+': 'var(--lg-purple)',
+  '入门~普及': 'var(--lg-orange)',
+  '提高': 'var(--lg-green)',
+};
+
+const LUOGU_ORDER_COLORS: string[] = [
+  'var(--lg-red)',
+  'var(--lg-orange)',
+  'var(--lg-yellow)',
+  'var(--lg-green)',
+  'var(--lg-blue)',
+  'var(--lg-purple)',
+  'var(--lg-black)',
+  'var(--lg-gray)',
+];
+
+const FALLBACK_BAND_COLORS: string[] = [
+  'var(--atc-gray)',
+  'var(--atc-green)',
+  'var(--atc-cyan)',
+  'var(--atc-blue)',
+  'var(--atc-yellow)',
+  'var(--atc-orange)',
+  'var(--atc-red)',
+];
+
+export function difficultyBandColor(platform: Platform, order: number, label: string, index = 0): string {
+  if (platform === 'luogu') {
+    return LUOGU_TIER_COLORS[label] ?? LUOGU_ORDER_COLORS[order] ?? 'var(--lg-gray)';
+  }
+  if (hasNumericDifficulty(platform)) {
+    const score = Number(order);
+    if (!Number.isFinite(score)) return 'var(--atc-gray)';
+    if (score < 400) return 'var(--atc-gray)';
+    if (score < 800) return 'var(--atc-brown)';
+    if (score < 1200) return 'var(--atc-green)';
+    if (score < 1600) return 'var(--atc-cyan)';
+    if (score < 2000) return 'var(--atc-blue)';
+    if (score < 2400) return 'var(--atc-yellow)';
+    if (score < 2800) return 'var(--atc-orange)';
+    return 'var(--atc-red)';
+  }
+  if (platform === 'leetcode') {
+    const key = label.toLowerCase();
+    if (key.includes('easy') || key.includes('简单')) return 'var(--lg-green)';
+    if (key.includes('med') || key.includes('中等')) return 'var(--lg-yellow)';
+    if (key.includes('hard') || key.includes('困难')) return 'var(--lg-red)';
+  }
+  return FALLBACK_BAND_COLORS[index % FALLBACK_BAND_COLORS.length];
+}
+
 export const SCHEMES_BY_PLATFORM: Record<Platform, DifficultyScheme[]> = {
   codeforces: NUMERIC_SCHEMES,
   atcoder: NUMERIC_SCHEMES,

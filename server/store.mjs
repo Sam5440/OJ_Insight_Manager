@@ -38,6 +38,37 @@ function maskSecret(value) {
 /** 支持保留非 AC 尝试记录的平台：可逐条还原每一次提交 */
 const ATTEMPT_PLATFORMS = new Set(['codeforces', 'atcoder', 'nowcoder']);
 
+/**
+ * 洛谷官方 8 级难度（order 0..6）→ CF/CP 等效参考分映射（用于计算平均难度）。
+ * - order 0 入门（红）     → 600
+ * - order 1 普及-（橙）    → 900
+ * - order 2 普及/提高-（黄）→ 1200
+ * - order 3 普及+/提高（绿）→ 1600
+ * - order 4 提高+/省选-（蓝）→ 2000
+ * - order 5 省选/NOI-（紫） → 2400
+ * - order 6 NOI/NOI+/CTSC（黑）→ 2900
+ * - order 7 未知/特殊（灰） → 不参与均分计算
+ */
+export const LUOGU_DIFFICULTY_SCORE = Object.freeze({
+  0: 600,
+  1: 900,
+  2: 1200,
+  3: 1600,
+  4: 2000,
+  5: 2400,
+  6: 2900,
+});
+
+function scoreForBucket(platform, bucket) {
+  if (!bucket || bucket.order >= 9999) return null;
+  if (platform === 'luogu') return LUOGU_DIFFICULTY_SCORE[bucket.order] ?? null;
+  if (platform === 'codeforces' || platform === 'atcoder' || platform === 'nowcoder') {
+    const val = Number(bucket.order);
+    return Number.isFinite(val) ? val : null;
+  }
+  return null;
+}
+
 /** 把任意输入收敛为合法代理配置；字段缺失或非法时回落到直连 */
 function normalizeProxyEntry(input) {
   const raw = input && typeof input === 'object' ? input : {};
@@ -1944,12 +1975,14 @@ export class Store {
             (!startDay || dayUtc8(s.epoch_second) >= startDay) && (!endDay || dayUtc8(s.epoch_second) <= endDay))
             .map((row) => this._withDifficulty(row))
           : [];
-        const gradable = buckets.filter((b) => b.order < 9999);
-        const gradedCount = gradable.reduce((sum, b) => sum + b.count, 0);
-        const avgDifficulty = gradedCount
-          ? Math.round(gradable.reduce((sum, b) => sum + b.order * b.count, 0) / gradedCount)
-          : null;
-        const hardest = gradable.slice().sort((a, b) => b.order - a.order)[0] || null;
+        const scoredEntries = buckets
+          .map((b) => ({ b, score: scoreForBucket(p, b) }))
+          .filter((x) => x.score != null);
+        const gradedCount = scoredEntries.reduce((sum, x) => sum + x.b.count, 0);
+        const gradedSum = scoredEntries.reduce((sum, x) => sum + x.score * x.b.count, 0);
+        const avgDifficulty = gradedCount ? Math.round(gradedSum / gradedCount) : null;
+        const hardest = scoredEntries.slice().sort((a, b) => b.score - a.score)[0]?.b || null;
+        const avgEstimated = p === 'luogu' && avgDifficulty != null;
         perPlatform[p] = {
           platform: p,
           first_ac: activityOnly ? null : first,
@@ -1959,8 +1992,10 @@ export class Store {
           active_days: days,
           activity: act,
           difficulty: buckets,
-          avg_difficulty: activityOnly ? null : avgDifficulty,
-          max_difficulty: activityOnly ? null : (hardest ? hardest.label : null),
+          avg_difficulty: avgDifficulty,
+          avg_difficulty_estimated: avgEstimated,
+          avg_difficulty_scope: p === 'luogu' ? 'lifetime' : 'range',
+          max_difficulty: hardest ? hardest.label : null,
           rating: this._latestRating(u.id, p),
           coverage: activityOnly ? 'activity' : (this._getStat(u.id + ':' + p, 'attempts_available') === '1' ? 'attempts' : 'accepted'),
           daily_points: activityOnly ? this._dailyActivityPoints(u.id, p, startDay, endDay) : this._dailySubmissionPoints(rows, startDay, endDay, u.id),
@@ -1973,12 +2008,23 @@ export class Store {
         activeDays += days;
         activity += act;
       }
-      // 单平台时直接平铺字段（旧界面兼容）；多平台时额外提供聚合值
+      // 单平台时直接平铺字段（旧界面兼容）；多平台时按各平台有效分值加权平均，避免混入原始标签序号
       const aggregateBuckets = selected.length === 1
         ? perPlatform[selected[0]].difficulty
         : this._mergeDifficulty(Object.values(difficultyByPlatform));
-      const graded = aggregateBuckets.filter((b) => b.order < 9999);
-      const gradedCount = graded.reduce((sum, b) => sum + b.count, 0);
+      let aggGradedSum = 0;
+      let aggGradedCount = 0;
+      let aggHardest = null;
+      let aggHardestScore = -Infinity;
+      for (const p of selected) {
+        for (const b of (difficultyByPlatform[p] || [])) {
+          const score = scoreForBucket(p, b);
+          if (score == null) continue;
+          aggGradedSum += score * b.count;
+          aggGradedCount += b.count;
+          if (score > aggHardestScore) { aggHardestScore = score; aggHardest = b; }
+        }
+      }
       const flat = selected.length === 1 ? perPlatform[selected[0]] : null;
       return {
         user_id: u.id, user_name: u.name, group_id: u.groupId || null,
@@ -1988,8 +2034,8 @@ export class Store {
         submission_total: flat ? flat.submission_total : submissionTotal,
         active_days: flat ? flat.active_days : activeDays,
         activity: flat ? flat.activity : activity,
-        avg_difficulty: flat ? flat.avg_difficulty : (gradedCount ? Math.round(graded.reduce((s, b) => s + b.order * b.count, 0) / gradedCount) : null),
-        max_difficulty: flat ? flat.max_difficulty : (graded.slice().sort((a, b) => b.order - a.order)[0]?.label ?? null),
+        avg_difficulty: flat ? flat.avg_difficulty : (aggGradedCount ? Math.round(aggGradedSum / aggGradedCount) : null),
+        max_difficulty: flat ? flat.max_difficulty : (aggHardest?.label ?? null),
         coverage: flat ? flat.coverage : 'accepted',
         rating: flat ? flat.rating : null,
         difficulty: aggregateBuckets,

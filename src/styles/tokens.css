@@ -214,6 +214,16 @@
   --atc-orange: #c2410c;
   --atc-red: #dc2626;
 
+  /* Luogu Difficulty Tier Colors (Light · WCAG-tuned) */
+  --lg-red: #e11d48;
+  --lg-orange: #ea580c;
+  --lg-yellow: #ca8a04;
+  --lg-green: #16a34a;
+  --lg-blue: #2563eb;
+  --lg-purple: #9333ea;
+  --lg-black: #27272a;
+  --lg-gray: #71717a;
+
   /* Kubai Icons surface blending */
   --ki-bg: #ffffff;
   --kl-bg: #ffffff;
@@ -333,6 +343,16 @@
   --atc-yellow: #fbbf24;
   --atc-orange: #fb923c;
   --atc-red: #f87171;
+
+  /* Luogu Difficulty Tier Colors (Dark · vibrant yet soft) */
+  --lg-red: #fb7185;
+  --lg-orange: #fb923c;
+  --lg-yellow: #facc15;
+  --lg-green: #4ade80;
+  --lg-blue: #60a5fa;
+  --lg-purple: #c084fc;
+  --lg-black: #d4d4d8;
+  --lg-gray: #9ca3af;
 
   /* Kubai Icons surface blending */
   --ki-bg: #141417;

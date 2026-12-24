@@ -297,6 +297,8 @@ export interface ComparePlatformSlice {
   activity: number;
   active_days: number;
   avg_difficulty: number | null;
+  avg_difficulty_estimated?: boolean;
+  avg_difficulty_scope?: 'range' | 'lifetime';
   max_difficulty: string | null;
   difficulty: DifficultyBucket[];
   rating: { rating: number | null; contest_name: string; epoch_second: number; tone?: RatingTone | null } | null;
