@@ -449,9 +449,7 @@ function TrendChart({
           className="pointer-events-none absolute top-0 z-10 flex w-[min(190px,90%)] -translate-x-1/2 flex-col gap-1 rounded-[var(--radius-md)] border border-border bg-popover p-2 text-xs text-popover-foreground shadow-[var(--shadow-md)]"
           style={{ left: `${Math.min(72, Math.max(28, ((hoverIdx! + 0.5) / Math.max(1, chartPoints.length)) * 100))}%` }}
         >
-          <div className="font-mono text-[0.6875rem] font-semibold text-foreground">
-            {hp.mergedStart ? `${hp.mergedStart} ~ ${hp.day}` : `${hp.day} ${wd(hp.day)}`}
-          </div>
+          <div className="font-mono text-[0.6875rem] font-semibold text-foreground">{hp.day} {wd(hp.day)}</div>
           <div className="font-mono tabular-nums text-foreground">{cnt(tipMain, tipSub)} {t('common.problemsUnit')}</div>
           {PLATFORM_ORDER.filter((p) => {
             const by = hp.by[p];
@@ -494,26 +492,26 @@ function TrendChart({
               y={pad.t}
               width={step}
               height={ih}
-              tabIndex={p.mergedStart ? -1 : 0}
-              role={p.mergedStart ? undefined : 'button'}
-              aria-label={p.mergedStart ? `${p.mergedStart} ~ ${p.day}: ${pointMain(p)}` : `${p.day}: ${pointMain(p)}`}
-              fill={!p.mergedStart && p.day === selectedDay ? 'color-mix(in srgb, var(--ok) 16%, transparent)' : 'transparent'}
+              tabIndex={p.merged ? -1 : 0}
+              role={p.merged ? undefined : 'button'}
+              aria-label={`${p.day}: ${pointMain(p)}`}
+              fill={!p.merged && p.day === selectedDay ? 'color-mix(in srgb, var(--ok) 16%, transparent)' : 'transparent'}
               onMouseEnter={() => setHoverIdx(i)}
               onFocus={() => setHoverIdx(i)}
               onBlur={() => setHoverIdx((cur) => (cur === i ? null : cur))}
-              onClick={() => { if (!p.mergedStart) onSelect(p.day); }}
-              onKeyDown={(e) => { if (!p.mergedStart && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onSelect(p.day); } }}
-              style={{ cursor: p.mergedStart ? 'default' : 'pointer', outline: 'none' }}
+              onClick={() => { if (!p.merged) onSelect(p.day); }}
+              onKeyDown={(e) => { if (!p.merged && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onSelect(p.day); } }}
+              style={{ cursor: p.merged ? 'default' : 'pointer', outline: 'none' }}
             />
           ))}
           {chartPoints.map((p, i) =>
-            i % dotEvery === 0 || (!p.mergedStart && p.day === selectedDay) ? (
+            i % dotEvery === 0 || (!p.merged && p.day === selectedDay) ? (
               <circle
                 key={p.day}
                 cx={x(i)}
                 cy={y(pointMain(p))}
-                r={!p.mergedStart && p.day === selectedDay ? 4 : 2.2}
-                fill={!p.mergedStart && p.day === selectedDay ? 'var(--ok)' : 'var(--panel)'}
+                r={!p.merged && p.day === selectedDay ? 4 : 2.2}
+                fill={!p.merged && p.day === selectedDay ? 'var(--ok)' : 'var(--panel)'}
                 stroke="var(--ok)"
                 strokeWidth={1.5}
                 style={{ pointerEvents: 'none' }}
@@ -533,9 +531,7 @@ function TrendChart({
               fontFamily="var(--font-mono)"
               textAnchor={i === 0 ? 'start' : i === chartPoints.length - 1 ? 'end' : 'middle'}
             >
-              {chartPoints[i]?.mergedStart
-                ? `${chartPoints[i]!.mergedStart!.slice(0, 7)} ~ ${chartPoints[i]!.day.slice(0, 7)}`
-                : chartPoints[i]?.day.slice(5)}
+              {chartPoints[i]?.day.slice(5)}
             </text>
           ))}
         </svg>

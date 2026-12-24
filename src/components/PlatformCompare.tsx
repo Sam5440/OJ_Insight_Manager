@@ -1378,7 +1378,7 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
                           {chartDailyPoints.map((point, di) => {
                             const count = Number(point.users?.[user.user_id]?.[dailyKey] || 0);
                             const barH = Math.max(count ? 3 : 1, (count / dailyPeak) * 24);
-                            const dayLabel = point.mergedStart ? `${point.mergedStart} ~ ${point.day}` : point.day;
+                            const dayLabel = point.day;
                             return (
                               <rect
                                 key={point.day}
@@ -1400,11 +1400,7 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
                   <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-3 font-mono text-[0.6875rem] text-subtle">
                     <span />
                     <div className="flex justify-between">
-                      <span>
-                        {chartDailyPoints[0]?.mergedStart
-                          ? `${chartDailyPoints[0]!.mergedStart!.slice(0, 7)} ~ ${chartDailyPoints[0]!.day.slice(0, 7)}`
-                          : chartDailyPoints[0]?.day.slice(5)}
-                      </span>
+                      <span>{chartDailyPoints[0]?.day.slice(5)}</span>
                       {chartDailyPoints.length > 2 && <span>{chartDailyPoints[Math.floor(chartDailyPoints.length / 2)]?.day.slice(5)}</span>}
                       <span>{chartDailyPoints[chartDailyPoints.length - 1]?.day.slice(5)}</span>
                     </div>
