@@ -117,7 +117,7 @@ export interface SyncResult {
 }
 
 export interface GroupInfo { id: string; name: string }
-export interface UserLite { id: string; name: string; groupId: string | null; adminOnly?: boolean }
+export interface UserLite { id: string; name: string; groupId: string | null; adminOnly?: boolean; pinned?: boolean }
 
 export interface SummaryItem extends SubmissionItem {
   userId: string;
@@ -137,6 +137,8 @@ export interface AdminUser {
   groupId: string | null;
   createdAt: number;
   adminOnly: boolean;
+  pinned?: boolean;
+  sortOrder?: number | null;
   accounts: Partial<Record<Platform, { account: string; secret: string }>>;
 }
 

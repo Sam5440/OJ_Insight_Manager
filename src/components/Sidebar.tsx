@@ -11,6 +11,7 @@ import {
   LockIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
+  PinIcon,
   SettingsIcon,
   ShieldCheckIcon,
   TrendingUpIcon,
@@ -298,6 +299,9 @@ export default function Sidebar({
             <div className="mb-1.5 flex items-center gap-1.5 px-2 text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
               <UsersIcon size={12} trigger="none" />
               <span>{t('nav.currentUser')}</span>
+              {currentUser?.pinned && (
+                <PinIcon size={11} className="text-[var(--ok)]" trigger="none" />
+              )}
               {currentUser?.adminOnly && (
                 <LockIcon size={12} className="ml-auto text-[var(--warn)]" trigger="none" />
               )}

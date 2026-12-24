@@ -463,6 +463,14 @@ async function handleAdmin(req, res, urlPath, query, body) {
       store.upsertUser(body);
       return ok(res, store.listUsers().map((u) => store.adminUser(u)));
     }
+    if (req.method === 'PUT' && urlPath === '/api/admin/users/reorder') {
+      store.reorderUsers(body.ids);
+      return ok(res, store.listUsers().map((u) => store.adminUser(u)));
+    }
+    if ((m = /^\/api\/admin\/users\/([\w-]+)\/pin$/.exec(urlPath)) && req.method === 'PUT') {
+      store.setUserPinned(m[1], body.pinned);
+      return ok(res, store.listUsers().map((u) => store.adminUser(u)));
+    }
     if ((m = /^\/api\/admin\/users\/([\w-]+)$/.exec(urlPath)) && req.method === 'DELETE') {
       store.deleteUser(m[1]);
       return ok(res, store.listUsers().map((u) => store.adminUser(u)));

@@ -10,7 +10,9 @@ import type { KubaiIconComponent, KubaiIconProps } from 'kubai-icons-react/line'
 
 import KActivity from 'kubai-icons-react/line/icons/activity';
 import KArchive from 'kubai-icons-react/line/icons/archive';
+import KArrowDown from 'kubai-icons-react/line/icons/arrow-down';
 import KArrowLeft from 'kubai-icons-react/line/icons/arrow-left';
+import KArrowUp from 'kubai-icons-react/line/icons/arrow-up';
 import KBell from 'kubai-icons-react/line/icons/bell';
 import KCalendarDays from 'kubai-icons-react/line/icons/calendar-days';
 import KChartBar from 'kubai-icons-react/line/icons/chart-bar';
@@ -50,6 +52,8 @@ import KMoon from 'kubai-icons-react/line/icons/moon';
 import KNetwork from 'kubai-icons-react/line/icons/network';
 import KPanelLeftClose from 'kubai-icons-react/line/icons/panel-left-close';
 import KPanelLeftOpen from 'kubai-icons-react/line/icons/panel-left-open';
+import KPin from 'kubai-icons-react/line/icons/pin';
+import KPinOff from 'kubai-icons-react/line/icons/pin-off';
 import KPlus from 'kubai-icons-react/line/icons/plus';
 import KPrinter from 'kubai-icons-react/line/icons/printer';
 import KRotateCcw from 'kubai-icons-react/line/icons/rotate-ccw';
@@ -102,7 +106,9 @@ function wrapLine(Icon: KubaiIconComponent, defaultStroke = 1.75) {
 export const ActivityIcon = wrapLine(KActivity);
 export const AlertTriangleIcon = wrapLine(KTriangleAlert);
 export const ArchiveIcon = wrapLine(KArchive);
+export const ArrowDownIcon = wrapLine(KArrowDown);
 export const ArrowLeftIcon = wrapLine(KArrowLeft);
+export const ArrowUpIcon = wrapLine(KArrowUp);
 export const BarChartIcon = wrapLine(KChartBar);
 export const BellIcon = wrapLine(KBell);
 export const CalendarDaysIcon = wrapLine(KCalendarDays);
@@ -142,6 +148,8 @@ export const MoonIcon = wrapLine(KMoon);
 export const NetworkIcon = wrapLine(KNetwork);
 export const PanelLeftCloseIcon = wrapLine(KPanelLeftClose);
 export const PanelLeftOpenIcon = wrapLine(KPanelLeftOpen);
+export const PinIcon = wrapLine(KPin);
+export const PinOffIcon = wrapLine(KPinOff);
 export const PlusIcon = wrapLine(KPlus, 2);
 export const PrinterIcon = wrapLine(KPrinter);
 export const RefreshIcon = wrapLine(KSync);

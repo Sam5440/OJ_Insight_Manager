@@ -17,6 +17,7 @@ import {
   InlineNotice,
   Input,
   MenuIcon,
+  PinIcon,
   PrinterIcon,
   Progress,
   RefreshIcon,
@@ -658,6 +659,12 @@ function InsightsPage({ groups, users, isAdmin, time }: { groups: GroupInfo[]; u
     return map;
   }, [users]);
 
+  const userMetaOf = useMemo(() => {
+    const map = new Map<string, { idx: number; pinned: boolean }>();
+    users.forEach((u, idx) => map.set(u.id, { idx, pinned: !!u.pinned }));
+    return map;
+  }, [users]);
+
   const shownCards = useMemo(() => {
     if (!cards) return null;
     let list = cards.cards;
@@ -666,10 +673,16 @@ function InsightsPage({ groups, users, isAdmin, time }: { groups: GroupInfo[]; u
     const primaryOf = (c: SummaryCards['cards'][number]) =>
       PLATFORM_ORDER.reduce((sum, p) => sum + countCellValue(c.cells[p], mode, 'cur'), 0);
     const sorted = list.slice();
-    if (sortBy === 'name') sorted.sort((a, b) => a.userName.localeCompare(b.userName, locale));
-    else sorted.sort((a, b) => primaryOf(b) - primaryOf(a) || b.totalCur - a.totalCur || a.userName.localeCompare(b.userName, locale));
+    sorted.sort((a, b) => {
+      const ma = userMetaOf.get(a.userId) || { idx: Number.MAX_SAFE_INTEGER, pinned: false };
+      const mb = userMetaOf.get(b.userId) || { idx: Number.MAX_SAFE_INTEGER, pinned: false };
+      if (ma.pinned !== mb.pinned) return mb.pinned ? 1 : -1;
+      if (ma.pinned && mb.pinned) return ma.idx - mb.idx;
+      if (sortBy === 'name') return a.userName.localeCompare(b.userName, locale);
+      return primaryOf(b) - primaryOf(a) || b.totalCur - a.totalCur || a.userName.localeCompare(b.userName, locale);
+    });
     return { ...cards, cards: sorted };
-  }, [cards, groupId, memberId, sortBy, groupOf, mode, locale]);
+  }, [cards, groupId, memberId, sortBy, groupOf, userMetaOf, mode, locale]);
 
   const shownBoard = useMemo(() => {
     if (!board) return null;
@@ -931,6 +944,9 @@ function InsightsPage({ groups, users, isAdmin, time }: { groups: GroupInfo[]; u
                         className="flex w-full items-center gap-2 border-b border-border-soft p-3 text-left transition-colors hover:bg-secondary/40 cursor-pointer"
                       >
                         <UserChip id={c.userId} className="max-w-[44%]">{c.userName}</UserChip>
+                        {userMetaOf.get(c.userId)?.pinned && (
+                          <PinIcon size={12} trigger="none" className="shrink-0 text-[var(--ok)]" />
+                        )}
                         <span className="min-w-0 flex-1 truncate text-xs text-subtle">{localizeServerLabel(c.groupName, locale)}</span>
                         <strong className="shrink-0 font-mono text-lg font-bold tabular-nums text-foreground">
                           <CountValue value={totalMain} sub={totalSub} />

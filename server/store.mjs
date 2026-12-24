@@ -274,7 +274,15 @@ export class Store {
   }
 
   listUsers() {
-    return this.data.users.slice().sort((a, b) => a.createdAt - b.createdAt);
+    return this.data.users.slice().sort((a, b) => {
+      const pa = a.pinned ? 1 : 0;
+      const pb = b.pinned ? 1 : 0;
+      if (pa !== pb) return pb - pa;
+      const oa = typeof a.sortOrder === 'number' ? a.sortOrder : Number.MAX_SAFE_INTEGER;
+      const ob = typeof b.sortOrder === 'number' ? b.sortOrder : Number.MAX_SAFE_INTEGER;
+      if (oa !== ob) return oa - ob;
+      return a.createdAt - b.createdAt;
+    });
   }
 
   /** adminView=false（访客视角）时隐藏 adminOnly 用户 */
@@ -285,7 +293,13 @@ export class Store {
   publicUsers(adminView = false) {
     return {
       groups: this.listGroups().map((g) => ({ id: g.id, name: g.name })),
-      users: this.visibleUsers(adminView).map((u) => ({ id: u.id, name: u.name, groupId: u.groupId, adminOnly: !!u.adminOnly })),
+      users: this.visibleUsers(adminView).map((u) => ({
+        id: u.id,
+        name: u.name,
+        groupId: u.groupId,
+        adminOnly: !!u.adminOnly,
+        pinned: !!u.pinned,
+      })),
     };
   }
 
@@ -325,11 +339,13 @@ export class Store {
       groupId: u.groupId ?? null,
       createdAt: u.createdAt,
       adminOnly: !!u.adminOnly,
+      pinned: !!u.pinned,
+      sortOrder: typeof u.sortOrder === 'number' ? u.sortOrder : null,
       accounts: this.data.accounts[u.id] || {},
     };
   }
 
-  upsertUser({ id, name, groupId, adminOnly }) {
+  upsertUser({ id, name, groupId, adminOnly, pinned }) {
     const trimmed = String(name || '').trim();
     if (!trimmed) throw new Error('用户名不能为空');
     if (groupId && !this.data.groups.some((g) => g.id === groupId)) throw new Error('分组不存在');
@@ -338,9 +354,63 @@ export class Store {
       u.name = trimmed;
       u.groupId = groupId || null;
       if (adminOnly !== undefined) u.adminOnly = !!adminOnly;
+      if (pinned !== undefined) u.pinned = !!pinned;
     } else {
-      this.data.users.push({ id: newId('u'), name: trimmed, groupId: groupId || null, adminOnly: !!adminOnly, createdAt: nowEpoch() });
+      const existing = this.listUsers();
+      existing.forEach((x, idx) => {
+        if (typeof x.sortOrder !== 'number') x.sortOrder = idx;
+      });
+      const maxOrder = existing.reduce((m, x) => (x.sortOrder > m ? x.sortOrder : m), -1);
+      this.data.users.push({
+        id: newId('u'),
+        name: trimmed,
+        groupId: groupId || null,
+        adminOnly: !!adminOnly,
+        pinned: !!pinned,
+        sortOrder: maxOrder + 1,
+        createdAt: nowEpoch(),
+      });
     }
+    this.persist();
+  }
+
+  setUserPinned(id, pinned) {
+    const u = this.getUser(id);
+    const nextPinned = !!pinned;
+    if (!!u.pinned === nextPinned) return;
+    const ordered = this.listUsers().filter((x) => x.id !== id);
+    u.pinned = nextPinned;
+    // Newly pinned user goes to the end of pinned group; unpinned goes to top of normal group
+    const firstUnpinned = ordered.findIndex((x) => !x.pinned);
+    const insertAt = firstUnpinned < 0 ? ordered.length : firstUnpinned;
+    ordered.splice(insertAt, 0, u);
+    ordered.forEach((x, idx) => { x.sortOrder = idx; });
+    this.data.users = ordered;
+    this.persist();
+  }
+
+  reorderUsers(orderedIds) {
+    if (!Array.isArray(orderedIds)) throw new Error('排序参数必须为数组');
+    const byId = new Map(this.data.users.map((u) => [u.id, u]));
+    const seen = new Set();
+    const next = [];
+    for (const rawId of orderedIds) {
+      const id = String(rawId || '');
+      if (seen.has(id)) continue;
+      const u = byId.get(id);
+      if (!u) continue;
+      seen.add(id);
+      next.push(u);
+    }
+    for (const u of this.listUsers()) {
+      if (!seen.has(u.id)) next.push(u);
+    }
+    // Keep pinned users grouped ahead of unpinned users while honoring relative order inside each group
+    const pinnedList = next.filter((u) => u.pinned);
+    const normalList = next.filter((u) => !u.pinned);
+    const merged = [...pinnedList, ...normalList];
+    merged.forEach((u, idx) => { u.sortOrder = idx; });
+    this.data.users = merged;
     this.persist();
   }
 

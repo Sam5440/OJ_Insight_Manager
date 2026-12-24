@@ -419,8 +419,12 @@ export const adminApi = {
   overview: () => adminReq<AdminOverview>('GET', '/api/admin/overview'),
   upsertGroup: (id: string | null, name: string) => adminReq<GroupInfo[]>('PUT', '/api/admin/groups', { id, name }),
   deleteGroup: (id: string) => adminReq<GroupInfo[]>('DELETE', `/api/admin/groups/${id}`),
-  upsertUser: (id: string | null, name: string, groupId: string | null, adminOnly?: boolean) =>
-    adminReq<AdminOverview['users']>('PUT', '/api/admin/users', { id, name, groupId, ...(adminOnly !== undefined ? { adminOnly } : {}) }),
+  upsertUser: (id: string | null, name: string, groupId: string | null, adminOnly?: boolean, pinned?: boolean) =>
+    adminReq<AdminOverview['users']>('PUT', '/api/admin/users', { id, name, groupId, ...(adminOnly !== undefined ? { adminOnly } : {}), ...(pinned !== undefined ? { pinned } : {}) }),
+  setUserPinned: (id: string, pinned: boolean) =>
+    adminReq<AdminOverview['users']>('PUT', `/api/admin/users/${encodeURIComponent(id)}/pin`, { pinned }),
+  reorderUsers: (ids: string[]) =>
+    adminReq<AdminOverview['users']>('PUT', '/api/admin/users/reorder', { ids }),
   deleteUser: (id: string) => adminReq<AdminOverview['users']>('DELETE', `/api/admin/users/${id}`),
   saveAccount: (userId: string, platform: Platform, account: string, secret: string) =>
     adminReq<unknown>('PUT', `/api/admin/users/${userId}/accounts`, { platform, account, secret }),

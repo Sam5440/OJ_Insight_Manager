@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIcon,
   ArchiveIcon,
+  ArrowDownIcon,
   ArrowLeftIcon,
+  ArrowUpIcon,
   Badge,
   BellIcon,
   Button,
@@ -22,6 +24,8 @@ import {
   LockIcon,
   LogOutIcon,
   PasswordInput,
+  PinIcon,
+  PinOffIcon,
   PlusIcon,
   RefreshIcon,
   RotateCcwIcon,
@@ -360,47 +364,125 @@ function UsersTab({ overview, reload }: { overview: AdminOverview; reload: () =>
     setSelectedId(id);
   };
 
+  const [orderBusy, setOrderBusy] = useState(false);
+
+  const togglePin = async (u: AdminOverview['users'][number]) => {
+    setOrderBusy(true);
+    try {
+      await adminApi.setUserPinned(u.id, !u.pinned);
+      showToast(t('common.saved'), { tone: 'success' });
+      await reload();
+    } catch (e) {
+      showToast(errText(e), { tone: 'error' });
+    } finally {
+      setOrderBusy(false);
+    }
+  };
+
+  const moveUser = async (index: number, delta: -1 | 1) => {
+    const list = overview.users;
+    const target = index + delta;
+    if (target < 0 || target >= list.length) return;
+    if (!!list[index].pinned !== !!list[target].pinned) return;
+    const ids = list.map((x) => x.id);
+    [ids[index], ids[target]] = [ids[target], ids[index]];
+    setOrderBusy(true);
+    try {
+      await adminApi.reorderUsers(ids);
+      showToast(t('common.saved'), { tone: 'success' });
+      await reload();
+    } catch (e) {
+      showToast(errText(e), { tone: 'error' });
+    } finally {
+      setOrderBusy(false);
+    }
+  };
+
   return (
-    <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)] items-start">
+    <div className="grid gap-4 lg:grid-cols-[340px_minmax(0,1fr)] items-start">
       <Card>
         <CardHeader>
           <CardTitleGroup eyebrow="MEMBERS" title={`${t('admin.tab.users')} (${overview.users.length})`} />
         </CardHeader>
         <NewUserForm overview={overview} reload={reload} />
         <div className="flex flex-col gap-1 border-t border-border-soft pt-3">
-          {overview.users.map((u) => {
+          {overview.users.map((u, idx) => {
             const idle = idleMap.get(u.id);
             const active = selected?.id === u.id;
             const boundCount = Object.values(u.accounts || {}).filter((a) => a?.account).length;
+            const canMoveUp = idx > 0 && !!overview.users[idx - 1].pinned === !!u.pinned;
+            const canMoveDown = idx < overview.users.length - 1 && !!overview.users[idx + 1].pinned === !!u.pinned;
             return (
-              <button
+              <div
                 key={u.id}
-                type="button"
-                onClick={() => void pickUser(u.id)}
                 className={cn(
-                  'flex w-full flex-col gap-0.5 rounded-[var(--radius-sm)] border p-2.5 text-left transition-colors cursor-pointer',
+                  'flex w-full items-center gap-1 rounded-[var(--radius-sm)] border p-1 transition-colors',
                   active
                     ? 'border-border-strong bg-secondary text-foreground'
                     : 'border-transparent hover:bg-secondary/50 text-foreground',
                 )}
               >
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <strong className="truncate text-sm font-semibold">{u.name}</strong>
-                  {u.adminOnly && (
-                    <Badge variant="warn" className="gap-1">
-                      <LockIcon size={10} trigger="none" />
-                    </Badge>
-                  )}
-                  {idle && (
-                    <Badge variant="bad" className="ml-auto font-mono tabular-nums">
-                      {idle.idle_days == null ? '—' : `${idle.idle_days}d`}
-                    </Badge>
-                  )}
+                <button
+                  type="button"
+                  onClick={() => void pickUser(u.id)}
+                  className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-[var(--radius-xs)] px-1.5 py-1.5 text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {u.pinned && <PinIcon size={12} trigger="none" className="shrink-0 text-[var(--ok)]" />}
+                    <strong className="truncate text-sm font-semibold">{u.name}</strong>
+                    {u.adminOnly && (
+                      <Badge variant="warn" className="gap-1">
+                        <LockIcon size={10} trigger="none" />
+                      </Badge>
+                    )}
+                    {idle && (
+                      <Badge variant="bad" className="ml-auto font-mono tabular-nums">
+                        {idle.idle_days == null ? '—' : `${idle.idle_days}d`}
+                      </Badge>
+                    )}
+                  </div>
+                  <span className="truncate font-mono text-[0.6875rem] text-subtle">
+                    {groupNameOf(u.groupId)} · {boundCount}/6
+                  </span>
+                </button>
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <button
+                    type="button"
+                    disabled={orderBusy}
+                    onClick={() => void togglePin(u)}
+                    title={t(u.pinned ? 'admin.users.unpin' : 'admin.users.pin')}
+                    aria-label={`${t(u.pinned ? 'admin.users.unpin' : 'admin.users.pin')} ${u.name}`}
+                    className={cn(
+                      'inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-xs)] transition-colors cursor-pointer disabled:opacity-40',
+                      u.pinned
+                        ? 'text-[var(--ok)] hover:bg-background/70'
+                        : 'text-subtle hover:bg-background/70 hover:text-foreground',
+                    )}
+                  >
+                    {u.pinned ? <PinOffIcon size={13} trigger="none" /> : <PinIcon size={13} trigger="none" />}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={orderBusy || !canMoveUp}
+                    onClick={() => void moveUser(idx, -1)}
+                    title={t('admin.users.moveUp')}
+                    aria-label={`${t('admin.users.moveUp')} ${u.name}`}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-xs)] text-subtle hover:bg-background/70 hover:text-foreground transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                  >
+                    <ArrowUpIcon size={13} trigger="none" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={orderBusy || !canMoveDown}
+                    onClick={() => void moveUser(idx, 1)}
+                    title={t('admin.users.moveDown')}
+                    aria-label={`${t('admin.users.moveDown')} ${u.name}`}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-xs)] text-subtle hover:bg-background/70 hover:text-foreground transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                  >
+                    <ArrowDownIcon size={13} trigger="none" />
+                  </button>
                 </div>
-                <span className="truncate font-mono text-[0.6875rem] text-subtle">
-                  {groupNameOf(u.groupId)} · {boundCount}/6
-                </span>
-              </button>
+              </div>
             );
           })}
           {!overview.users.length && <EmptyState icon="inbox" size="sm" title={t('common.noData')} />}
@@ -500,6 +582,7 @@ function UserEditor({
   const [name, setName] = useState(user.name);
   const [groupId, setGroupId] = useState(user.groupId || '');
   const [adminOnly, setAdminOnly] = useState(!!user.adminOnly);
+  const [pinned, setPinned] = useState(!!user.pinned);
   const [bindings, setBindings] = useState<Record<Platform, { account: string; secret: string }>>(() => {
     const next = {} as Record<Platform, { account: string; secret: string }>;
     for (const p of PLATFORM_ORDER) {
@@ -511,7 +594,7 @@ function UserEditor({
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
-  const profileDirty = name.trim() !== user.name || (groupId || null) !== (user.groupId ?? null) || adminOnly !== !!user.adminOnly;
+  const profileDirty = name.trim() !== user.name || (groupId || null) !== (user.groupId ?? null) || adminOnly !== !!user.adminOnly || pinned !== !!user.pinned;
   const isDirty = (p: Platform) =>
     (user.accounts?.[p]?.account || '') !== bindings[p].account ||
     (user.accounts?.[p]?.secret || '') !== bindings[p].secret;
@@ -546,7 +629,7 @@ function UserEditor({
     }
     setSaving(true);
     try {
-      if (profileDirty) await adminApi.upsertUser(user.id, name.trim(), groupId || null, adminOnly);
+      if (profileDirty) await adminApi.upsertUser(user.id, name.trim(), groupId || null, adminOnly, pinned);
       if (dirtyPlatforms.length) {
         await Promise.all(
           dirtyPlatforms.map((p) => adminApi.saveAccount(user.id, p, bindings[p].account, bindings[p].secret)),
@@ -686,7 +769,8 @@ function UserEditor({
             options={[{ value: '', label: t('common.ungrouped') }, ...overview.groups.map((g) => ({ value: g.id, label: g.name }))]}
           />
         </Field>
-        <div className="flex h-9 items-center sm:col-span-2 lg:col-span-1">
+        <div className="flex flex-wrap h-auto min-h-9 items-center gap-4 sm:col-span-2 lg:col-span-1">
+          <Checkbox checked={pinned} onCheckedChange={setPinned} label={t('admin.users.pinnedLabel')} />
           <Checkbox checked={adminOnly} onCheckedChange={setAdminOnly} label={t('admin.users.adminOnlyLabel')} />
         </div>
       </div>
