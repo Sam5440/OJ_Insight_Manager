@@ -101,16 +101,19 @@ export function resolveTimeFilter(state: {
   period: CardPeriod;
   anchor: string;
   rangeSel: InsightRange;
-}): { start: string; end: string; atCurrent: boolean } {
+}, totalStart?: string | null): { start: string; end: string; atCurrent: boolean } {
   let span: { start: string; end: string };
+  const end = today();
+  const fallbackTotalStart = isDayStr(totalStart) && totalStart <= end ? totalStart : end;
   if (state.base === 'range') {
     span = { start: state.rangeSel.start, end: state.rangeSel.end };
   } else if (state.period === 'total') {
-    span = { start: '2000-01-01', end: today() };
+    // 总计：从用户最早一条有记录的数据日期开始，而不是固定 2000-01-01
+    span = { start: fallbackTotalStart, end };
   } else {
-    span = periodSpan(state.period, state.anchor) || { start: '2000-01-01', end: today() };
+    span = periodSpan(state.period, state.anchor) || { start: fallbackTotalStart, end };
   }
-  return { ...span, atCurrent: span.end >= today() };
+  return { ...span, atCurrent: span.end >= end };
 }
 
 export function insightPresets(locale: Locale = 'zh-CN'): Array<InsightRange & { label: string; hint: string }> {

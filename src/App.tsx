@@ -261,7 +261,18 @@ export default function App() {
     setTime((prev) => ({ ...prev, draftEnd: day }));
   }, []);
 
-  const resolved = useMemo(() => resolveTimeFilter(time), [time]);
+  const totalStart = useMemo(() => {
+    const personalPage = page === 'overview' || page === 'report' || page === 'export' ||
+      PLATFORM_ORDER.includes(page as Platform);
+    const source = personalPage
+      ? users.filter((u) => u.id === currentUserId)
+      : users;
+    const days = source
+      .map((u) => u.first_day)
+      .filter((day): day is string => isDayStr(day));
+    return days.length ? days.sort()[0] : today();
+  }, [page, currentUserId, users]);
+  const resolved = useMemo(() => resolveTimeFilter(time, totalStart), [time, totalStart]);
   const filter = useMemo<TimeFilter>(() => ({ ...time, ...resolved }), [time, resolved]);
   const range = useMemo(() => ({ start: filter.start, end: filter.end }), [filter.start, filter.end]);
   const timeControls = useMemo<TimeFilterControls>(() => ({

@@ -300,7 +300,42 @@ export class Store {
     return adminView ? this.listUsers() : this.listUsers().filter((u) => !u.adminOnly);
   }
 
+  /** 每位用户最早一条有记录数据的 UTC+8 日期（提交/尝试/活动计数综合） */
+  _firstRecordDays(userIds = null) {
+    const allow = userIds ? new Set(userIds) : null;
+    const out = new Map();
+    const bumpEpoch = (userId, epoch) => {
+      if (allow && !allow.has(userId)) return;
+      const ts = Number(epoch);
+      if (!Number.isFinite(ts) || ts <= 0) return;
+      const day = dayUtc8(ts);
+      const cur = out.get(userId);
+      if (cur == null || day < cur) out.set(userId, day);
+    };
+    const bumpDay = (userId, day) => {
+      if (allow && !allow.has(userId)) return;
+      const value = String(day || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return;
+      const cur = out.get(userId);
+      if (cur == null || value < cur) out.set(userId, value);
+    };
+    for (const row of this.data.submissions || []) bumpEpoch(row.userId, row.epoch_second);
+    for (const row of this.data.attempts || []) bumpEpoch(row.userId, row.epoch_second);
+    for (const row of this.data.dailyCounts || []) {
+      if (Number(row.count) > 0) bumpDay(row.userId, row.day);
+    }
+    for (const row of this.data.dailyAggregates || []) {
+      if (Number(row.count) > 0) bumpDay(row.userId, row.day);
+    }
+    return out;
+  }
+
+  _firstRecordDay(userId) {
+    return this._firstRecordDays([userId]).get(userId) || null;
+  }
+
   publicUsers(adminView = false) {
+    const firstDays = this._firstRecordDays(this.visibleUsers(adminView).map((u) => u.id));
     return {
       groups: this.listGroups().map((g) => ({ id: g.id, name: g.name })),
       users: this.visibleUsers(adminView).map((u) => ({
@@ -309,6 +344,7 @@ export class Store {
         groupId: u.groupId,
         adminOnly: !!u.adminOnly,
         pinned: !!u.pinned,
+        first_day: firstDays.get(u.id) || null,
       })),
     };
   }
@@ -2068,6 +2104,25 @@ export class Store {
     }
   }
 
+  /** 总计区间（从最早记录日到今日）直接全量读取，不受后台查询范围上限约束 */
+  _isFullHistoryRange(startDay, endDay, userIds = null) {
+    if (!startDay || !endDay) return true;
+    if (String(startDay) === TOTAL_RANGE_START_DAY) return true;
+    if (String(endDay) < todayUtc8()) return false;
+    const firstDays = this._firstRecordDays(userIds);
+    if (!firstDays.size) return true;
+    const earliest = [...firstDays.values()].sort()[0];
+    return String(startDay) <= earliest;
+  }
+
+  _validateScopedQueryRange(startDay, endDay, userIds = null) {
+    if (!startDay && !endDay) return;
+    const limit = this._isFullHistoryRange(startDay, endDay, userIds)
+      ? 0
+      : this.querySettings().maxRangeDays;
+    this._validateQueryRange(startDay, endDay, limit);
+  }
+
   _dailyComparisonPoints(platform, users, startDay, endDay) {
     const days = [];
     if (startDay && endDay) {
@@ -2127,7 +2182,7 @@ export class Store {
     if (user.adminOnly && !adminView) throw new Error('用户不存在');
     const selected = platforms && platforms.length ? [...new Set(platforms)] : PLATFORMS;
     if (selected.some((p) => !PLATFORMS.includes(p))) throw new Error('包含不支持的平台');
-    if (startDay || endDay) this._validateQueryRange(startDay, endDay);
+    this._validateScopedQueryRange(startDay, endDay, [userId]);
     const limit = Math.min(5000, Math.max(1, Number(options.limit) || 500));
     const offset = Math.max(0, Number(options.offset) || 0);
     const query = { problemKey: String(options.problemKey || ''), q: String(options.q || '').trim() };
@@ -2227,10 +2282,10 @@ export class Store {
     if (selected.some((p) => !PLATFORMS.includes(p))) throw new Error('不支持的平台');
     const ids = [...new Set(userIds)].filter(Boolean);
     if (ids.length > 50) throw new Error('一次最多比较 50 名用户');
-    if (startDay || endDay) this._validateQueryRange(startDay, endDay);
     const visible = this.visibleUsers(adminView);
     if (ids.some((id) => !visible.some((u) => u.id === id))) throw new Error('用户不存在');
     const users = visible.filter((u) => ids.length === 0 || ids.includes(u.id));
+    this._validateScopedQueryRange(startDay, endDay, users.map((u) => u.id));
     const resultUsers = users.map((u) => {
       const perPlatform = {};
       const difficultyByPlatform = {};
@@ -2360,7 +2415,7 @@ export class Store {
     if (!PLATFORMS.includes(platform)) throw new Error('不支持的平台');
     const user = this.getUser(userId);
     if (!user || (user.adminOnly && !adminView)) throw new Error('用户不存在');
-    if (startDay || endDay) this._validateQueryRange(startDay, endDay);
+    this._validateScopedQueryRange(startDay, endDay, [userId]);
     const numeric = platform === 'codeforces' || platform === 'atcoder';
     const luoguExact = platform === 'luogu' && !this._platformActivityOnly(userId + ':' + platform);
     const target = order === null || order === undefined || order === '' ? null : Number(order);

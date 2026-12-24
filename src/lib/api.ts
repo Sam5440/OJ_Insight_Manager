@@ -136,7 +136,17 @@ export const api = isTauri
       verifyAdmin: async () => ({ admin: true as const, username: 'local' }),
       health: async (): Promise<HealthInfo> => ({ ok: true, scheduler: { running: false, enabled: false, sync_all_remaining: 0 } }),
       storageInfo: () => invoke<StorageInfo>('get_storage_info'),
-      users: async () => ({ groups: [] as GroupInfo[], users: [LOCAL_USER] }),
+      users: async () => {
+        let firstDay: string | null = null;
+        try {
+          const rows = await invoke<SubmissionLike[]>('get_all_submissions');
+          for (const row of rows) {
+            const day = toDay(row.epoch_second);
+            if (!firstDay || day < firstDay) firstDay = day;
+          }
+        } catch { /* ignore */ }
+        return { groups: [] as GroupInfo[], users: [{ ...LOCAL_USER, first_day: firstDay }] };
+      },
       getStatuses: (_userId: string) => invoke<SyncStatus[]>('get_sync_statuses'),
       syncPlatform: (_userId: string, platform: Platform, full = false) =>
         invoke<SyncResult>('sync_platform', { platform, full }),
