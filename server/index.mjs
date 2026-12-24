@@ -286,6 +286,7 @@ async function handlePublic(req, res, urlPath, query, body) {
         return ok(res, store.userPlatforms(userId, raw.length ? raw : null, query.get('start') || null, query.get('end') || null, adminView, {
           limit: query.get('limit'), offset: query.get('offset'), problemKey: query.get('problemKey') || query.get('problem_key'),
           q: query.get('q'), grouped: query.get('grouped'),
+          acceptedOnly: query.get('acceptedOnly') || query.get('accepted_only'),
         }));
       } catch (e) { return fail(res, 400, e.message); }
     }

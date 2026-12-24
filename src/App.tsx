@@ -20,6 +20,7 @@ import {
   PrinterIcon,
   Progress,
   RefreshIcon,
+  SearchIcon,
   Segmented,
   Select,
   ShieldCheckIcon,
@@ -53,6 +54,7 @@ import {
   useCountMode,
 } from './components/AnalyticsPrimitives';
 import { PageHeader, RecordListRow, ThemeLangControls } from './components/PageChrome';
+import { SubmissionRecordRow } from './components/SubmissionPrimitives';
 import { adminApi, api, isTauri } from './lib/api';
 import { exportHeatmap, exportSubmissionsCsv } from './lib/export';
 import { errText } from './lib/errors';
@@ -61,6 +63,7 @@ import { today } from './lib/date';
 import { useI18n } from './lib/i18n';
 import {
   customDays,
+  ensureMinSpanDays,
   insightPresets,
   isDayStr,
   PERIODS,
@@ -92,12 +95,14 @@ import type {
   Metric,
   Platform,
   RatingData,
+  RecordItem,
   Snapshot,
   SummaryCards,
   SummaryItem,
   SyncStatus,
   TeamFeedItem,
   UserLite,
+  UserPlatformData,
 } from './types';
 
 type TimeState = {
@@ -1080,6 +1085,26 @@ function DashboardPage({
   const { t, locale, formatNumber } = useI18n();
   const title = platform ? getPlatformName(platform, locale) : t('dash.overviewTitle', { name: userName || '—' });
   const range = { start: time.filter.start, end: time.filter.end };
+  const heatmapSpan = useMemo(() => ensureMinSpanDays(range.start, range.end, 365), [range.start, range.end]);
+  const [paddedDaily, setPaddedDaily] = useState<Snapshot['daily'] | null>(null);
+  const [heatmapLoading, setHeatmapLoading] = useState(false);
+
+  useEffect(() => {
+    if (!heatmapSpan.padded || !userId) {
+      setPaddedDaily(null);
+      setHeatmapLoading(false);
+      return;
+    }
+    let alive = true;
+    setHeatmapLoading(true);
+    api.snapshot(userId, platform, heatmapSpan.start, heatmapSpan.end, metric)
+      .then((d) => { if (alive) setPaddedDaily(d.daily); })
+      .catch(() => { if (alive) setPaddedDaily(null); })
+      .finally(() => { if (alive) setHeatmapLoading(false); });
+    return () => { alive = false; };
+  }, [heatmapSpan.padded, heatmapSpan.start, heatmapSpan.end, userId, platform, metric]);
+
+  const heatmapDaily = heatmapSpan.padded ? (paddedDaily ?? snapshot.daily) : snapshot.daily;
 
   return (
     <div className="flex flex-col gap-4 min-w-0">
@@ -1139,41 +1164,238 @@ function DashboardPage({
 
       <Card>
         <CardHeader>
-          <CardTitleGroup eyebrow={`${range.start} — ${range.end}`} title={t('dash.heatmapTitle')} description={t('dash.heatmapRange')} />
-          {loading && <span className="text-xs text-subtle">{t('common.loading')}</span>}
+          <CardTitleGroup
+            eyebrow={`${heatmapSpan.start} — ${heatmapSpan.end}`}
+            title={t('dash.heatmapTitle')}
+            description={heatmapSpan.padded ? t('dash.heatmapPadded') : t('dash.heatmapRange')}
+          />
+          {(loading || heatmapLoading) && <span className="text-xs text-subtle">{t('common.loading')}</span>}
         </CardHeader>
-        <Heatmap startDay={range.start} endDay={range.end} daily={snapshot.daily} onDay={onDay} />
+        <Heatmap startDay={heatmapSpan.start} endDay={heatmapSpan.end} daily={heatmapDaily} onDay={onDay} />
       </Card>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader><CardTitleGroup eyebrow="PLATFORMS" title={t('dash.platforms')} /></CardHeader>
-          <PlatformSummaryList rows={snapshot.platforms} onSelect={onPlatform} />
-        </Card>
-        <Card>
-          <CardHeader><CardTitleGroup eyebrow="DIFFICULTY" title={t('dash.difficulty')} /></CardHeader>
-          <DifficultyDistribution data={snapshot.difficulty} showSummary />
-        </Card>
-      </div>
+      <Card>
+        <CardHeader><CardTitleGroup eyebrow="PLATFORMS" title={t('dash.platforms')} /></CardHeader>
+        <PlatformSummaryList rows={snapshot.platforms} onSelect={onPlatform} />
+      </Card>
 
       <Card>
-        <CardHeader><CardTitleGroup eyebrow="RECENT" title={t('dash.recent')} /></CardHeader>
-        {!snapshot.recent.length ? (
-          <EmptyState icon="inbox" size="sm" title={t('dash.recentEmpty')} />
+        <CardHeader><CardTitleGroup eyebrow="DIFFICULTY" title={t('dash.difficulty')} /></CardHeader>
+        <DifficultyDistribution data={snapshot.difficulty} showSummary />
+      </Card>
+
+      <RatingPanel userId={userId} lockPlatform={platform} formatNumber={formatNumber} />
+
+      <UserSubmissionsPanel userId={userId} lockPlatform={platform} rangeStart={range.start} rangeEnd={range.end} />
+    </div>
+  );
+}
+
+const SUBMISSIONS_PAGE_SIZE = 50;
+
+/** Complete submission log panel placed below Rating History on personal overview & single-platform pages */
+function UserSubmissionsPanel({
+  userId,
+  lockPlatform,
+  rangeStart,
+  rangeEnd,
+}: {
+  userId: string;
+  lockPlatform: Platform | null;
+  rangeStart: string;
+  rangeEnd: string;
+}) {
+  const { t, locale, formatNumber } = useI18n();
+  const [acceptedOnly, setAcceptedOnly] = useState(false);
+  const [scope, setScope] = useState<'all' | 'range'>('all');
+  const [platformFilter, setPlatformFilter] = useState<string>('');
+  const [queryInput, setQueryInput] = useState('');
+  const [query, setQuery] = useState('');
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const [records, setRecords] = useState<RecordItem[]>([]);
+  const [summary, setSummary] = useState<UserPlatformData['record_summary']>(undefined);
+  const [total, setTotal] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState('');
+  const reqSeqRef = useRef(0);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(queryInput.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [queryInput]);
+
+  const effectivePlatforms = useMemo<Platform[]>(
+    () => (lockPlatform ? [lockPlatform] : platformFilter ? [platformFilter as Platform] : []),
+    [lockPlatform, platformFilter],
+  );
+  const effectiveStart = scope === 'range' ? rangeStart : null;
+  const effectiveEnd = scope === 'range' ? rangeEnd : null;
+
+  useEffect(() => {
+    if (!userId) {
+      setRecords([]);
+      setSummary(undefined);
+      setTotal(0);
+      setOffset(0);
+      return;
+    }
+    const seq = ++reqSeqRef.current;
+    setLoading(true);
+    setError('');
+    api.userPlatforms(userId, effectivePlatforms, effectiveStart, effectiveEnd, {
+      limit: SUBMISSIONS_PAGE_SIZE,
+      offset: 0,
+      q: query || undefined,
+      acceptedOnly,
+    })
+      .then((data) => {
+        if (reqSeqRef.current !== seq) return;
+        const rows = data.records || [];
+        setRecords(rows);
+        setSummary(data.record_summary);
+        setTotal(data.total ?? rows.length);
+        setOffset((data.offset || 0) + rows.length);
+      })
+      .catch((e) => {
+        if (reqSeqRef.current !== seq) return;
+        setError(errText(e));
+      })
+      .finally(() => {
+        if (reqSeqRef.current === seq) setLoading(false);
+      });
+  }, [userId, effectivePlatforms, effectiveStart, effectiveEnd, query, acceptedOnly, refreshKey]);
+
+  const loadMore = async () => {
+    if (!userId || loadingMore) return;
+    const seq = ++reqSeqRef.current;
+    setLoadingMore(true);
+    try {
+      const data = await api.userPlatforms(userId, effectivePlatforms, effectiveStart, effectiveEnd, {
+        limit: SUBMISSIONS_PAGE_SIZE,
+        offset,
+        q: query || undefined,
+        acceptedOnly,
+      });
+      if (reqSeqRef.current !== seq) return;
+      const rows = data.records || [];
+      setRecords((prev) => [...prev, ...rows]);
+      setSummary(data.record_summary);
+      setTotal(data.total ?? (offset + rows.length));
+      setOffset((data.offset || offset) + rows.length);
+    } catch (e) {
+      if (reqSeqRef.current !== seq) return;
+      setError(errText(e));
+    } finally {
+      if (reqSeqRef.current === seq) setLoadingMore(false);
+    }
+  };
+
+  const platformOptions = useMemo(() => [
+    { value: '', label: t('feed.allPlatforms') },
+    ...PLATFORM_ORDER.map((p) => ({ value: p, label: getPlatformName(p, locale) })),
+  ], [t, locale]);
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitleGroup
+          eyebrow="SUBMISSIONS"
+          title={t('dash.allSubmissions')}
+          description={t('dash.allSubmissionsDesc')}
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          {summary && (
+            <Badge variant="outline" className="font-mono text-[0.6875rem] tabular-nums">
+              {t('dash.submissionsSummary', {
+                total: formatNumber(summary.total),
+                ac: formatNumber(summary.accepted),
+                failed: formatNumber(summary.attempts),
+              })}
+            </Badge>
+          )}
+          <Button variant="outline" size="xs" loading={loading} onClick={() => setRefreshKey((v) => v + 1)}>
+            <RefreshIcon size={13} trigger="parent" />
+            <span>{t('common.refresh')}</span>
+          </Button>
+        </div>
+      </CardHeader>
+
+      <div className="flex flex-col gap-3 border-t border-border-soft pt-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Segmented
+            size="sm"
+            ariaLabel={t('dash.allSubmissions')}
+            value={acceptedOnly ? 'ac' : 'all'}
+            onValueChange={(v) => setAcceptedOnly(v === 'ac')}
+            options={[
+              { value: 'all', label: t('dash.filterAll') },
+              { value: 'ac', label: t('dash.filterAcceptedOnly') },
+            ]}
+          />
+          <Segmented
+            size="sm"
+            ariaLabel={t('dash.timeRange')}
+            value={scope}
+            onValueChange={(v) => setScope(v === 'range' ? 'range' : 'all')}
+            options={[
+              { value: 'all', label: t('dash.scopeAllTime') },
+              { value: 'range', label: t('dash.scopeCurrentRange') },
+            ]}
+          />
+          {!lockPlatform && (
+            <div className="w-36">
+              <Select
+                size="sm"
+                ariaLabel={t('sub.filterPlatform')}
+                value={platformFilter}
+                onValueChange={setPlatformFilter}
+                options={platformOptions}
+              />
+            </div>
+          )}
+          <div className="relative flex min-w-[180px] flex-1 items-center">
+            <SearchIcon size={14} className="pointer-events-none absolute left-3 text-subtle" trigger="none" />
+            <Input
+              placeholder={t('dash.submissionsSearchPlaceholder')}
+              value={queryInput}
+              onChange={(e) => setQueryInput(e.target.value)}
+              className="h-8 pl-9 text-xs"
+            />
+          </div>
+        </div>
+
+        {error && <InlineNotice tone="error">{error}</InlineNotice>}
+
+        {loading && !records.length ? (
+          <div className="flex flex-col gap-2">
+            {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-12 w-full" />)}
+          </div>
+        ) : !records.length ? (
+          <EmptyState icon="inbox" size="sm" title={t('dash.allSubmissionsEmpty')} />
         ) : (
-          <div className="flex flex-col divide-y divide-border-soft">
-            {snapshot.recent.map((item) => (
-              <RecordListRow
-                key={`${item.platform}-${item.submission_id}`}
-                item={item}
+          <div className="flex flex-col">
+            {records.map((row) => (
+              <SubmissionRecordRow
+                key={`${row.platform}-${row.submission_id}-${row.record_kind || ''}`}
+                row={row}
+                showDate
               />
             ))}
           </div>
         )}
-      </Card>
 
-      <RatingPanel userId={userId} lockPlatform={platform} formatNumber={formatNumber} />
-    </div>
+        {offset < total && (
+          <div className="flex justify-center pt-1">
+            <Button variant="outline" size="sm" loading={loadingMore} onClick={() => void loadMore()}>
+              {t('dash.submissionsLoadMore', { shown: formatNumber(records.length), total: formatNumber(total) })}
+            </Button>
+          </div>
+        )}
+      </div>
+    </Card>
   );
 }
 
@@ -1548,16 +1770,14 @@ function ReportPage({ userId, userName, metric, time }: { userId: string; userNa
             <CardHeader><CardTitleGroup title={t('dash.heatmapTitle')} /></CardHeader>
             <Heatmap startDay={rangeStart} endDay={rangeEnd} daily={snapshot.daily} />
           </Card>
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Card className="print-card">
-              <CardHeader><CardTitleGroup title={t('dash.platforms')} /></CardHeader>
-              <PlatformSummaryList rows={snapshot.platforms} />
-            </Card>
-            <Card className="print-card">
-              <CardHeader><CardTitleGroup title={t('dash.difficulty')} /></CardHeader>
-              <DifficultyDistribution data={snapshot.difficulty} showSummary />
-            </Card>
-          </div>
+          <Card className="print-card">
+            <CardHeader><CardTitleGroup title={t('dash.platforms')} /></CardHeader>
+            <PlatformSummaryList rows={snapshot.platforms} />
+          </Card>
+          <Card className="print-card">
+            <CardHeader><CardTitleGroup title={t('dash.difficulty')} /></CardHeader>
+            <DifficultyDistribution data={snapshot.difficulty} showSummary />
+          </Card>
         </div>
       )}
     </div>

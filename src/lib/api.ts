@@ -264,12 +264,12 @@ export const api = isTauri
       teamFeed: async (limit = 100, _userId: string | null = null, _groupId: string | null = null, startDay: string | null = null, endDay: string | null = null): Promise<TeamFeedItem[]> => (await api.summary(limit, startDay, endDay)) as TeamFeedItem[],
       ratings: async (): Promise<RatingData> => ({ userId: 'local', latest: {}, rows: [] }),
       customRanges: async (): Promise<CustomRange[]> => [],
-      userPlatforms: async (userId: string, platforms: Platform[], start: string | null, end: string | null, options: { limit?: number; offset?: number; problemKey?: string; q?: string; grouped?: boolean } = {}): Promise<UserPlatformData> => {
+      userPlatforms: async (userId: string, platforms: Platform[], start: string | null, end: string | null, options: { limit?: number; offset?: number; problemKey?: string; q?: string; grouped?: boolean; acceptedOnly?: boolean } = {}): Promise<UserPlatformData> => {
         const selected = platforms.length ? [...new Set(platforms)] : LOCAL_PLATFORMS;
         const allRows = await api.records(userId, start, end);
         const rows = allRows.filter((row) => selected.includes(row.platform));
         const query = (options.q || '').trim().toLocaleLowerCase();
-        const filtered = rows.filter((row) => (!options.problemKey || row.problem_key === options.problemKey) && (!query || [row.problem_id, row.problem_name, row.language, row.verdict].some((value) => String(value || '').toLocaleLowerCase().includes(query))));
+        const filtered = rows.filter((row) => (!options.acceptedOnly || !row.verdict || ['AC', 'OK', 'ACCEPTED', 'ACTIVITY'].includes(String(row.verdict).toUpperCase())) && (!options.problemKey || row.problem_key === options.problemKey) && (!query || [row.problem_id, row.problem_name, row.language, row.verdict].some((value) => String(value || '').toLocaleLowerCase().includes(query))));
         const userRows = (items: SubmissionLike[]) => items.map((row) => ({ ...row, userName: '本地账号', record_kind: 'accepted' as const, verdict: row.verdict || 'AC' }));
         const grouped = options.grouped === true;
         const limit = Math.min(5000, Math.max(1, Number(options.limit) || 500));
@@ -389,7 +389,7 @@ export const api = isTauri
       monitor: () => req<MonitorData>('GET', '/api/monitor'),
       checkForUpdates: () => req<UpdateInfo>('GET', '/api/check_updates'),
       customRanges: () => req<CustomRange[]>('GET', '/api/custom_ranges'),
-  userPlatforms: (userId: string, platforms: Platform[], start: string | null, end: string | null, options: { limit?: number; offset?: number; problemKey?: string; q?: string; grouped?: boolean } = {}) => req<UserPlatformData>('GET', '/api/user_platforms?' + new URLSearchParams({ userId, ...(platforms.length ? { platforms: platforms.join(',') } : {}), ...(start ? { start } : {}), ...(end ? { end } : {}), ...(options.limit !== undefined ? { limit: String(options.limit) } : {}), ...(options.offset !== undefined ? { offset: String(options.offset) } : {}), ...(options.problemKey ? { problemKey: options.problemKey } : {}), ...(options.q ? { q: options.q } : {}), ...(options.grouped ? { grouped: 'true' } : {}) })),
+  userPlatforms: (userId: string, platforms: Platform[], start: string | null, end: string | null, options: { limit?: number; offset?: number; problemKey?: string; q?: string; grouped?: boolean; acceptedOnly?: boolean } = {}) => req<UserPlatformData>('GET', '/api/user_platforms?' + new URLSearchParams({ userId, ...(platforms.length ? { platforms: platforms.join(',') } : {}), ...(start ? { start } : {}), ...(end ? { end } : {}), ...(options.limit !== undefined ? { limit: String(options.limit) } : {}), ...(options.offset !== undefined ? { offset: String(options.offset) } : {}), ...(options.problemKey ? { problemKey: options.problemKey } : {}), ...(options.q ? { q: options.q } : {}), ...(options.grouped ? { grouped: 'true' } : {}), ...(options.acceptedOnly ? { acceptedOnly: 'true' } : {}) })),
       platformCompare: (platforms: Platform[], userIds: string[], start: string | null, end: string | null, signal?: AbortSignal) => req<PlatformCompareData>('GET', '/api/platform_compare?' + new URLSearchParams({ platforms: platforms.join(','), userIds: userIds.join(','), ...(start ? { start } : {}), ...(end ? { end } : {}) }), undefined, signal),
       submissionCode: (userId: string, platform: Platform, submissionId: string, signal?: AbortSignal) => req<SubmissionCode>('GET', '/api/submission_code?' + new URLSearchParams({ userId, platform, submissionId }), undefined, signal),
       leaderboard: (period: CardPeriod, groupId: string | null, mode: CountMode = 'period', options: { anchor?: string; startDay?: string; endDay?: string } = {}) =>

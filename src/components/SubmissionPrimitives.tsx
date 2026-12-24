@@ -122,10 +122,12 @@ export function SubmissionTimelineRow({
 export function SubmissionRecordRow({
   row,
   trailing,
+  showDate = false,
   className = '',
 }: {
   row: RecordItem;
   trailing?: ReactNode;
+  showDate?: boolean;
   className?: string;
 }) {
   const { t } = useI18n();
@@ -145,7 +147,7 @@ export function SubmissionRecordRow({
           <VerdictBadge row={row} compact />
         </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[0.6875rem] text-subtle">
-          <span>{formatSubmissionClock(row.epoch_second)}</span>
+          <span>{showDate ? formatSubmissionMinute(row.epoch_second) : formatSubmissionClock(row.epoch_second)}</span>
           {row.language && <span>· {row.language}</span>}
           {row.difficulty && <span>· {row.difficulty}</span>}
           {accepted && before != null && (

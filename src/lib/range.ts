@@ -61,6 +61,13 @@ export function periodSpan(period: CardPeriod, anchor: string): { start: string;
 export const customDays = (start: string, end: string) =>
   (Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000 + 1;
 
+/** 确保起止日期至少覆盖 minDays 天；不足时向前补足 start，end 保持不变 */
+export function ensureMinSpanDays(start: string, end: string, minDays = 365): { start: string; end: string; padded: boolean } {
+  const days = customDays(start, end);
+  if (days >= minDays) return { start, end, padded: false };
+  return { start: addDays(end, -(minDays - 1)), end, padded: true };
+}
+
 export const PERIODS: Array<{ value: CardPeriod; label: string }> = [
   { value: 'week', label: '本周' },
   { value: 'month', label: '本月' },

@@ -98,16 +98,16 @@ export function PlatformDot({ platform }: { platform: Platform }) {
 
 export function DifficultyDistribution({ data, showSummary = false }: { data: DifficultyBucket[]; showSummary?: boolean }) {
   const { t, locale, formatNumber } = useI18n();
-  const available = useMemo(() => PLATFORM_ORDER.filter((platform) => data.some((row) => row.platform === platform)), [data]);
-  const [selected, setSelected] = useState<Platform | undefined>(available[0]);
-  useEffect(() => {
-    if (!selected || !available.includes(selected)) setSelected(available[0]);
-  }, [available, selected]);
+  const sections = useMemo(() => (
+    PLATFORM_ORDER
+      .map((platform) => ({
+        platform,
+        buckets: data.filter((row) => row.platform === platform),
+      }))
+      .filter((section) => section.buckets.length > 0)
+  ), [data]);
 
-  const active = selected && available.includes(selected) ? selected : available[0];
-  const shown = active ? data.filter((row) => row.platform === active) : [];
-
-  if (!shown.length || !active) {
+  if (!sections.length) {
     return (
       <EmptyState
         icon="chart"
@@ -117,88 +117,100 @@ export function DifficultyDistribution({ data, showSummary = false }: { data: Di
     );
   }
 
-  const max = Math.max(...shown.map((row) => row.count), 1);
-  const total = shown.reduce((sum, row) => sum + row.count, 0);
-  let accumulated = 0;
-  const median = shown.find((row) => (accumulated += row.count) >= Math.ceil(total / 2))?.label || '—';
-  const peak = shown.reduce((best, row) => (row.count > best.count ? row : best), shown[0]);
-  const highest = [...shown].reverse().find((row) => row.count > 0)?.label || '—';
+  const single = sections.length === 1;
+  const maxBuckets = Math.max(...sections.map((s) => s.buckets.length));
+  const useThreeCols = sections.length === 3 && maxBuckets <= 8;
+  const gridCols = single ? 'grid-cols-1' : useThreeCols ? 'grid-cols-1 xl:grid-cols-3' : 'grid-cols-1 xl:grid-cols-2';
+  // For 2-column grids, expand a lone trailing compact card across both columns to avoid an empty hole.
+  const trailingSingle = !single && !useThreeCols && sections.length % 2 === 1 && !sections.some((s) => s.buckets.length > 12);
 
   return (
-    <div className="flex flex-col gap-3 min-w-0">
-      <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t('dash.difficulty')}>
-        {available.map((platform) => {
-          const isAct = active === platform;
-          return (
-            <button
-              key={platform}
-              type="button"
-              aria-pressed={isAct}
-              onClick={() => setSelected(platform)}
-              className={cn(
-                'inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] border px-2.5 text-xs font-medium transition-colors cursor-pointer touch-target',
-                isAct
-                  ? 'border-border-strong bg-secondary text-foreground'
-                  : 'border-transparent text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
-              )}
-            >
-              <PlatformDot platform={platform} />
-              <span>{PLATFORM_META[platform].short}</span>
-            </button>
-          );
-        })}
-      </div>
+    <div className={cn('grid gap-4 min-w-0', gridCols)}>
+      {sections.map(({ platform, buckets }, idx) => {
+        const max = Math.max(...buckets.map((row) => row.count), 1);
+        const total = buckets.reduce((sum, row) => sum + row.count, 0);
+        let accumulated = 0;
+        const median = buckets.find((row) => (accumulated += row.count) >= Math.ceil(total / 2))?.label || '—';
+        const peak = buckets.reduce((best, row) => (row.count > best.count ? row : best), buckets[0]);
+        const highest = [...buckets].reverse().find((row) => row.count > 0)?.label || '—';
+        const isLast = idx === sections.length - 1;
+        const wide = !single && !useThreeCols && (buckets.length > 12 || (trailingSingle && isLast));
+        const accent = PLATFORM_META[platform].accent;
 
-      <div
-        className="flex h-44 items-end gap-2 overflow-x-auto pb-1 pt-2"
-        role="list"
-        aria-label={`${getPlatformName(active, locale)} ${t('dash.difficulty')}: ${total}`}
-      >
-        {shown.map((row, i) => (
-          <div
-            key={`${row.platform}-${row.label}-${i}`}
-            role="listitem"
-            title={`${row.label}: ${row.count}`}
-            aria-label={`${row.label}: ${formatNumber(row.count)}`}
-            className="flex h-full min-w-[36px] flex-1 flex-col items-center justify-end gap-1"
+        return (
+          <section
+            key={platform}
+            aria-label={`${getPlatformName(platform, locale)} ${t('dash.difficulty')}`}
+            className={cn(
+              'flex min-w-0 flex-col gap-3 rounded-[var(--radius-md)] border border-border bg-surface/50 p-4',
+              wide && 'xl:col-span-2',
+            )}
           >
-            <span className="font-mono text-[0.6875rem] tabular-nums text-muted-foreground">
-              {formatNumber(row.count)}
-            </span>
-            <div
-              className="w-full max-w-[32px] rounded-t-[var(--radius-xs)] transition-all duration-[var(--dur-base)] ease-[var(--ease-out)]"
-              style={{
-                height: `${Math.max(6, (row.count / max) * 72)}%`,
-                background: PLATFORM_META[active].accent,
-              }}
-            />
-            <span className="max-w-full truncate font-mono text-[0.6875rem] text-subtle">
-              {row.label}
-            </span>
-          </div>
-        ))}
-      </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <PlatformDot platform={platform} />
+                <h3 className="truncate text-sm font-semibold text-foreground">
+                  {getPlatformName(platform, locale)}
+                </h3>
+              </div>
+              <span className="shrink-0 rounded-[var(--radius-xs)] bg-secondary px-2 py-0.5 font-mono text-[0.6875rem] font-medium tabular-nums text-muted-foreground">
+                {formatNumber(total)} {t('common.problemsUnit')}
+              </span>
+            </div>
 
-      {showSummary && (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 rounded-[var(--radius-md)] bg-secondary/60 p-3">
-          <div className="flex flex-col gap-0.5">
-            <span className="text-[0.6875rem] text-subtle">{t('dash.diffMedian')}</span>
-            <strong className="font-mono text-sm font-semibold tabular-nums text-foreground">{median}</strong>
-          </div>
-          <div className="flex flex-col gap-0.5">
-            <span className="text-[0.6875rem] text-subtle">{t('dash.diffPeak')}</span>
-            <strong className="font-mono text-sm font-semibold tabular-nums text-foreground truncate">{peak.label}</strong>
-          </div>
-          <div className="flex flex-col gap-0.5">
-            <span className="text-[0.6875rem] text-subtle">{t('dash.diffHighest')}</span>
-            <strong className="font-mono text-sm font-semibold tabular-nums text-foreground truncate">{highest}</strong>
-          </div>
-          <div className="flex flex-col gap-0.5">
-            <span className="text-[0.6875rem] text-subtle">{t('dash.diffTotal')}</span>
-            <strong className="font-mono text-sm font-semibold tabular-nums text-foreground">{formatNumber(total)}</strong>
-          </div>
-        </div>
-      )}
+            <div
+              className="histogram flex h-40 items-end gap-1.5 overflow-x-auto pb-1 pt-2"
+              role="list"
+              aria-label={`${getPlatformName(platform, locale)} ${t('dash.difficulty')}: ${total}`}
+            >
+              {buckets.map((row, i) => (
+                <div
+                  key={`${row.platform}-${row.label}-${i}`}
+                  role="listitem"
+                  title={`${row.label}: ${row.count}`}
+                  aria-label={`${row.label}: ${formatNumber(row.count)}`}
+                  className="flex h-full min-w-[40px] flex-1 flex-col items-center justify-end gap-1"
+                >
+                  <span className="font-mono text-[0.6875rem] tabular-nums text-muted-foreground">
+                    {formatNumber(row.count)}
+                  </span>
+                  <div
+                    className="w-full max-w-[32px] rounded-t-[var(--radius-xs)] transition-all duration-[var(--dur-base)] ease-[var(--ease-out)]"
+                    style={{
+                      height: `${Math.max(6, (row.count / max) * 72)}%`,
+                      background: accent,
+                    }}
+                  />
+                  <span className="max-w-full truncate font-mono text-[0.6875rem] text-subtle">
+                    {row.label}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {showSummary && (
+              <div className={cn('grid gap-2 rounded-[var(--radius-sm)] bg-secondary/60 p-3', useThreeCols ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4')}>
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <span className="text-[0.6875rem] text-subtle">{t('dash.diffMedian')}</span>
+                  <strong className="truncate font-mono text-sm font-semibold tabular-nums text-foreground">{median}</strong>
+                </div>
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <span className="text-[0.6875rem] text-subtle">{t('dash.diffPeak')}</span>
+                  <strong className="truncate font-mono text-sm font-semibold tabular-nums text-foreground">{peak.label}</strong>
+                </div>
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <span className="text-[0.6875rem] text-subtle">{t('dash.diffHighest')}</span>
+                  <strong className="truncate font-mono text-sm font-semibold tabular-nums text-foreground">{highest}</strong>
+                </div>
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <span className="text-[0.6875rem] text-subtle">{t('dash.diffTotal')}</span>
+                  <strong className="font-mono text-sm font-semibold tabular-nums text-foreground">{formatNumber(total)}</strong>
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })}
     </div>
   );
 }

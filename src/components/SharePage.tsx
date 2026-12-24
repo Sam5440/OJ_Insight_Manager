@@ -99,22 +99,20 @@ export default function SharePage({ token }: { token: string }) {
             </Card>
           )}
 
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Card>
-              <CardHeader>
-                <CardTitleGroup eyebrow="PLATFORMS" title={t('dash.platforms')} />
-              </CardHeader>
-              <PlatformSummaryList
-                rows={view.snapshot.platforms.filter((x) => (x.solved ?? 0) > 0 || x.cached_records > 0)}
-              />
-            </Card>
-            <Card>
-              <CardHeader>
-                <CardTitleGroup eyebrow="DIFFICULTY" title={t('dash.difficulty')} />
-              </CardHeader>
-              <DifficultyDistribution data={view.snapshot.difficulty} />
-            </Card>
-          </div>
+          <Card>
+            <CardHeader>
+              <CardTitleGroup eyebrow="PLATFORMS" title={t('dash.platforms')} />
+            </CardHeader>
+            <PlatformSummaryList
+              rows={view.snapshot.platforms.filter((x) => (x.solved ?? 0) > 0 || x.cached_records > 0)}
+            />
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitleGroup eyebrow="DIFFICULTY" title={t('dash.difficulty')} />
+            </CardHeader>
+            <DifficultyDistribution data={view.snapshot.difficulty} />
+          </Card>
         </>
       )}
 

@@ -164,13 +164,16 @@ export default function Sidebar({
   const go = (p: Page) => { onChange(p); onClose?.(); };
   const pick = (id: string) => { onChangeUser(id); onClose?.(); };
 
-  const analyticsItems: Array<{ page: Page; label: string; icon: typeof BarChartIcon }> = [
+  const globalItems: Array<{ page: Page; label: string; icon: typeof BarChartIcon }> = [
     { page: 'insights', label: t('nav.insights'), icon: BarChartIcon },
-    { page: 'overview', label: t('nav.overview'), icon: DashboardIcon },
+    { page: 'compare', label: t('nav.compare'), icon: ChartCombinedIcon },
     { page: 'feed', label: t('nav.feed'), icon: TrendingUpIcon },
     { page: 'monitor', label: t('nav.monitor'), icon: ActivityIcon },
+  ];
+
+  const personalItems: Array<{ page: Page; label: string; icon: typeof BarChartIcon }> = [
+    { page: 'overview', label: t('nav.overview'), icon: DashboardIcon },
     { page: 'submissions', label: t('nav.submissions'), icon: FileTextIcon },
-    { page: 'compare', label: t('nav.compare'), icon: ChartCombinedIcon },
   ];
 
   const adminItems: Array<{ page: Page; label: string; icon: typeof DownloadIcon }> = [
@@ -277,33 +280,41 @@ export default function Sidebar({
           </button>
         </div>
 
-        {/* Member switcher */}
-        <div className={cn('shrink-0 border-b border-border-soft p-3', collapsed && 'lg:hidden')}>
-          <div className="mb-2 flex items-center gap-1.5 text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
-            <UsersIcon size={12} trigger="none" />
-            <span>{t('nav.currentUser')}</span>
-            {currentUser?.adminOnly && (
-              <LockIcon size={12} className="ml-auto text-[var(--warn)]" trigger="none" />
-            )}
-          </div>
-          <Select
-            ariaLabel={t('nav.currentUser')}
-            value={currentUserId}
-            onValueChange={pick}
-            options={userOptions}
-            placeholder={t('nav.selectUser')}
-            size="sm"
-          />
-        </div>
-
         {/* Scrollable Navigation */}
-        <nav className="flex flex-1 flex-col gap-1 overflow-y-auto p-3" aria-label={t('nav.section.analytics')}>
+        <nav className="flex flex-1 flex-col gap-1 overflow-y-auto p-3" aria-label={t('nav.section.global')}>
           <div className={cn('px-3 pb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-subtle', collapsed && 'lg:h-5 lg:px-0 lg:text-transparent lg:select-none')}>
-            {t('nav.section.analytics')}
+            {t('nav.section.global')}
           </div>
-          {analyticsItems.map(renderNavBtn)}
+          {globalItems.map(renderNavBtn)}
 
-          <div className={cn('px-3 pt-4 pb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-subtle', collapsed && 'lg:h-8 lg:px-0 lg:text-transparent lg:select-none')}>
+          <div className="my-2 border-t border-border-soft" />
+
+          <div className={cn('px-3 pt-1 pb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-subtle', collapsed && 'lg:h-5 lg:px-0 lg:text-transparent lg:select-none')}>
+            {t('nav.section.personal')}
+          </div>
+
+          {/* Member switcher inside Personal Data section */}
+          <div className={cn('mb-2 px-1', collapsed && 'lg:hidden')}>
+            <div className="mb-1.5 flex items-center gap-1.5 px-2 text-[0.6875rem] font-medium uppercase tracking-wider text-subtle">
+              <UsersIcon size={12} trigger="none" />
+              <span>{t('nav.currentUser')}</span>
+              {currentUser?.adminOnly && (
+                <LockIcon size={12} className="ml-auto text-[var(--warn)]" trigger="none" />
+              )}
+            </div>
+            <Select
+              ariaLabel={t('nav.currentUser')}
+              value={currentUserId}
+              onValueChange={pick}
+              options={userOptions}
+              placeholder={t('nav.selectUser')}
+              size="sm"
+            />
+          </div>
+
+          {personalItems.map(renderNavBtn)}
+
+          <div className={cn('px-3 pt-3 pb-1 text-[0.6875rem] font-medium uppercase tracking-wider text-subtle/80', collapsed && 'lg:h-6 lg:px-0 lg:text-transparent lg:select-none')}>
             {t('nav.section.platforms')}
           </div>
           {PLATFORM_ORDER.map((p) => {

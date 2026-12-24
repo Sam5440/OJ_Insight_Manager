@@ -1945,6 +1945,7 @@ export class Store {
     const offset = Math.max(0, Number(options.offset) || 0);
     const query = { problemKey: String(options.problemKey || ''), q: String(options.q || '').trim() };
     const grouped = options.grouped === true || String(options.grouped || '') === 'true';
+    const acceptedOnly = options.acceptedOnly === true || String(options.acceptedOnly || '') === 'true' || String(options.acceptedOnly || '') === '1';
     const allRows = [];
     const rows = selected.map((platform) => {
       const accepted = this._rangeRows(userId, platform, startDay, endDay);
@@ -1973,7 +1974,9 @@ export class Store {
         daily_points: activityOnly ? this._dailyActivityPoints(userId, platform, startDay, endDay) : this._dailySubmissionPoints(accepted, startDay, endDay, userId),
         submissions: [], problem_groups: [] };
     });
-    const filtered = allRows.filter((row) => this._recordMatchesQuery(row, query)).sort((a, b) => b.epoch_second - a.epoch_second);
+    const filtered = allRows
+      .filter((row) => (!acceptedOnly || row.record_kind === 'accepted') && this._recordMatchesQuery(row, query))
+      .sort((a, b) => b.epoch_second - a.epoch_second);
     const recordGroups = this._recordGroups(filtered);
     const scopedPlatforms = new Set(filtered.map((row) => row.platform));
     for (const group of recordGroups) {
