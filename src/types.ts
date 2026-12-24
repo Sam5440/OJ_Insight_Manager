@@ -679,7 +679,12 @@ export type HallAwardId =
   | 'early_bird'
   | 'tle_master'
   | 'ce_slayer'
-  | 're_collector';
+  | 're_collector'
+  | 'avg_difficulty'
+  | 'blue_plus_hunter'
+  | 'morning_discipline'
+  | 'cpp_purity'
+  | 'template_master';
 
 export interface HallAwardEntry {
   rank: number;
@@ -709,6 +714,15 @@ export interface HallAwardEntry {
     diff_label?: string;
     is_estimated?: boolean;
     solved?: boolean;
+    graded_count?: number;
+    luogu_total?: number;
+    purple_plus?: number;
+    ratio_pct?: number;
+    total_ac?: number;
+    part_count?: number;
+    total_count?: number;
+    sleep_zero_count?: number;
+    lang_name?: string;
   };
 }
 

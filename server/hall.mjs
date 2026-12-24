@@ -812,7 +812,222 @@ export function computeHallOfFame(
     }),
   );
 
-  // ------------------------------------------------------- Assemble 19 awards
+  // ------------------------------------------------------- 20..24: quality, discipline & mastery awards
+  const rangeSpanDays = rawStart && rawEnd ? dayDiff(rawEnd, rawStart) + 1 : null;
+  const minGradedSample = rangeSpanDays != null ? (rangeSpanDays <= 31 ? 5 : 15) : (rawPlat ? 10 : 30);
+  const minSubsSample = rangeSpanDays != null ? (rangeSpanDays <= 31 ? 10 : 30) : (rawPlat ? 20 : 50);
+
+  const normalizeLangFamily = (lang) => {
+    const l = String(lang || '').trim();
+    if (!l) return '';
+    if (/c\+\+|g\+\+|cpp/i.test(l)) return 'C++';
+    if (/^c(\s|$|\()/i.test(l) || (/gcc/i.test(l) && !/c\+\+/i.test(l))) return 'C';
+    if (/python|pypy/i.test(l)) return 'Python';
+    if (/java/i.test(l) && !/javascript/i.test(l)) return 'Java';
+    if (/rust/i.test(l)) return 'Rust';
+    if (/^go(\s|$|\d|\()/i.test(l)) return 'Go';
+    return l;
+  };
+
+  // Per-user stats derived from in-range allTimeFirstAc
+  const avgDiffByUser = new Map();
+  const bluePlusByUser = new Map();
+  const luoguTotalByUser = new Map();
+  const totalAcByUser = new Map();
+  const templateByUser = new Map();
+
+  for (const firstAc of allTimeFirstAc.values()) {
+    if (!inRangeEpoch(firstAc.epoch_second)) continue;
+    const uid = firstAc.userId;
+    totalAcByUser.set(uid, (totalAcByUser.get(uid) || 0) + 1);
+
+    const diff = resolveDifficultyScore(firstAc, scheme, store);
+    if (diff) {
+      let slot = avgDiffByUser.get(uid);
+      if (!slot) {
+        slot = { sum: 0, count: 0, platforms: new Set(), latestTs: 0 };
+        avgDiffByUser.set(uid, slot);
+      }
+      slot.sum += diff.score;
+      slot.count += 1;
+      slot.platforms.add(firstAc.platform);
+      if (firstAc.epoch_second > slot.latestTs) slot.latestTs = firstAc.epoch_second;
+    }
+
+    if (firstAc.platform === 'luogu') {
+      luoguTotalByUser.set(uid, (luoguTotalByUser.get(uid) || 0) + 1);
+      const rawDiff = String(firstAc.difficulty ?? '').trim();
+      const order =
+        LUOGU_LABEL_TO_ORDER[rawDiff] ??
+        (rawDiff !== '' && Number.isInteger(Number(rawDiff)) ? Number(rawDiff) : null);
+      if (order != null && order >= 5) {
+        let slot = bluePlusByUser.get(uid);
+        if (!slot) {
+          slot = { count: 0, purplePlus: 0, latest: firstAc };
+          bluePlusByUser.set(uid, slot);
+        }
+        slot.count += 1;
+        if (order >= 6) slot.purplePlus += 1;
+        if (firstAc.epoch_second > slot.latest.epoch_second) slot.latest = firstAc;
+      }
+      if (/【模板】/.test(String(firstAc.problem_name || ''))) {
+        let slot = templateByUser.get(uid);
+        if (!slot) {
+          slot = { count: 0, latest: firstAc };
+          templateByUser.set(uid, slot);
+        }
+        slot.count += 1;
+        if (firstAc.epoch_second > slot.latest.epoch_second) slot.latest = firstAc;
+      }
+    }
+  }
+
+  // Per-user morning discipline & dominant language purity from in-range subs + atts
+  const morningByUser = new Map();
+  const langByUser = new Map();
+  const scanUserHabits = (row) => {
+    const uid = row.userId;
+    const { hour } = utc8TimeParts(row.epoch_second);
+    let mSlot = morningByUser.get(uid);
+    if (!mSlot) {
+      mSlot = { total: 0, morning: 0, sleepZero: 0, platforms: new Set(), latestTs: 0 };
+      morningByUser.set(uid, mSlot);
+    }
+    mSlot.total += 1;
+    if (hour >= 8 && hour < 12) {
+      mSlot.morning += 1;
+      mSlot.platforms.add(row.platform);
+    }
+    if (hour >= 2 && hour < 7) mSlot.sleepZero += 1;
+    if (row.epoch_second > mSlot.latestTs) mSlot.latestTs = row.epoch_second;
+
+    const fam = normalizeLangFamily(row.language);
+    if (fam) {
+      let lSlot = langByUser.get(uid);
+      if (!lSlot) {
+        lSlot = { total: 0, counts: new Map(), platforms: new Set(), latestTs: 0 };
+        langByUser.set(uid, lSlot);
+      }
+      lSlot.total += 1;
+      lSlot.counts.set(fam, (lSlot.counts.get(fam) || 0) + 1);
+      lSlot.platforms.add(row.platform);
+      if (row.epoch_second > lSlot.latestTs) lSlot.latestTs = row.epoch_second;
+    }
+  };
+  for (const s of subs) scanUserHabits(s);
+  for (const a of atts) scanUserHabits(a);
+
+  const avgDifficultyItems = [];
+  for (const [uid, slot] of avgDiffByUser) {
+    if (slot.count < minGradedSample) continue;
+    const user = userMap.get(uid);
+    avgDifficultyItems.push(
+      makeEntry(user, groupMap, {
+        value: Math.round(slot.sum / slot.count),
+        platforms: sortPlatforms(slot.platforms),
+        day: dayUtc8(slot.latestTs),
+        meta: { graded_count: slot.count },
+        _ts: slot.latestTs,
+        _tie: slot.count,
+      }),
+    );
+  }
+
+  const bluePlusHunterItems = [];
+  for (const [uid, slot] of bluePlusByUser) {
+    if (slot.count < 1) continue;
+    const luoguTotal = luoguTotalByUser.get(uid) || slot.count;
+    const ratioPct = +((slot.count / luoguTotal) * 100).toFixed(1);
+    const user = userMap.get(uid);
+    bluePlusHunterItems.push(
+      makeEntry(user, groupMap, {
+        value: slot.count,
+        day: dayUtc8(slot.latest.epoch_second),
+        ...problemLinkFields(slot.latest),
+        meta: {
+          luogu_total: luoguTotal,
+          ratio_pct: ratioPct,
+          purple_plus: slot.purplePlus,
+        },
+        _ts: slot.latest.epoch_second,
+        _tie: { ratio: ratioPct, purple: slot.purplePlus },
+      }),
+    );
+  }
+
+  const morningDisciplineItems = [];
+  for (const [uid, slot] of morningByUser) {
+    if (slot.total < minSubsSample || slot.morning < 1) continue;
+    const pct = +((slot.morning / slot.total) * 100).toFixed(1);
+    const user = userMap.get(uid);
+    morningDisciplineItems.push(
+      makeEntry(user, groupMap, {
+        value: pct,
+        platforms: sortPlatforms(slot.platforms),
+        day: dayUtc8(slot.latestTs),
+        meta: {
+          part_count: slot.morning,
+          total_count: slot.total,
+          sleep_zero_count: slot.sleepZero,
+        },
+        _ts: slot.latestTs,
+        _tie: slot.morning,
+      }),
+    );
+  }
+
+  const cppPurityItems = [];
+  for (const [uid, slot] of langByUser) {
+    if (slot.total < minSubsSample) continue;
+    let bestLang = '';
+    let bestCount = 0;
+    for (const [fam, cnt] of slot.counts) {
+      if (cnt > bestCount) {
+        bestLang = fam;
+        bestCount = cnt;
+      }
+    }
+    if (!bestLang || bestCount < 1) continue;
+    const pct = +((bestCount / slot.total) * 100).toFixed(2);
+    const user = userMap.get(uid);
+    cppPurityItems.push(
+      makeEntry(user, groupMap, {
+        value: pct,
+        platforms: sortPlatforms(slot.platforms),
+        day: dayUtc8(slot.latestTs),
+        meta: {
+          part_count: bestCount,
+          total_count: slot.total,
+          lang_name: bestLang,
+        },
+        _ts: slot.latestTs,
+        _tie: bestCount,
+      }),
+    );
+  }
+
+  const templateMasterItems = [];
+  for (const [uid, slot] of templateByUser) {
+    if (slot.count < 1) continue;
+    const totalAc = totalAcByUser.get(uid) || slot.count;
+    const ratioPct = +((slot.count / totalAc) * 100).toFixed(1);
+    const user = userMap.get(uid);
+    templateMasterItems.push(
+      makeEntry(user, groupMap, {
+        value: slot.count,
+        day: dayUtc8(slot.latest.epoch_second),
+        ...problemLinkFields(slot.latest),
+        meta: {
+          total_ac: totalAc,
+          ratio_pct: ratioPct,
+        },
+        _ts: slot.latest.epoch_second,
+        _tie: ratioPct,
+      }),
+    );
+  }
+
+  // ------------------------------------------------------- Assemble 24 awards
   const awards = [
     { id: 'grit_solved', category: 'grit', entries: rankTop(gritSolvedItems, maxLimit) },
     { id: 'grit_unsolved', category: 'grit', entries: rankTop(gritUnsolvedItems, maxLimit) },
@@ -830,6 +1045,19 @@ export function computeHallOfFame(
       category: 'peak',
       entries: rankTop(hardestItems, maxLimit, (a, b) => (a._tie || 0) - (b._tie || 0)),
     },
+    {
+      id: 'avg_difficulty',
+      category: 'peak',
+      entries: rankTop(avgDifficultyItems, maxLimit, (a, b) => (b._tie || 0) - (a._tie || 0)),
+    },
+    {
+      id: 'blue_plus_hunter',
+      category: 'peak',
+      entries: rankTop(bluePlusHunterItems, maxLimit, (a, b) => {
+        if ((b._tie?.ratio || 0) !== (a._tie?.ratio || 0)) return (b._tie?.ratio || 0) - (a._tie?.ratio || 0);
+        return (b._tie?.purple || 0) - (a._tie?.purple || 0);
+      }),
+    },
     { id: 'rating_peak', category: 'peak', entries: rankTop(ratingPeakItems, maxLimit) },
     { id: 'rating_surge', category: 'peak', entries: rankTop(ratingSurgeItems, maxLimit) },
     {
@@ -845,8 +1073,23 @@ export function computeHallOfFame(
     { id: 'daily_wrong_grit', category: 'grit', entries: rankTop(dailyWrongItems, maxLimit) },
     { id: 'oneshot_streak', category: 'precision', entries: rankTop(oneShotItems, maxLimit) },
     { id: 'repeat_ac', category: 'precision', entries: rankTop(repeatAcItems, maxLimit) },
+    {
+      id: 'template_master',
+      category: 'precision',
+      entries: rankTop(templateMasterItems, maxLimit, (a, b) => (b._tie || 0) - (a._tie || 0)),
+    },
+    {
+      id: 'cpp_purity',
+      category: 'precision',
+      entries: rankTop(cppPurityItems, maxLimit, (a, b) => (b._tie || 0) - (a._tie || 0)),
+    },
     { id: 'midnight_owl', category: 'fun', entries: rankTop(midnightOwlItems, maxLimit) },
     { id: 'early_bird', category: 'fun', entries: rankTop(earlyBirdItems, maxLimit) },
+    {
+      id: 'morning_discipline',
+      category: 'fun',
+      entries: rankTop(morningDisciplineItems, maxLimit, (a, b) => (b._tie || 0) - (a._tie || 0)),
+    },
     { id: 'tle_master', category: 'fun', entries: rankTop(tleMasterItems, maxLimit) },
     { id: 'ce_slayer', category: 'fun', entries: rankTop(ceSlayerItems, maxLimit) },
     { id: 're_collector', category: 'fun', entries: rankTop(reCollectorItems, maxLimit) },

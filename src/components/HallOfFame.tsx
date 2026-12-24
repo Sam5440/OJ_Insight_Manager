@@ -78,6 +78,11 @@ const AWARD_ICON: Record<HallAwardId, typeof TrophyIcon> = {
   tle_master: ClockIcon,
   ce_slayer: CodeIcon,
   re_collector: AlertTriangleIcon,
+  avg_difficulty: TrendingUpIcon,
+  blue_plus_hunter: ShieldCheckIcon,
+  morning_discipline: SunIcon,
+  cpp_purity: CodeIcon,
+  template_master: LayersIcon,
 };
 
 const AWARD_UNIT_KEY: Record<HallAwardId, I18nKey> = {
@@ -100,6 +105,11 @@ const AWARD_UNIT_KEY: Record<HallAwardId, I18nKey> = {
   tle_master: 'hall.unit.times',
   ce_slayer: 'hall.unit.times',
   re_collector: 'hall.unit.times',
+  avg_difficulty: 'hall.unit.avgScore',
+  blue_plus_hunter: 'hall.unit.problems',
+  morning_discipline: 'hall.unit.percent',
+  cpp_purity: 'hall.unit.percent',
+  template_master: 'hall.unit.problems',
 };
 
 const CATEGORY_TONE: Record<HallCategory, 'neutral' | 'ok' | 'warn' | 'bad' | 'info'> = {
@@ -153,6 +163,8 @@ function rankStyle(rank: number): {
 
 function formatPrimaryValue(awardId: HallAwardId, value: number, formatNumber: (n: number) => string): string {
   if (awardId === 'rating_surge') return `+${formatNumber(value)}`;
+  if (awardId === 'morning_discipline') return value.toFixed(1);
+  if (awardId === 'cpp_purity') return value.toFixed(2);
   return formatNumber(value);
 }
 
@@ -332,6 +344,75 @@ function EntryEvidence({
       >
         {t(entry.meta.solved ? 'hall.meta.solved' : 'hall.meta.unsolved')}
       </Badge>,
+    );
+  } else if (awardId === 'avg_difficulty' && entry.meta.graded_count != null) {
+    metaParts.push(
+      <span key="gs" className="font-mono text-[0.6875rem] tabular-nums text-subtle">
+        {t('hall.meta.gradedSample', { n: formatNumber(entry.meta.graded_count) })}
+      </span>,
+    );
+  } else if (awardId === 'blue_plus_hunter') {
+    if (entry.meta.ratio_pct != null && entry.meta.luogu_total != null) {
+      metaParts.push(
+        <span key="lr" className="font-mono text-[0.6875rem] tabular-nums text-subtle">
+          {t('hall.meta.luoguRatio', {
+            pct: entry.meta.ratio_pct.toFixed(1),
+            total: formatNumber(entry.meta.luogu_total),
+          })}
+        </span>,
+      );
+    }
+    if (entry.meta.purple_plus != null && entry.meta.purple_plus > 0) {
+      metaParts.push(
+        <Badge key="pp" variant="info" className="px-1.5 py-0.5 text-[0.625rem]">
+          {t('hall.meta.purplePlus', { n: formatNumber(entry.meta.purple_plus) })}
+        </Badge>,
+      );
+    }
+  } else if (awardId === 'morning_discipline') {
+    if (entry.meta.part_count != null && entry.meta.total_count != null) {
+      metaParts.push(
+        <span key="pt" className="font-mono text-[0.6875rem] tabular-nums text-subtle">
+          {t('hall.meta.partTotal', {
+            part: formatNumber(entry.meta.part_count),
+            total: formatNumber(entry.meta.total_count),
+          })}
+        </span>,
+      );
+    }
+    if (entry.meta.sleep_zero_count === 0) {
+      metaParts.push(
+        <Badge key="sz" variant="ok" className="px-1.5 py-0.5 text-[0.625rem]">
+          {t('hall.meta.sleepZero')}
+        </Badge>,
+      );
+    }
+  } else if (awardId === 'cpp_purity') {
+    if (entry.meta.lang_name) {
+      metaParts.push(
+        <Badge key="lang" variant="neutral" className="px-1.5 py-0.5 text-[0.625rem]">
+          {entry.meta.lang_name}
+        </Badge>,
+      );
+    }
+    if (entry.meta.part_count != null && entry.meta.total_count != null) {
+      metaParts.push(
+        <span key="pt" className="font-mono text-[0.6875rem] tabular-nums text-subtle">
+          {t('hall.meta.partTotal', {
+            part: formatNumber(entry.meta.part_count),
+            total: formatNumber(entry.meta.total_count),
+          })}
+        </span>,
+      );
+    }
+  } else if (awardId === 'template_master' && entry.meta.ratio_pct != null && entry.meta.total_ac != null) {
+    metaParts.push(
+      <span key="tr" className="font-mono text-[0.6875rem] tabular-nums text-subtle">
+        {t('hall.meta.totalAcRatio', {
+          pct: entry.meta.ratio_pct.toFixed(1),
+          total: formatNumber(entry.meta.total_ac),
+        })}
+      </span>,
     );
   }
 
@@ -928,7 +1009,7 @@ export default function HallOfFamePage({
           <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={t('hall.title')}>
             {(['all', ...CATEGORY_ORDER] as CategoryFilter[]).map((cat) => {
               const active = category === cat;
-              const count = data ? categoryCounts[cat] : (cat === 'all' ? 19 : 0);
+              const count = data ? categoryCounts[cat] : (cat === 'all' ? 24 : 0);
               return (
                 <button
                   key={cat}
