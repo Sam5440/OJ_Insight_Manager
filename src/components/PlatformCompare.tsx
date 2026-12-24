@@ -24,6 +24,7 @@ import {
 } from '@/components/ui';
 import { api } from '@/lib/api';
 import { toDay } from '@/lib/date';
+import { mergeLeadingZeroPoints } from '@/lib/chart';
 import {
   applyScheme,
   applySchemeToBuckets,
@@ -836,9 +837,17 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
       ? metric
       : 'unique_ac';
   const dailyPoints = data?.daily_points || [];
-  const dailyPeak = useMemo(
-    () => Math.max(1, ...dailyPoints.flatMap((item) => Object.values(item.users || {}).map((v) => Number(v[dailyKey] || 0)))),
+  const chartDailyPoints = useMemo(
+    () =>
+      mergeLeadingZeroPoints(dailyPoints, (point) => {
+        const values = Object.values(point.users || {});
+        return values.every((v) => Number(v[dailyKey] || 0) === 0);
+      }),
     [dailyPoints, dailyKey],
+  );
+  const dailyPeak = useMemo(
+    () => Math.max(1, ...chartDailyPoints.flatMap((item) => Object.values(item.users || {}).map((v) => Number(v[dailyKey] || 0)))),
+    [chartDailyPoints, dailyKey],
   );
   const rowColorMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -1354,7 +1363,7 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
               })}
             </div>
 
-            {dailyPoints.length > 0 && (
+            {chartDailyPoints.length > 0 && (
               <div className="flex flex-col gap-3 border-t border-border-soft pt-4">
                 <h3 className="text-sm font-semibold text-foreground">{t('cmp.section.trend')}</h3>
                 <div className="flex flex-col gap-2">
@@ -1365,10 +1374,11 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
                         <span className="truncate">{user.user_name}</span>
                       </span>
                       <div className="h-8 w-full overflow-hidden rounded-[var(--radius-xs)] bg-secondary/40 px-1 py-1">
-                        <svg viewBox={`0 0 ${Math.max(1, dailyPoints.length)} 24`} preserveAspectRatio="none" className="block h-full w-full" aria-label={user.user_name}>
-                          {dailyPoints.map((point, di) => {
+                        <svg viewBox={`0 0 ${Math.max(1, chartDailyPoints.length)} 24`} preserveAspectRatio="none" className="block h-full w-full" aria-label={user.user_name}>
+                          {chartDailyPoints.map((point, di) => {
                             const count = Number(point.users?.[user.user_id]?.[dailyKey] || 0);
                             const barH = Math.max(count ? 3 : 1, (count / dailyPeak) * 24);
+                            const dayLabel = point.mergedStart ? `${point.mergedStart} ~ ${point.day}` : point.day;
                             return (
                               <rect
                                 key={point.day}
@@ -1379,7 +1389,7 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
                                 fill={seriesColor(index)}
                                 fillOpacity={count ? 0.92 : 0.16}
                               >
-                                <title>{`${point.day}: ${count}`}</title>
+                                <title>{`${dayLabel}: ${count}`}</title>
                               </rect>
                             );
                           })}
@@ -1390,9 +1400,13 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
                   <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-3 font-mono text-[0.6875rem] text-subtle">
                     <span />
                     <div className="flex justify-between">
-                      <span>{dailyPoints[0]?.day.slice(5)}</span>
-                      {dailyPoints.length > 2 && <span>{dailyPoints[Math.floor(dailyPoints.length / 2)]?.day.slice(5)}</span>}
-                      <span>{dailyPoints[dailyPoints.length - 1]?.day.slice(5)}</span>
+                      <span>
+                        {chartDailyPoints[0]?.mergedStart
+                          ? `${chartDailyPoints[0]!.mergedStart!.slice(0, 7)} ~ ${chartDailyPoints[0]!.day.slice(0, 7)}`
+                          : chartDailyPoints[0]?.day.slice(5)}
+                      </span>
+                      {chartDailyPoints.length > 2 && <span>{chartDailyPoints[Math.floor(chartDailyPoints.length / 2)]?.day.slice(5)}</span>}
+                      <span>{chartDailyPoints[chartDailyPoints.length - 1]?.day.slice(5)}</span>
                     </div>
                   </div>
                 </div>

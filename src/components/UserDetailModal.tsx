@@ -16,6 +16,7 @@ import {
 } from '@/components/ui';
 import { api, isTauri } from '@/lib/api';
 import { toDay } from '@/lib/date';
+import { mergeLeadingZeroPoints } from '@/lib/chart';
 import { useI18n } from '@/lib/i18n';
 import { getPlatformName, PLATFORM_META, PLATFORM_ORDER } from '@/lib/platforms';
 import { isAcceptedSubmission } from '@/lib/submissions';
@@ -406,32 +407,38 @@ function TrendChart({
     sub !== undefined && sub !== v ? `${formatNumber(v)} (${formatNumber(sub)})` : formatNumber(v);
   const wd = (d: string) => formatWeekdayShort(new Date(`${d}T00:00:00Z`).getUTCDay());
 
+  // 开头连续 0 题的日子合并为一个点，避免全量区间图表被超长空白前缀拉垮
+  const chartPoints = useMemo(
+    () => mergeLeadingZeroPoints(points, (p) => pointMain(p) === 0),
+    [points, mode],
+  );
+
   const { max, iw, ih, step, line, area, ticks, dotEvery } = useMemo(() => {
     let m = 1;
-    for (const p of points) {
+    for (const p of chartPoints) {
       const v = mode === 'period' ? p.count : (p.count_first ?? p.count);
       if (v > m) m = v;
     }
     const innerW = W - pad.l - pad.r;
     const innerH = H - pad.t - pad.b;
-    const st = innerW / Math.max(1, points.length);
+    const st = innerW / Math.max(1, chartPoints.length);
     const px = (i: number) => pad.l + st * (i + 0.5);
     const py = (v: number) => pad.t + (1 - v / m) * innerH;
-    const ln = points.map((p, i) => {
+    const ln = chartPoints.map((p, i) => {
       const v = mode === 'period' ? p.count : (p.count_first ?? p.count);
       return `${i ? 'L' : 'M'}${px(i).toFixed(1)},${py(v).toFixed(1)}`;
     }).join(' ');
-    const ar = points.length
-      ? `${ln} L${px(points.length - 1).toFixed(1)},${(pad.t + innerH).toFixed(1)} L${px(0).toFixed(1)},${(pad.t + innerH).toFixed(1)} Z`
+    const ar = chartPoints.length
+      ? `${ln} L${px(chartPoints.length - 1).toFixed(1)},${(pad.t + innerH).toFixed(1)} L${px(0).toFixed(1)},${(pad.t + innerH).toFixed(1)} Z`
       : '';
-    const tk = points.length ? [0, Math.floor(points.length / 2), points.length - 1] : [];
-    const de = points.length > 90 ? 5 : points.length > 40 ? 2 : 1;
+    const tk = chartPoints.length ? [0, Math.floor(chartPoints.length / 2), chartPoints.length - 1] : [];
+    const de = chartPoints.length > 90 ? 5 : chartPoints.length > 40 ? 2 : 1;
     return { max: m, iw: innerW, ih: innerH, step: st, line: ln, area: ar, ticks: tk, dotEvery: de };
-  }, [points, mode]);
+  }, [chartPoints, mode]);
 
   const x = (i: number) => pad.l + step * (i + 0.5);
   const y = (v: number) => pad.t + (1 - v / max) * ih;
-  const hp = hoverIdx != null ? points[hoverIdx] : null;
+  const hp = hoverIdx != null ? chartPoints[hoverIdx] : null;
   const tipMain = hp ? pointMain(hp) : 0;
   const tipSub = hp ? pointSub(hp) : undefined;
 
@@ -440,9 +447,11 @@ function TrendChart({
       {hp && (
         <div
           className="pointer-events-none absolute top-0 z-10 flex w-[min(190px,90%)] -translate-x-1/2 flex-col gap-1 rounded-[var(--radius-md)] border border-border bg-popover p-2 text-xs text-popover-foreground shadow-[var(--shadow-md)]"
-          style={{ left: `${Math.min(72, Math.max(28, ((hoverIdx! + 0.5) / Math.max(1, points.length)) * 100))}%` }}
+          style={{ left: `${Math.min(72, Math.max(28, ((hoverIdx! + 0.5) / Math.max(1, chartPoints.length)) * 100))}%` }}
         >
-          <div className="font-mono text-[0.6875rem] font-semibold text-foreground">{hp.day} {wd(hp.day)}</div>
+          <div className="font-mono text-[0.6875rem] font-semibold text-foreground">
+            {hp.mergedStart ? `${hp.mergedStart} ~ ${hp.day}` : `${hp.day} ${wd(hp.day)}`}
+          </div>
           <div className="font-mono tabular-nums text-foreground">{cnt(tipMain, tipSub)} {t('common.problemsUnit')}</div>
           {PLATFORM_ORDER.filter((p) => {
             const by = hp.by[p];
@@ -478,33 +487,33 @@ function TrendChart({
           {area && <path d={area} fill="color-mix(in srgb, var(--ok) 14%, transparent)" />}
           {line && <path d={line} fill="none" stroke="var(--ok)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />}
 
-          {points.map((p, i) => (
+          {chartPoints.map((p, i) => (
             <rect
               key={p.day}
               x={pad.l + step * i}
               y={pad.t}
               width={step}
               height={ih}
-              tabIndex={0}
-              role="button"
-              aria-label={`${p.day}: ${pointMain(p)}`}
-              fill={p.day === selectedDay ? 'color-mix(in srgb, var(--ok) 16%, transparent)' : 'transparent'}
+              tabIndex={p.mergedStart ? -1 : 0}
+              role={p.mergedStart ? undefined : 'button'}
+              aria-label={p.mergedStart ? `${p.mergedStart} ~ ${p.day}: ${pointMain(p)}` : `${p.day}: ${pointMain(p)}`}
+              fill={!p.mergedStart && p.day === selectedDay ? 'color-mix(in srgb, var(--ok) 16%, transparent)' : 'transparent'}
               onMouseEnter={() => setHoverIdx(i)}
               onFocus={() => setHoverIdx(i)}
               onBlur={() => setHoverIdx((cur) => (cur === i ? null : cur))}
-              onClick={() => onSelect(p.day)}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(p.day); } }}
-              style={{ cursor: 'pointer', outline: 'none' }}
+              onClick={() => { if (!p.mergedStart) onSelect(p.day); }}
+              onKeyDown={(e) => { if (!p.mergedStart && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onSelect(p.day); } }}
+              style={{ cursor: p.mergedStart ? 'default' : 'pointer', outline: 'none' }}
             />
           ))}
-          {points.map((p, i) =>
-            i % dotEvery === 0 || p.day === selectedDay ? (
+          {chartPoints.map((p, i) =>
+            i % dotEvery === 0 || (!p.mergedStart && p.day === selectedDay) ? (
               <circle
                 key={p.day}
                 cx={x(i)}
                 cy={y(pointMain(p))}
-                r={p.day === selectedDay ? 4 : 2.2}
-                fill={p.day === selectedDay ? 'var(--ok)' : 'var(--panel)'}
+                r={!p.mergedStart && p.day === selectedDay ? 4 : 2.2}
+                fill={!p.mergedStart && p.day === selectedDay ? 'var(--ok)' : 'var(--panel)'}
                 stroke="var(--ok)"
                 strokeWidth={1.5}
                 style={{ pointerEvents: 'none' }}
@@ -522,9 +531,11 @@ function TrendChart({
               fill="var(--faint)"
               fontSize="11"
               fontFamily="var(--font-mono)"
-              textAnchor={i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle'}
+              textAnchor={i === 0 ? 'start' : i === chartPoints.length - 1 ? 'end' : 'middle'}
             >
-              {points[i]?.day.slice(5)}
+              {chartPoints[i]?.mergedStart
+                ? `${chartPoints[i]!.mergedStart!.slice(0, 7)} ~ ${chartPoints[i]!.day.slice(0, 7)}`
+                : chartPoints[i]?.day.slice(5)}
             </text>
           ))}
         </svg>
