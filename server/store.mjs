@@ -36,32 +36,51 @@ function maskSecret(value) {
   return s.length <= 4 ? '••••' : `••••${s.slice(-4)}`;
 }
 /** 支持保留非 AC 尝试记录的平台：可逐条还原每一次提交 */
-const ATTEMPT_PLATFORMS = new Set(['codeforces', 'atcoder', 'nowcoder']);
+const ATTEMPT_PLATFORMS = new Set(['codeforces', 'atcoder', 'nowcoder', 'luogu']);
 
 /**
- * 洛谷官方 8 级难度（order 0..6）→ CF/CP 等效参考分映射（用于计算平均难度）。
- * - order 0 入门（红）     → 600
- * - order 1 普及-（橙）    → 900
- * - order 2 普及/提高-（黄）→ 1200
- * - order 3 普及+/提高（绿）→ 1600
- * - order 4 提高+/省选-（蓝）→ 2000
- * - order 5 省选/NOI-（紫） → 2400
- * - order 6 NOI/NOI+/CTSC（黑）→ 2900
- * - order 7 未知/特殊（灰） → 不参与均分计算
+ * 洛谷官方 8 级难度（API difficulty 0..7）：
+ * - 0 暂无评定（灰） → 不参与均分计算
+ * - 1 入门（红）     → 600
+ * - 2 普及-（橙）    → 900
+ * - 3 普及/提高-（黄）→ 1200
+ * - 4 普及+/提高（绿）→ 1600
+ * - 5 提高+/省选-（蓝）→ 2000
+ * - 6 省选/NOI-（紫） → 2400
+ * - 7 NOI/NOI+/CTSC（黑）→ 2900
  */
-export const LUOGU_DIFFICULTY_SCORE = Object.freeze({
-  0: 600,
-  1: 900,
-  2: 1200,
-  3: 1600,
-  4: 2000,
-  5: 2400,
-  6: 2900,
+export const LUOGU_DIFFICULTY_LABELS = Object.freeze({
+  0: '暂无评定',
+  1: '入门',
+  2: '普及-',
+  3: '普及/提高-',
+  4: '普及+/提高',
+  5: '提高+/省选-',
+  6: '省选/NOI-',
+  7: 'NOI/NOI+/CTSC',
 });
+
+export const LUOGU_DIFFICULTY_SCORE = Object.freeze({
+  1: 600,
+  2: 900,
+  3: 1200,
+  4: 1600,
+  5: 2000,
+  6: 2400,
+  7: 2900,
+});
+
+const LUOGU_LABEL_TO_ORDER = Object.freeze(
+  Object.fromEntries(Object.entries(LUOGU_DIFFICULTY_LABELS).map(([k, v]) => [v, Number(k)]))
+);
 
 function scoreForBucket(platform, bucket) {
   if (!bucket || bucket.order >= 9999) return null;
-  if (platform === 'luogu') return LUOGU_DIFFICULTY_SCORE[bucket.order] ?? null;
+  if (platform === 'luogu') {
+    const labelOrder = LUOGU_LABEL_TO_ORDER[String(bucket.label || '').trim()];
+    const order = labelOrder !== undefined ? labelOrder : Number(bucket.order);
+    return LUOGU_DIFFICULTY_SCORE[order] ?? null;
+  }
   if (platform === 'codeforces' || platform === 'atcoder' || platform === 'nowcoder') {
     const val = Number(bucket.order);
     return Number.isFinite(val) ? val : null;
@@ -143,6 +162,9 @@ export class Store {
     }
     if (!d.settings.clist || typeof d.settings.clist !== 'object') {
       d.settings.clist = { api_key: '', last_error: null, last_error_at: null, last_success_at: null };
+    }
+    if (!d.settings.luogu || typeof d.settings.luogu !== 'object') {
+      d.settings.luogu = { cookie: '', last_error: null, last_error_at: null, last_success_at: null };
     }
     if (!d.clistRatings || typeof d.clistRatings !== 'object' || Array.isArray(d.clistRatings)) d.clistRatings = {};
     if (!Array.isArray(d.ratings)) d.ratings = [];
@@ -479,7 +501,11 @@ export class Store {
   _redact(input, secret) {
     let value = String(input);
     if (secret && secret.trim()) value = value.split(secret.trim()).join('[REDACTED]');
-    return value.replace(/UOJSESSID=[^;\s]+/gi, 'UOJSESSID=[REDACTED]');
+    return value
+      .replace(/UOJSESSID=[^;\s]+/gi, 'UOJSESSID=[REDACTED]')
+      .replace(/__client_id=[^;\s]+/gi, '__client_id=[REDACTED]')
+      .replace(/(_uid)=[^;\s]+/gi, '$1=[REDACTED]')
+      .replace(/C3VK=[^;\s]+/gi, 'C3VK=[REDACTED]');
   }
 
   // ------------------------------------------------------------- apply remote
@@ -1151,6 +1177,18 @@ export class Store {
    */
   _bucketLabel(platform, diff, step = 400) {
     const text = String(diff ?? '').trim();
+    if (platform === 'luogu') {
+      if (text in LUOGU_LABEL_TO_ORDER) {
+        const order = LUOGU_LABEL_TO_ORDER[text];
+        return [order, text];
+      }
+      const x = Number(text);
+      if (text !== '' && Number.isInteger(x) && x >= 0 && x <= 7) {
+        return [x, LUOGU_DIFFICULTY_LABELS[x]];
+      }
+      if (text === '未知/特殊') return [0, '暂无评定'];
+      return [9999, text];
+    }
     const x = Number(text);
     if (text !== '' && Number.isFinite(x)) {
       const size = Number(step) > 0 ? Number(step) : 400;
@@ -1356,6 +1394,59 @@ export class Store {
     const stored = String(this.data.settings.clist?.api_key || '').trim();
     if (stored) return stored;
     return String(process.env.CLIST_API_KEY || '').trim();
+  }
+
+  luoguCookie() {
+    const stored = String(this.data.settings.luogu?.cookie || '').trim();
+    if (stored) return stored;
+    return String(process.env.LUOGU_COOKIE || '').trim();
+  }
+
+  luoguRuntime() {
+    const c = this.data.settings.luogu || {};
+    return {
+      last_error: c.last_error || null,
+      last_error_at: c.last_error_at ?? null,
+      last_success_at: c.last_success_at ?? null,
+    };
+  }
+
+  luoguConfig() {
+    const stored = String(this.data.settings.luogu?.cookie || '').trim();
+    const env = String(process.env.LUOGU_COOKIE || '').trim();
+    const raw = stored || env;
+    const hasAuth = /__client_id\s*=/.test(raw) && /_uid\s*=/.test(raw);
+    return {
+      cookie_set: !!raw,
+      cookie_hint: maskSecret(raw),
+      has_auth_pair: hasAuth,
+      source: stored ? 'settings' : (env ? 'env' : 'none'),
+      ...this.luoguRuntime(),
+    };
+  }
+
+  setLuoguSettings(input) {
+    const cur = this.data.settings.luogu || (this.data.settings.luogu = { cookie: '', last_error: null, last_error_at: null, last_success_at: null });
+    const before = String(cur.cookie || '');
+    if (input?.clear_cookie) cur.cookie = '';
+    else if (typeof input?.cookie === 'string' && input.cookie.trim()) {
+      cur.cookie = input.cookie.trim().replace(/^cookie\s*:\s*/i, '');
+    }
+    if (String(cur.cookie || '') !== before) {
+      cur.last_error = null;
+      cur.last_error_at = null;
+      cur.last_success_at = null;
+    }
+    this.persist();
+    return this.luoguConfig();
+  }
+
+  setLuoguRuntime(patch, persistNow = true) {
+    const cur = this.data.settings.luogu || (this.data.settings.luogu = { cookie: '', last_error: null, last_error_at: null, last_success_at: null });
+    for (const key of ['last_error', 'last_error_at', 'last_success_at']) {
+      if (patch && key in patch) cur[key] = patch[key];
+    }
+    if (persistNow) this.persist();
   }
 
   clistRuntime() {
@@ -1994,7 +2085,7 @@ export class Store {
           difficulty: buckets,
           avg_difficulty: avgDifficulty,
           avg_difficulty_estimated: avgEstimated,
-          avg_difficulty_scope: p === 'luogu' ? 'lifetime' : 'range',
+          avg_difficulty_scope: p === 'luogu' ? (activityOnly ? 'lifetime' : 'range') : 'range',
           max_difficulty: hardest ? hardest.label : null,
           rating: this._latestRating(u.id, p),
           coverage: activityOnly ? 'activity' : (this._getStat(u.id + ':' + p, 'attempts_available') === '1' ? 'attempts' : 'accepted'),
@@ -2081,6 +2172,7 @@ export class Store {
     if (!user || (user.adminOnly && !adminView)) throw new Error('用户不存在');
     if (startDay || endDay) this._validateQueryRange(startDay, endDay);
     const numeric = platform === 'codeforces' || platform === 'atcoder';
+    const luoguExact = platform === 'luogu' && !this._platformActivityOnly(userId + ':' + platform);
     const target = order === null || order === undefined || order === '' ? null : Number(order);
     if (target !== null && !Number.isFinite(target)) throw new Error('无效的难度档');
 
@@ -2107,10 +2199,15 @@ export class Store {
     // 目标档下限 + 方案步长：前端把 100 分细档聚合成 400 / 200 / 100 档后回传档位下限，
     // 因此 [target, target + span) 内的细档都属于该档；target 为 null 时取全部活动。
     const width = Number(span) > 0 ? Number(span) : 100;
-    const enforce = numeric && target !== null;
+    const enforce = (numeric || luoguExact) && target !== null;
     const inBucket = (raw) => {
       if (!enforce) return true;
       if (raw == null) return false;
+      if (luoguExact) {
+        const [bucketOrder, bucketLabel] = this._bucketLabel(platform, raw);
+        if (label) return bucketLabel === label;
+        return bucketOrder === target;
+      }
       const [bucketOrder] = this._bucketLabel(platform, raw, 100);
       if (bucketOrder >= 9999) return false;
       return bucketOrder >= target && bucketOrder < target + width;
@@ -2411,6 +2508,9 @@ export class Store {
     }
     if (!this.data.settings.clist || typeof this.data.settings.clist !== 'object') {
       this.data.settings.clist = { api_key: '', last_error: null, last_error_at: null, last_success_at: null };
+    }
+    if (!this.data.settings.luogu || typeof this.data.settings.luogu !== 'object') {
+      this.data.settings.luogu = { cookie: '', last_error: null, last_error_at: null, last_success_at: null };
     }
     if (!this.data.clistRatings || typeof this.data.clistRatings !== 'object' || Array.isArray(this.data.clistRatings)) this.data.clistRatings = {};
     this.persist();

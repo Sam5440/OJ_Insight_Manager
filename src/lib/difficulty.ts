@@ -77,23 +77,26 @@ export function formatDifficultyLabel(label: string, locale: Locale): string {
 }
 
 /**
- * 洛谷难度等级 → CF/CP 等效参考分映射（与 server/store.mjs LUOGU_DIFFICULTY_SCORE 保持一致）。
- * 未知/特殊（order 7）不参与平均难度计算。
+ * 洛谷难度等级（API difficulty 1..7）→ CF/CP 等效参考分映射（与 server/store.mjs LUOGU_DIFFICULTY_SCORE 保持一致）。
+ * 暂无评定（0）不参与平均难度计算。
  */
 export const LUOGU_DIFFICULTY_SCORE: Record<number, number> = {
-  0: 600,
-  1: 900,
-  2: 1200,
-  3: 1600,
-  4: 2000,
-  5: 2400,
-  6: 2900,
+  1: 600,
+  2: 900,
+  3: 1200,
+  4: 1600,
+  5: 2000,
+  6: 2400,
+  7: 2900,
 };
 
-export function getLuoguScoreFormula(locale: Locale): string {
-  return locale === 'zh-CN'
-    ? '洛谷难度折算分（生涯已通过题库）：入门 600 · 普及- 900 · 普及/提高- 1200 · 普及+/提高 1600 · 提高+/省选- 2000 · 省选/NOI- 2400 · NOI/CTSC 2900（未知/特殊不计）'
-    : 'Luogu estimated rating (lifetime passed list): Intro 600 · Basic- 900 · Basic/Med- 1200 · Basic+/Med 1600 · Med+/Prov- 2000 · Prov/NOI- 2400 · NOI/CTSC 2900 (Unknown excluded)';
+export function getLuoguScoreFormula(locale: Locale, scope: 'range' | 'lifetime' = 'range'): string {
+  if (locale === 'zh-CN') {
+    const scopeText = scope === 'lifetime' ? '生涯已通过题库' : '当前区间已通过题目';
+    return `洛谷难度折算分（${scopeText}）：入门 600 · 普及- 900 · 普及/提高- 1200 · 普及+/提高 1600 · 提高+/省选- 2000 · 省选/NOI- 2400 · NOI/CTSC 2900（暂无评定不计）`;
+  }
+  const scopeText = scope === 'lifetime' ? 'lifetime passed list' : 'accepted problems in range';
+  return `Luogu estimated rating (${scopeText}): Intro 600 · Basic- 900 · Basic/Med- 1200 · Basic+/Med 1600 · Med+/Prov- 2000 · Prov/NOI- 2400 · NOI/CTSC 2900 (Unrated excluded)`;
 }
 
 /**
@@ -121,6 +124,7 @@ const LUOGU_TIER_COLORS: Record<string, string> = {
 };
 
 const LUOGU_ORDER_COLORS: string[] = [
+  'var(--lg-gray)',
   'var(--lg-red)',
   'var(--lg-orange)',
   'var(--lg-yellow)',
@@ -128,7 +132,6 @@ const LUOGU_ORDER_COLORS: string[] = [
   'var(--lg-blue)',
   'var(--lg-purple)',
   'var(--lg-black)',
-  'var(--lg-gray)',
 ];
 
 const FALLBACK_BAND_COLORS: string[] = [

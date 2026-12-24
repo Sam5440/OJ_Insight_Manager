@@ -880,7 +880,8 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
         .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
       const mean = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
       const estimated = rows.some((u) => u.by_platform?.[p]?.avg_difficulty_estimated);
-      return { platform: p, mean, count: vals.length, estimated };
+      const scope: 'range' | 'lifetime' = rows.some((u) => u.by_platform?.[p]?.avg_difficulty_scope === 'lifetime') ? 'lifetime' : 'range';
+      return { platform: p, mean, count: vals.length, estimated, scope };
     });
   }, [metricPlatforms, rows]);
 
@@ -1211,7 +1212,7 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
                     key={item.platform}
                     type="button"
                     aria-pressed={metric === 'avg_difficulty'}
-                    title={item.estimated ? getLuoguScoreFormula(locale) : undefined}
+                    title={item.estimated ? getLuoguScoreFormula(locale, item.scope) : undefined}
                     onClick={() => setMetric('avg_difficulty')}
                     className={cn(
                       'inline-flex h-7 items-center gap-1.5 rounded-[var(--radius-xs)] border px-2 font-mono text-xs tabular-nums transition-colors cursor-pointer',
@@ -1229,7 +1230,10 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
                 ))}
               </div>
               {hasEstimatedDiffPlatform && (
-                <span className="text-[0.6875rem] text-subtle" title={getLuoguScoreFormula(locale)}>
+                <span
+                  className="text-[0.6875rem] text-subtle"
+                  title={getLuoguScoreFormula(locale, avgDiffSummary.find((s) => s.estimated)?.scope)}
+                >
                   {t('cmp.avgDiffEstimatedNote')}
                 </span>
               )}
@@ -1270,6 +1274,7 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
                     platform: p,
                     val: user.by_platform?.[p]?.avg_difficulty ?? null,
                     estimated: !!user.by_platform?.[p]?.avg_difficulty_estimated,
+                    scope: (user.by_platform?.[p]?.avg_difficulty_scope || 'range') as 'range' | 'lifetime',
                   }))
                   .filter((x) => x.val != null);
 
@@ -1319,7 +1324,7 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
                         {avgBreakdown.map((item) => (
                           <span
                             key={item.platform}
-                            title={item.estimated ? getLuoguScoreFormula(locale) : undefined}
+                            title={item.estimated ? getLuoguScoreFormula(locale, item.scope) : undefined}
                             className="inline-flex items-center gap-1 rounded-[var(--radius-xs)] border border-border-soft bg-card px-1.5 py-0.5 font-mono text-[0.6875rem] tabular-nums text-muted-foreground"
                           >
                             <i className="h-1.5 w-1.5 rounded-full" style={{ background: PLATFORM_META[item.platform].accent }} />

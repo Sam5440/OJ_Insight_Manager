@@ -922,6 +922,9 @@ function ScheduleTab({
   const [clistKey, setClistKey] = useState('');
   const [clistBusy, setClistBusy] = useState(false);
   const [clistFeedback, setClistFeedback] = useState<{ text: string; ok: boolean } | null>(null);
+  const [luoguCookie, setLuoguCookie] = useState('');
+  const [luoguBusy, setLuoguBusy] = useState(false);
+  const [luoguFeedback, setLuoguFeedback] = useState<{ text: string; ok: boolean } | null>(null);
   const [proxy, setProxy] = useState<ProxySettings>(() => ({ ...emptyProxy(), ...(settings.proxy || {}) }));
   const [ovPlatform, setOvPlatform] = useState<Platform | ''>('');
   const [busy, setBusy] = useState(false);
@@ -999,6 +1002,49 @@ function ScheduleTab({
   const clistKeyHint = settings.clist?.api_key_hint || clist?.api_key_hint || '';
   const clistSource = settings.clist?.source || clist?.source || 'none';
   const clistError = clist?.error || clist?.last_error || settings.clist?.last_error || null;
+  const luoguConfigured = !!settings.luogu?.cookie_set;
+  const luoguCookieHint = settings.luogu?.cookie_hint || '';
+  const luoguHasAuthPair = settings.luogu?.has_auth_pair !== false;
+  const luoguSource = settings.luogu?.source || 'none';
+
+  const saveLuoguCookie = async () => {
+    if (!luoguCookie.trim()) return;
+    setLuoguBusy(true);
+    setLuoguFeedback(null);
+    try {
+      await adminApi.saveSettings({ luogu: { cookie: luoguCookie.trim() } });
+      setLuoguCookie('');
+      setLuoguFeedback({ text: t('common.saved'), ok: true });
+      showToast(t('common.saved'), { tone: 'success' });
+      await reload();
+    } catch (e) {
+      setLuoguFeedback({ text: errText(e), ok: false });
+    } finally {
+      setLuoguBusy(false);
+    }
+  };
+
+  const clearLuoguCookie = async () => {
+    const ok = await confirm({
+      title: t('admin.luogu.clearConfirmTitle'),
+      description: t('admin.luogu.clearConfirmDesc'),
+      confirmLabel: t('admin.luogu.clear'),
+      destructive: true,
+    });
+    if (!ok) return;
+    setLuoguBusy(true);
+    setLuoguFeedback(null);
+    try {
+      await adminApi.saveSettings({ luogu: { clear_cookie: true } });
+      setLuoguFeedback({ text: t('common.saved'), ok: true });
+      showToast(t('common.saved'), { tone: 'success' });
+      await reload();
+    } catch (e) {
+      setLuoguFeedback({ text: errText(e), ok: false });
+    } finally {
+      setLuoguBusy(false);
+    }
+  };
 
   const saveScheme = async (next: DifficultyScheme) => {
     setDifficultyScheme(next);
@@ -1301,6 +1347,46 @@ function ScheduleTab({
           )}
           {schemeBusy && <Skeleton className="h-8 w-28" />}
           {schemeFeedback && <InlineNotice tone={schemeFeedback.ok ? 'success' : 'error'}>{schemeFeedback.text}</InlineNotice>}
+        </div>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitleGroup eyebrow="LUOGU COOKIE" title={t('admin.luogu.title')} description={t('admin.luogu.desc')} />
+          <Badge variant={luoguConfigured && luoguHasAuthPair ? 'ok' : 'warn'}>
+            {luoguConfigured
+              ? (luoguSource === 'env'
+                  ? t('admin.luogu.env', { hint: luoguCookieHint })
+                  : (luoguHasAuthPair
+                      ? t('admin.luogu.set', { hint: luoguCookieHint })
+                      : t('admin.luogu.partial', { hint: luoguCookieHint })))
+              : t('admin.luogu.unset')}
+          </Badge>
+        </CardHeader>
+        <div className="flex flex-col gap-3">
+          {luoguConfigured && !luoguHasAuthPair && (
+            <InlineNotice tone="warning">{t('admin.luogu.partialNotice')}</InlineNotice>
+          )}
+          <Field label={t('admin.luogu.cookie')} hint={t('admin.luogu.help')}>
+            <PasswordInput
+              value={luoguCookie}
+              placeholder={t('admin.luogu.placeholder')}
+              autoComplete="off"
+              onChange={(e) => setLuoguCookie(e.target.value)}
+            />
+          </Field>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="default" size="sm" loading={luoguBusy} disabled={!luoguCookie.trim()} onClick={() => void saveLuoguCookie()}>
+              <SaveIcon size={14} trigger="parent" />
+              <span>{t('admin.luogu.save')}</span>
+            </Button>
+            {luoguConfigured && luoguSource !== 'env' && (
+              <Button variant="ghost" size="sm" disabled={luoguBusy} onClick={() => void clearLuoguCookie()}>
+                {t('admin.luogu.clear')}
+              </Button>
+            )}
+          </div>
+          {luoguFeedback && <InlineNotice tone={luoguFeedback.ok ? 'success' : 'error'}>{luoguFeedback.text}</InlineNotice>}
         </div>
       </Card>
 

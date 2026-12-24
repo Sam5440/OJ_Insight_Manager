@@ -4,13 +4,18 @@ import { proxyRequestText } from './proxy.mjs';
 
 // 出站上下文：代理配置 + 抓取轨迹。由 index.mjs 的 syncOne 用 withOutbound 包裹，
 // provider 内部无需感知代理，所有请求自动走同一条线路并留痕。
-let activeOutbound = { proxy: null, trace: null };
+let activeOutbound = { proxy: null, trace: null, luoguCookie: '', luoguHasRealSubs: false };
 const SAMPLE_BYTES = 800;
 
-/** 在一次抓取任务内绑定代理与轨迹收集器 */
-export async function withOutbound(proxy, trace, fn) {
+/** 在一次抓取任务内绑定代理、轨迹收集器与可选平台凭据 */
+export async function withOutbound(proxy, trace, fn, extra = {}) {
   const prev = activeOutbound;
-  activeOutbound = { proxy: proxy || null, trace: trace || null };
+  activeOutbound = {
+    proxy: proxy || null,
+    trace: trace || null,
+    luoguCookie: String(extra?.luoguCookie || '').trim(),
+    luoguHasRealSubs: !!extra?.luoguHasRealSubs,
+  };
   try {
     return await fn();
   } finally {
@@ -608,16 +613,132 @@ async function fetchAtCoder(account, full, cursor) {
 // 洛谷
 // ---------------------------------------------------------------------------
 
-function luoguBaseHeaders() {
-  return {
+export const LUOGU_DIFFICULTY_LABELS = ['暂无评定', '入门', '普及-', '普及/提高-', '普及+/提高', '提高+/省选-', '省选/NOI-', 'NOI/NOI+/CTSC'];
+
+export const LUOGU_STATUS_MAP = {
+  0: 'Waiting',
+  1: 'Judging',
+  2: 'CE',
+  3: 'OLE',
+  4: 'MLE',
+  5: 'TLE',
+  6: 'WA',
+  7: 'RE',
+  11: 'UKE',
+  12: 'AC',
+  14: 'WA', // Luogu record list summarizes non-AC as Unaccepted (14)
+};
+
+export const LUOGU_LANG_MAP = {
+  0: 'Auto',
+  1: 'Pascal',
+  2: 'C',
+  3: 'C++98',
+  4: 'C++11',
+  5: 'C++11 (O2)',
+  6: 'Python 2',
+  7: 'Python 3',
+  8: 'Java 8',
+  9: 'Node.js LTS',
+  11: 'C++14',
+  12: 'C++17',
+  13: 'Ruby',
+  14: 'Go',
+  15: 'Rust',
+  16: 'PHP',
+  17: 'C# Mono',
+  19: 'Haskell',
+  21: 'Kotlin/JVM',
+  22: 'Scala',
+  23: 'Perl',
+  24: 'PyPy 2',
+  25: 'PyPy 3',
+  27: 'C++20',
+  28: 'C++14 (GCC 9)',
+  34: 'C++23',
+};
+
+export function luoguProblemUrl(pid) {
+  const id = String(pid || '').trim();
+  if (!id) return 'https://www.luogu.com.cn/problem/list';
+  return `https://www.luogu.com.cn/problem/${encodeURIComponent(id)}`;
+}
+
+export function luoguRecordsToRemote(uid, display, rawRecords, { solvedCount = null, discoveredProblems = null, cursor = 0, full = true, notes = [] } = {}) {
+  const submissionsOut = [];
+  const attemptsOut = [];
+  const seenIds = new Set();
+  const discovered = Array.isArray(discoveredProblems) ? new Set(discoveredProblems) : new Set();
+  let maxSeen = cursor || 0;
+  for (const r of rawRecords) {
+    if (!r || r.id == null) continue;
+    const sid = String(r.id);
+    if (seenIds.has(sid)) continue;
+    seenIds.add(sid);
+    const ts = Number(r.submitTime) || 0;
+    if (ts > maxSeen) maxSeen = ts;
+    const p = r.problem || {};
+    const pid = String(p.pid || '').trim();
+    if (!pid) continue;
+    const pname = String(p.name || pid);
+    const diffNum = typeof p.difficulty === 'number' && p.difficulty >= 0 && p.difficulty < LUOGU_DIFFICULTY_LABELS.length
+      ? p.difficulty
+      : null;
+    const diffLabel = diffNum != null ? LUOGU_DIFFICULTY_LABELS[diffNum] : null;
+    const statusCode = Number(r.status);
+    const verdict = LUOGU_STATUS_MAP[statusCode] || (statusCode === 12 ? 'AC' : `ST_${statusCode}`);
+    const langCode = Number(r.language);
+    const language = LUOGU_LANG_MAP[langCode] || (Number.isFinite(langCode) ? `Lang ${langCode}` : '');
+    const score = typeof r.score === 'number' ? r.score : null;
+    const row = submission(
+      'luogu',
+      sid,
+      pid,
+      pid,
+      pname,
+      luoguProblemUrl(pid),
+      ts,
+      language,
+      diffLabel,
+      score,
+      verdict,
+    );
+    if (statusCode === 12) {
+      submissionsOut.push(row);
+      discovered.add(pid);
+    } else {
+      attemptsOut.push(row);
+    }
+  }
+  const result = remote(
+    'luogu',
+    display || uid,
+    submissionsOut,
+    [],
+    solvedCount != null ? solvedCount : discovered.size,
+    [],
+    false,
+    notes.length ? notes : [`洛谷 record/list 逐条提交同步 · UID ${uid}`],
+    Math.max(maxSeen, cursor || 0),
+    full,
+    full,
+    [...discovered],
+    attemptsOut,
+  );
+  result.profileUid = String(uid);
+  return result;
+}
+
+function luoguBaseHeaders(cookie = '') {
+  return withCookie({
     'user-agent': 'OJ-Insight/0.2 local analytics',
     accept: 'application/json,text/plain,*/*',
     referer: 'https://www.luogu.com.cn/',
-  };
+  }, cookie);
 }
 
-function luoguLentilleHeaders() {
-  return { ...luoguBaseHeaders(), 'x-lentille-request': 'content-only' };
+function luoguLentilleHeaders(cookie = '') {
+  return { ...luoguBaseHeaders(cookie), 'x-lentille-request': 'content-only' };
 }
 
 function parsePayload(text) {
@@ -683,7 +804,40 @@ function normalizeDay(raw) {
   return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
-async function fetchLuogu(account) {
+async function fetchLuoguRecordList(uid, cookie, full, cursor) {
+  const rows = [];
+  const stopCursor = full ? 0 : Math.max(0, (cursor || 0) - 5);
+  for (let page = 1; page <= 200; page++) {
+    const url = `https://www.luogu.com.cn/record/list?user=${encodeURIComponent(uid)}&page=${page}`;
+    const text = await getText(url, luoguLentilleHeaders(cookie), { resourceLabel: '洛谷评测记录' });
+    const payload = parsePayload(text);
+    if (payload?.status && payload.status !== 200) {
+      throw syncError(`洛谷评测记录接口返回异常（status ${payload.status}）`);
+    }
+    const rec = payload?.data?.records;
+    if (!rec || !Array.isArray(rec.result)) {
+      throw syncError('洛谷评测记录返回格式异常');
+    }
+    const list = rec.result;
+    if (list.length === 0) break;
+    let reachedOld = false;
+    for (const r of list) {
+      const ts = Number(r?.submitTime) || 0;
+      if (!full && ts <= stopCursor) {
+        reachedOld = true;
+        continue;
+      }
+      rows.push(r);
+    }
+    const perPage = Number(rec.perPage) || 20;
+    const total = typeof rec.count === 'number' ? rec.count : null;
+    if (reachedOld || list.length < perPage || (total != null && page * perPage >= total)) break;
+    await sleep(250);
+  }
+  return rows;
+}
+
+async function fetchLuogu(account, full = true, cursor = 0) {
   const input = account.account.trim();
   if (!input) throw syncError('洛谷用户名/UID 为空');
   // 洛谷未实名账号无法通过 API 拉取（个人页/练习页一律 403）。
@@ -693,10 +847,62 @@ async function fetchLuogu(account) {
       ['警告：洛谷账号未实名，平台限制无法拉取数据；完成实名后清除标记即可恢复同步'],
       0, false, false, []);
   }
+  const cookie = String(activeOutbound.luoguCookie || (account.secret && account.secret !== LUOGU_UNVERIFIED_MARK ? account.secret : '') || '').trim();
   const [uid, display] = await resolveUid(input);
+
+  // 若已配置洛谷 Cookie，优先尝试逐条抓取 record/list（含真实 AC + 非 AC 尝试）。
+  // 未配置或返回空（例如对方开启隐私保护）时回退为个人页 dailyCounts + 汇总行。
+  let fallbackNote = '';
+  if (cookie) {
+    try {
+      const rawRecords = await fetchLuoguRecordList(uid, cookie, full, cursor);
+      if (rawRecords.length > 0) {
+        let solvedCount = null;
+        const discovered = [];
+        try {
+          const practiceText = await getText(
+            `https://www.luogu.com.cn/user/${uid}/practice`,
+            luoguLentilleHeaders(cookie)
+          );
+          const practice = parsePayload(practiceText);
+          const pd = practice.data || practice.currentData || practice;
+          if (Array.isArray(pd.passed)) {
+            solvedCount = pd.passed.length;
+            for (const p of pd.passed) {
+              const pid = p.pid ?? p.problemId ?? p.id ?? p.slug;
+              if (pid != null) discovered.push(String(pid));
+            }
+          }
+        } catch { /* optional */ }
+        return luoguRecordsToRemote(uid, display, rawRecords, {
+          solvedCount,
+          discoveredProblems: discovered,
+          cursor,
+          full,
+          notes: [`洛谷 record/list 逐条提交同步 · UID ${uid}`],
+        });
+      }
+      fallbackNote = '警告：record/list 返回空记录（用户可能开启隐私保护），已回退为 dailyCounts';
+    } catch (err) {
+      fallbackNote = `警告：record/list 抓取失败（${err.message}），已回退为 dailyCounts`;
+    }
+  }
+
+  // 若本地已有真实的逐条提交记录（非 lg-* 合成行），且当前无法通过 Cookie 抓取 record/list，
+  // 切勿用 dailyCounts + 合成汇总行覆盖掉已有真实记录。
+  if (activeOutbound.luoguHasRealSubs) {
+    const keepNotes = [
+      fallbackNote || '警告：尚未配置可用洛谷 Cookie，保留已有逐条提交记录；请在管理后台「同步与代理」配置洛谷 Cookie 以继续增量同步',
+      `UID ${uid}`,
+    ];
+    const kept = remote('luogu', display, [], [], null, [], false, keepNotes, cursor || 0, false, false, null, []);
+    kept.profileUid = uid;
+    return kept;
+  }
+
   const profileText = await getText(
     `https://www.luogu.com.cn/user/${uid}`,
-    luoguLentilleHeaders()
+    luoguLentilleHeaders(cookie)
   );
   const payload = parsePayload(profileText);
   const data = payload.data || payload.currentData || payload;
@@ -726,7 +932,7 @@ async function fetchLuogu(account) {
   try {
     const practiceText = await getText(
       `https://www.luogu.com.cn/user/${uid}/practice`,
-      luoguLentilleHeaders()
+      luoguLentilleHeaders(cookie)
     );
     const practice = parsePayload(practiceText);
     const pd = practice.data || practice.currentData || practice;
@@ -741,9 +947,8 @@ async function fetchLuogu(account) {
         const d = p.difficulty;
         if (typeof d === 'number' && d >= 0 && d < 8) buckets[d] += 1;
       }
-      const labels = ['入门', '普及-', '普及/提高-', '普及+/提高', '提高+/省选-', '省选/NOI-', 'NOI/NOI+/CTSC', '未知/特殊'];
       for (let i = 0; i < buckets.length; i++) {
-        if (buckets[i] > 0) difficulty.push({ label: labels[i], count: buckets[i], order: i });
+        if (buckets[i] > 0) difficulty.push({ label: LUOGU_DIFFICULTY_LABELS[i], count: buckets[i], order: i });
       }
     }
   } catch { /* optional */ }
@@ -766,10 +971,15 @@ async function fetchLuogu(account) {
     )
   );
 
+  const notes = [
+    `洛谷个人页热度图 · UID ${uid}`,
+    'record/list 需要登录 Cookie，未配置或无法访问时 Activity 使用 dailyCounts',
+    DISCLAIMER,
+  ];
+  if (fallbackNote) notes.unshift(fallbackNote);
   const result = remote('luogu', display, submissions, aggregates, solvedCount, difficulty, true,
-    [`洛谷个人页热度图 · UID ${uid}`, 'record/list 匿名访问容易触发限制，因此 Activity 使用 dailyCounts', DISCLAIMER],
-    nowEpoch(), true, true, discoveredProblems);
-  // 逐条提交无法抓取（record/list 需要登录且触发反爬），保存 UID 供前端回退到平台提交记录页链接
+    notes, nowEpoch(), true, true, discoveredProblems);
+  // 逐条提交无法抓取时保存 UID 供前端回退到平台提交记录页链接
   result.profileUid = uid;
   return result;
 }

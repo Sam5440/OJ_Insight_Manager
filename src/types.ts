@@ -167,6 +167,16 @@ export interface ClistSettingsConfig {
   last_success_at?: number | null;
 }
 
+export interface LuoguSettingsConfig {
+  cookie_set: boolean;
+  cookie_hint: string;
+  has_auth_pair?: boolean;
+  source?: 'settings' | 'env' | 'none';
+  last_error?: string | null;
+  last_error_at?: number | null;
+  last_success_at?: number | null;
+}
+
 export interface ClistStatus extends ClistSettingsConfig {
   supported_platforms?: Platform[];
   scheme?: DifficultyScheme;
@@ -203,6 +213,7 @@ export interface AdminOverview {
     proxy?: ProxySettings;
     difficulty?: { scheme: DifficultyScheme };
     clist?: ClistSettingsConfig;
+    luogu?: LuoguSettingsConfig;
   };
   clist?: ClistStatus;
   idle: IdleUser[];

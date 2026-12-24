@@ -434,7 +434,8 @@ export const adminApi = {
     proxy?: Partial<ProxySettings>;
     difficulty?: { scheme: DifficultyScheme };
     clist?: { api_key?: string; clear_api_key?: boolean };
-  }) => adminReq<{ schedule?: unknown; summary?: unknown; notify?: unknown; theme?: unknown; proxy?: ProxySettings; difficulty?: { scheme: DifficultyScheme }; clist?: unknown }>('PUT', '/api/admin/settings', payload),
+    luogu?: { cookie?: string; clear_cookie?: boolean };
+  }) => adminReq<{ schedule?: unknown; summary?: unknown; notify?: unknown; theme?: unknown; proxy?: ProxySettings; difficulty?: { scheme: DifficultyScheme }; clist?: unknown; luogu?: unknown }>('PUT', '/api/admin/settings', payload),
   clistRefresh: (force = true) =>
     adminReq<ClistStatus>('POST', '/api/admin/clist_refresh', { force }),
   listCustomRanges: () => adminReq<CustomRange[]>('GET', '/api/admin/custom_ranges'),

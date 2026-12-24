@@ -57,7 +57,15 @@ async function syncOne(userId, platform, full, tag = '') {
     store.logEvent(platform, full ? 'full rebuild started' : 'incremental sync started', account.secret, tag);
     try {
       monitor.stage(userId, platform, full ? '抓取全量提交' : '抓取增量提交', 15);
-      const remote = await withOutbound(proxy, trace, () => fetchPlatform(platform, account, full, cursor));
+      const outboundExtra = platform === 'luogu'
+        ? {
+            luoguCookie: store.luoguCookie(),
+            luoguHasRealSubs: store.data.submissions.some(
+              (s) => s.userId === userId && s.platform === 'luogu' && !String(s.submission_id).startsWith('lg-'),
+            ),
+          }
+        : {};
+      const remote = await withOutbound(proxy, trace, () => fetchPlatform(platform, account, full, cursor), outboundExtra);
       monitor.note(userId, platform, `上游返回：提交 ${remote.submissions.length} 条 · 聚合 ${remote.aggregates.length} 条 · 尝试 ${(remote.attempts || []).length} 条`);
       monitor.stage(userId, platform, '写入本地数据', 70);
       const { inserted, updated } = store.applyRemote(remote, userId);
@@ -427,6 +435,7 @@ async function handleAdmin(req, res, urlPath, query, body) {
           proxy: store.proxySettings(),
           difficulty: store.difficultySettings(),
           clist: store.clistConfig(),
+          luogu: store.luoguConfig(),
         },
         clist: clistBackfill.status(),
         idle: store.idleUsers(),
@@ -475,6 +484,7 @@ async function handleAdmin(req, res, urlPath, query, body) {
       if (body.proxy) out.proxy = store.setProxySettings(body.proxy);
       if (body.difficulty) out.difficulty = store.setDifficultySettings(body.difficulty);
       if (body.clist) out.clist = store.setClistSettings(body.clist);
+      if (body.luogu) out.luogu = store.setLuoguSettings(body.luogu);
       if (body.difficulty || body.clist) {
         if (store.difficultySettings().scheme === 'clist' && store.clistKey()) clistBackfill.kick();
         else clistBackfill.stop();

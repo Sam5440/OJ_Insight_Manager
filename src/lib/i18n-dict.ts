@@ -611,6 +611,20 @@ export const zhCN = {
   'admin.diff.clistError': 'Clist 请求失败：{msg}',
   'admin.diff.clistClearConfirmTitle': '清除已保存的 Clist API Key？',
   'admin.diff.clistClearConfirmDesc': '清除后方案 B 会回退到平台可用分数，直到重新配置密钥。',
+  'admin.luogu.title': '洛谷 Cookie 配置',
+  'admin.luogu.desc': '配置登录态 Cookie 后，同步任务会逐条抓取洛谷 record/list（含具体题目、提交时间、难度与非 AC 尝试）；未配置或对方开启隐私保护时自动回退为 dailyCounts 汇总。',
+  'admin.luogu.cookie': '洛谷 Cookie',
+  'admin.luogu.placeholder': '__client_id=...; _uid=...',
+  'admin.luogu.help': '在已登录洛谷的浏览器中打开开发者工具 → Network → 任一 luogu.com.cn 请求的 Request Headers → 复制完整 Cookie（至少包含 HttpOnly 的 __client_id 和 _uid）；也支持通过环境变量 LUOGU_COOKIE 提供。',
+  'admin.luogu.set': '已配置（{hint}）',
+  'admin.luogu.partial': '缺少鉴权字段（{hint}）',
+  'admin.luogu.env': '来自环境变量（{hint}）',
+  'admin.luogu.unset': '未配置',
+  'admin.luogu.save': '保存 Cookie',
+  'admin.luogu.clear': '清除 Cookie',
+  'admin.luogu.clearConfirmTitle': '清除已保存的洛谷 Cookie？',
+  'admin.luogu.clearConfirmDesc': '清除后，后续洛谷自动同步会回退为 dailyCounts 汇总模式（已抓取的逐条记录不会被删除）。',
+  'admin.luogu.partialNotice': '当前 Cookie 未同时包含 __client_id 与 _uid，服务端直连 record/list 可能会返回 401，请粘贴完整请求头 Cookie。',
 } as const;
 
 export type I18nKey = keyof typeof zhCN;
@@ -1226,6 +1240,20 @@ export const enUS: Record<I18nKey, string> = {
   'admin.diff.clistError': 'Clist request failed: {msg}',
   'admin.diff.clistClearConfirmTitle': 'Clear the saved Clist API key?',
   'admin.diff.clistClearConfirmDesc': 'Scheme B will fall back to available platform scores until a new key is configured.',
+  'admin.luogu.title': 'Luogu Cookie Settings',
+  'admin.luogu.desc': 'When configured, syncing fetches individual records from Luogu record/list (problem, timestamp, difficulty, and non-AC attempts). Falls back to dailyCounts if unset or hidden by privacy settings.',
+  'admin.luogu.cookie': 'Luogu Cookie',
+  'admin.luogu.placeholder': '__client_id=...; _uid=...',
+  'admin.luogu.help': 'Copy the full Cookie header from DevTools → Network → any luogu.com.cn request (must include HttpOnly __client_id and _uid). The LUOGU_COOKIE environment variable is also supported.',
+  'admin.luogu.set': 'Configured ({hint})',
+  'admin.luogu.partial': 'Missing auth fields ({hint})',
+  'admin.luogu.env': 'From environment ({hint})',
+  'admin.luogu.unset': 'Not configured',
+  'admin.luogu.save': 'Save cookie',
+  'admin.luogu.clear': 'Clear cookie',
+  'admin.luogu.clearConfirmTitle': 'Clear the saved Luogu cookie?',
+  'admin.luogu.clearConfirmDesc': 'Future Luogu syncs will fall back to dailyCounts summaries (existing records will not be deleted).',
+  'admin.luogu.partialNotice': 'The cookie does not contain both __client_id and _uid; server-side requests to record/list may return 401.',
 };
 
 export const DICTS: Record<Locale, Record<I18nKey, string>> = {
