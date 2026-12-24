@@ -294,7 +294,7 @@ export async function fetchPlatform(platform, account, full, cursor) {
 }
 
 // ---------------------------------------------------------------------------
-// Rating 历史（Codeforces / AtCoder / LeetCode 国际站公开数据）
+// Rating 历史（Codeforces / AtCoder / 牛客 / LeetCode 国际站公开数据）
 // ---------------------------------------------------------------------------
 
 /**
@@ -305,6 +305,7 @@ export async function fetchRatingHistory(platform, account) {
   switch (platform) {
     case 'codeforces': return fetchCodeforcesRatings(account);
     case 'atcoder': return fetchAtCoderRatings(account);
+    case 'nowcoder': return fetchNowcoderRatings(account);
     case 'leetcode': return fetchLeetcodeRatings(account);
     default: throw syncError('该平台暂不支持 Rating 历史抓取');
   }
@@ -386,6 +387,37 @@ async function fetchAtCoderRatings(account) {
     }))
     .filter((r) => r.epoch_second > 0);
   return { platform: 'atcoder', account: user, rows };
+}
+
+async function fetchNowcoderRatings(account) {
+  const uid = String(account.account || '').trim();
+  if (!uid || !/^\d+$/.test(uid)) throw syncError('牛客 Rating 需要数字 User ID');
+  const url = `https://ac.nowcoder.com/acm/contest/rating-history?uid=${encodeURIComponent(uid)}`;
+  const payload = await getJson(
+    url,
+    withReferer(BROWSER_HEADERS, `https://ac.nowcoder.com/acm/contest/profile/${uid}`),
+  );
+  if (payload?.code != null && Number(payload.code) !== 0) {
+    throw syncError(payload.msg || '牛客 Rating 接口返回失败');
+  }
+  const list = Array.isArray(payload?.data) ? payload.data : [];
+  const rows = list
+    .filter((p) => p && Number(p.time) > 0 && Number.isFinite(Number(p.rating)) && Number(p.rating) > 0)
+    .map((p) => {
+      const newRating = Number(p.rating);
+      const change = Number(p.changeValue);
+      const oldRating = Number.isFinite(change) ? newRating - change : null;
+      return {
+        contest_name: String(p.contestName || ''),
+        rank: p.rank ?? null,
+        old_rating: oldRating,
+        new_rating: newRating,
+        performance: null,
+        epoch_second: Math.floor(Number(p.time) / 1000),
+      };
+    })
+    .sort((a, b) => a.epoch_second - b.epoch_second);
+  return { platform: 'nowcoder', account: uid, rows };
 }
 
 async function fetchLeetcodeRatings(account) {

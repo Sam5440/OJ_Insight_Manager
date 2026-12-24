@@ -1172,7 +1172,7 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
       <Card id="cmp-metrics">
         <CardHeader>
           <CardTitleGroup
-            eyebrow={`${metricPlatforms.map((p) => PLATFORM_META[p].short).join(' / ') || '—'} · ${spanLabel(span, locale)}`}
+            eyebrow={`${metricPlatforms.map((p) => getPlatformName(p, locale)).join(' / ') || '—'} · ${spanLabel(span, locale)}`}
             title={t('cmp.section.metrics')}
           />
           <div className="flex flex-wrap items-center gap-2">
@@ -1231,7 +1231,7 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
                     )}
                   >
                     <span className="oj-dot" style={{ background: PLATFORM_META[item.platform].accent }} />
-                    <span className="font-sans font-medium">{PLATFORM_META[item.platform].short}</span>
+                    <span className="font-sans font-medium">{getPlatformName(item.platform, locale)}</span>
                     <strong className="font-bold text-foreground">
                       {item.mean != null ? `${formatNumber(item.mean)}${item.estimated ? '*' : ''}` : '—'}
                     </strong>
@@ -1337,7 +1337,7 @@ export default function PlatformCompare({ users, groups, time }: { users: UserLi
                             className="inline-flex items-center gap-1 rounded-[var(--radius-xs)] border border-border-soft bg-card px-1.5 py-0.5 font-mono text-[0.6875rem] tabular-nums text-muted-foreground"
                           >
                             <i className="h-1.5 w-1.5 rounded-full" style={{ background: PLATFORM_META[item.platform].accent }} />
-                            <span>{PLATFORM_META[item.platform].short}</span>
+                            <span>{getPlatformName(item.platform, locale)}</span>
                             <strong className="text-foreground">
                               {formatNumber(item.val!)}{item.estimated ? '*' : ''}
                             </strong>

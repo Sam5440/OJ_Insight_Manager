@@ -91,7 +91,6 @@ import {
   METRICS,
   PLATFORM_META,
   PLATFORM_ORDER,
-  ratingTone,
 } from './lib/platforms';
 import { useTheme } from './lib/theme';
 import { cn } from './lib/utils';
@@ -1604,7 +1603,7 @@ function UserSubmissionsPanel({
   );
 }
 
-/** Shared Rating Curve panel (now renders chart on both Overview and single-platform pages!) */
+/** Shared Rating Curve panel: combines ratings from all platforms on one chart. */
 function RatingPanel({
   userId,
   lockPlatform,
@@ -1616,166 +1615,303 @@ function RatingPanel({
 }) {
   const { t, locale } = useI18n();
   const [data, setData] = useState<RatingData | null>(null);
-  const [selected, setSelected] = useState<Platform | undefined>(undefined);
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [hover, setHover] = useState<{ platform: Platform; idx: number; key: string } | null>(null);
+  const [selectedPlatform, setSelectedPlatform] = useState<Platform | null>(lockPlatform || null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
     setData(null);
-    setHoverIdx(null);
+    setHover(null);
+    setSelectedKey(null);
+    setSelectedPlatform(lockPlatform || null);
     if (!userId) return;
     api.ratings(userId)
       .then((d) => { if (alive) setData(d); })
       .catch(() => { if (alive) setData(null); });
     return () => { alive = false; };
-  }, [userId]);
+  }, [userId, lockPlatform]);
 
-  const platforms = useMemo(() => {
-    if (!data) return [];
-    if (lockPlatform) {
-      return data.latest[lockPlatform] || data.rows.some((r) => r.platform === lockPlatform) ? [lockPlatform] : [];
-    }
-    return (Object.keys(data.latest) as Platform[]).filter((p) => data.rows.filter((r) => r.platform === p).length >= 2);
-  }, [data, lockPlatform]);
-
-  const activePlatform = lockPlatform || (selected && platforms.includes(selected) ? selected : platforms[0]);
-  const rows = useMemo(
-    () => (data && activePlatform ? data.rows.filter((r) => r.platform === activePlatform && r.new_rating != null && r.new_rating > 0) : []),
-    [data, activePlatform],
+  const allRows = useMemo(
+    () => (data ? data.rows.filter((r) => r.new_rating != null && r.new_rating > 0) : []),
+    [data],
   );
-  const { min, max, pts } = useMemo(() => {
-    const W = 640;
-    const H = 192;
-    const PAD_X = 48;
-    const PAD_Y = 24;
-    let lo = Infinity;
-    let hi = -Infinity;
-    for (const r of rows) {
-      const v = r.new_rating!;
-      if (v < lo) lo = v;
-      if (v > hi) hi = v;
-    }
-    const mn = rows.length ? lo - 60 : 0;
-    const mx = rows.length ? hi + 60 : 100;
-    const px = (i: number) => PAD_X + (i / Math.max(1, rows.length - 1)) * (W - PAD_X * 2);
-    const py = (v: number) => PAD_Y + (1 - (v - mn) / Math.max(1, mx - mn)) * (H - PAD_Y * 2);
-    return {
-      min: mn,
-      max: mx,
-      pts: rows.map((r, i) => `${px(i)},${py(r.new_rating!)}`).join(' '),
-    };
-  }, [rows]);
 
-  if (!data || !platforms.length || !activePlatform) return null;
-  const latest = data.latest[activePlatform];
-  const latestTone = activePlatform === 'atcoder' ? (latest?.tone ?? ratingTone('atcoder', latest?.rating, locale)) : null;
-  const color = latestTone?.color ?? PLATFORM_META[activePlatform].accent;
-  const delta = rows.length >= 2 ? rows[rows.length - 1].new_rating! - rows[rows.length - 2].new_rating! : null;
+  const series = useMemo(() => {
+    const present = new Set(allRows.map((r) => r.platform));
+    const list = lockPlatform
+      ? (present.has(lockPlatform) ? [lockPlatform] : [])
+      : PLATFORM_ORDER.filter((p) => present.has(p));
+    return list
+      .map((platform) => ({
+        platform,
+        rows: allRows
+          .filter((r) => r.platform === platform)
+          .slice()
+          .sort((a, b) => a.epoch_second - b.epoch_second),
+      }))
+      .filter((s) => s.rows.length > 0);
+  }, [allRows, lockPlatform]);
 
-  const W = 640;
-  const H = 192;
-  const PAD_X = 48;
-  const PAD_Y = 24;
-  const x = (i: number) => PAD_X + (i / Math.max(1, rows.length - 1)) * (W - PAD_X * 2);
-  const y = (v: number) => PAD_Y + (1 - (v - min) / Math.max(1, max - min)) * (H - PAD_Y * 2);
-  const hp = hoverIdx != null && hoverIdx < rows.length ? rows[hoverIdx] : null;
+  const W = 760;
+  const H = 300;
+  const PAD = { l: 56, r: 32, t: 38, b: 36 };
+
+  const chart = useMemo(() => {
+    const tsAll = series.flatMap((s) => s.rows.map((r) => r.epoch_second));
+    const ratings = series.flatMap((s) => s.rows.map((r) => r.new_rating!));
+    if (!tsAll.length) return null;
+    const minTs = Math.min(...tsAll);
+    const maxTs = Math.max(...tsAll);
+    const lo = Math.min(...ratings);
+    const hi = Math.max(...ratings);
+    const padR = Math.max(40, Math.round(Math.max(1, hi - lo) * 0.12));
+    const mn = Math.max(0, lo - padR);
+    const mx = Math.max(mn + 1, hi + padR);
+    const innerW = W - PAD.l - PAD.r;
+    const innerH = H - PAD.t - PAD.b;
+    const px = (ts: number) =>
+      minTs === maxTs ? PAD.l + innerW / 2 : PAD.l + ((ts - minTs) / (maxTs - minTs)) * innerW;
+    const py = (v: number) => PAD.t + (1 - (v - mn) / (mx - mn)) * innerH;
+    const xTicks =
+      minTs === maxTs
+        ? [{ ts: minTs, x: px(minTs), anchor: 'middle' as const }]
+        : [0, 1, 2, 3].map((i) => {
+            const ts = minTs + ((maxTs - minTs) * i) / 3;
+            return {
+              ts,
+              x: px(ts),
+              anchor: (i === 0 ? 'start' : i === 3 ? 'end' : 'middle') as 'start' | 'middle' | 'end',
+            };
+          });
+    return { minTs, maxTs, mn, mx, innerW, innerH, px, py, xTicks };
+  }, [series]);
+
+  const changeOf = (row: RatingData['rows'][number]) =>
+    row.old_rating != null && row.new_rating != null ? row.new_rating - row.old_rating : null;
+  const fmtDate = (ts: number) => new Date(ts * 1000).toLocaleDateString(locale);
+  const fmtTick = (ts: number) =>
+    new Date(ts * 1000).toLocaleDateString(locale, { year: '2-digit', month: '2-digit', day: '2-digit' });
+
+  const legend = useMemo(
+    () =>
+      series.map((s) => {
+        const last = s.rows[s.rows.length - 1];
+        const prev = s.rows[s.rows.length - 2];
+        const delta = prev
+          ? last.new_rating! - prev.new_rating!
+          : (last.old_rating != null ? last.new_rating! - last.old_rating : null);
+        return { platform: s.platform, latest: last, delta };
+      }),
+    [series],
+  );
+
+  const selectNode = (platform: Platform, idx: number, key: string) => {
+    setHover({ platform, idx, key });
+    setSelectedPlatform(platform);
+    setSelectedKey(key);
+  };
+
+  if (!data || !series.length || !chart) return null;
+
+  const hoverSeries = hover ? series.find((s) => s.platform === hover.platform) : null;
+  const hoverRow = hover && hoverSeries ? hoverSeries.rows[hover.idx] || null : null;
+  const selectedSeries = selectedPlatform ? series.find((s) => s.platform === selectedPlatform) : null;
+  const selectedRowsDesc = selectedSeries ? selectedSeries.rows.slice().reverse() : [];
 
   return (
     <Card>
       <CardHeader>
-        <CardTitleGroup eyebrow={`RATING · ${getPlatformName(activePlatform, locale)}`} title={t('dash.rating')} />
+        <CardTitleGroup
+          eyebrow={lockPlatform ? `RATING · ${getPlatformName(lockPlatform, locale)}` : 'RATING'}
+          title={t('dash.rating')}
+        />
         <div className="flex flex-wrap items-center gap-2">
-          {!lockPlatform && platforms.length > 1 && (
-            <Segmented
-              size="sm"
-              value={activePlatform}
-              onValueChange={(v) => { setSelected(v as Platform); setHoverIdx(null); }}
-              options={platforms.map((p) => ({ value: p, label: PLATFORM_META[p].short }))}
-            />
-          )}
-          {latest && (
-            <Badge
-              variant="outline"
-              className="gap-1.5 font-mono text-xs font-bold tabular-nums"
-              style={{ borderColor: color, color: latestTone ? latestTone.color : PLATFORM_META[activePlatform].inkVar }}
-            >
-              <span>{latest.rating && latest.rating > 0 ? formatNumber(latest.rating) : t('dash.ratingUnrated')}</span>
-              {latestTone && <span className="text-[0.6875rem]">{latestTone.label}</span>}
-              {delta != null && (
-                <span className={delta >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}>
-                  {delta >= 0 ? `+${delta}` : delta}
-                </span>
-              )}
-            </Badge>
-          )}
+          {legend.map((item) => {
+            const p = item.platform;
+            const meta = PLATFORM_META[p];
+            const active = selectedPlatform === p;
+            return (
+              <button
+                key={p}
+                type="button"
+                onClick={() => { setSelectedPlatform(p); setSelectedKey(null); setHover(null); }}
+                className={cn(
+                  'inline-flex h-7 items-center gap-1.5 rounded-[var(--radius-sm)] border px-2 font-mono text-xs tabular-nums transition-colors cursor-pointer',
+                  active
+                    ? 'border-border-strong bg-secondary text-foreground'
+                    : 'border-border-soft bg-card text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <span className="oj-dot" style={{ background: meta.accent }} />
+                <span className="font-sans font-medium">{getPlatformName(p, locale)}</span>
+                <strong className="text-foreground">{formatNumber(item.latest.new_rating!)}</strong>
+                {item.delta != null && (
+                  <span className={item.delta >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}>
+                    {item.delta >= 0 ? `+${item.delta}` : item.delta}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       </CardHeader>
 
-      {!rows.length ? (
-        <EmptyState icon="chart" size="sm" title={t('dash.ratingEmpty')} />
-      ) : (
-        <div className="relative" onMouseLeave={() => setHoverIdx(null)}>
-          {hp && hoverIdx != null && (
-            <div
-              className="pointer-events-none absolute top-0 z-10 flex -translate-x-1/2 flex-col gap-0.5 rounded-[var(--radius-sm)] border border-border bg-popover p-2 text-xs shadow-[var(--shadow-md)]"
-              style={{ left: `${Math.min(82, Math.max(18, (x(hoverIdx) / W) * 100))}%` }}
-            >
-              <strong className="max-w-[220px] truncate text-foreground">{hp.contest_name}</strong>
-              <span className="font-mono tabular-nums text-muted-foreground">
-                {hp.old_rating ?? '—'} → <strong className="text-foreground">{hp.new_rating ?? '—'}</strong>
-              </span>
-              <span className="font-mono text-[0.6875rem] text-subtle">
-                {new Date(hp.epoch_second * 1000).toLocaleDateString(locale)}
-                {hp.rank != null ? ` · ${t('dash.ratingRank', { n: hp.rank })}` : ''}
-              </span>
+      <div className="relative select-none" onMouseLeave={() => setHover(null)}>
+        {hoverRow && hover && (
+          <div
+            className="pointer-events-none absolute top-0 z-10 flex w-[min(230px,85%)] -translate-x-1/2 flex-col gap-0.5 rounded-[var(--radius-sm)] border border-border bg-popover p-2 text-xs shadow-[var(--shadow-md)]"
+            style={{ left: `${Math.min(82, Math.max(18, (chart.px(hoverRow.epoch_second) / W) * 100))}%` }}
+          >
+            <div className="flex items-center gap-1.5 font-mono text-[0.6875rem] font-semibold" style={{ color: PLATFORM_META[hover.platform].inkVar }}>
+              <span className="oj-dot" style={{ background: PLATFORM_META[hover.platform].accent }} />
+              <span className="font-sans">{getPlatformName(hover.platform, locale)}</span>
             </div>
-          )}
-          <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full">
+            <strong className="max-w-[220px] truncate text-foreground">{hoverRow.contest_name || '—'}</strong>
+            <span className="font-mono tabular-nums text-muted-foreground">
+              {hoverRow.old_rating != null ? `${hoverRow.old_rating} → ` : ''}
+              <strong className="text-foreground">{hoverRow.new_rating}</strong>
+              {changeOf(hoverRow) != null && (
+                <span className={cn('ml-1', changeOf(hoverRow)! >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]')}>
+                  ({changeOf(hoverRow)! >= 0 ? '+' : ''}{changeOf(hoverRow)})
+                </span>
+              )}
+            </span>
+            <span className="font-mono text-[0.6875rem] text-subtle">
+              {fmtDate(hoverRow.epoch_second)}
+              {hoverRow.rank != null ? ` · ${t('dash.ratingRank', { n: hoverRow.rank })}` : ''}
+              {hoverRow.performance != null ? ` · ${t('dash.ratingPerf', { n: hoverRow.performance })}` : ''}
+            </span>
+          </div>
+        )}
+        <div className="overflow-x-auto pb-1">
+          <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full min-w-[560px]">
             {[0, 0.25, 0.5, 0.75, 1].map((f) => (
               <g key={f}>
-                <line x1={PAD_X} x2={W - PAD_X} y1={PAD_Y + f * (H - PAD_Y * 2)} y2={PAD_Y + f * (H - PAD_Y * 2)} stroke="var(--line-soft)" strokeWidth="1" />
-                <text x={PAD_X - 8} y={PAD_Y + f * (H - PAD_Y * 2) + 4} textAnchor="end" fill="var(--faint)" fontSize="11" fontFamily="var(--font-mono)">
-                  {Math.round(max - f * (max - min))}
+                <line x1={PAD.l} x2={W - PAD.r} y1={PAD.t + f * chart.innerH} y2={PAD.t + f * chart.innerH} stroke="var(--line-soft)" strokeWidth="1" />
+                <text x={PAD.l - 8} y={PAD.t + f * chart.innerH + 4} textAnchor="end" fill="var(--faint)" fontSize="11" fontFamily="var(--font-mono)">
+                  {formatNumber(Math.round(chart.mx - f * (chart.mx - chart.mn)))}
                 </text>
               </g>
             ))}
-            <polyline points={pts} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
-            {rows.map((r, i) => (
-              <circle
-                key={`${r.platform}-${r.epoch_second}-${i}`}
-                cx={x(i)}
-                cy={y(r.new_rating!)}
-                r={hoverIdx === i ? 5 : 3.2}
-                tabIndex={0}
-                fill={ratingTone(activePlatform, r.new_rating, locale)?.color ?? color}
-                style={{ cursor: 'pointer', outline: 'none' }}
-                onMouseEnter={() => setHoverIdx(i)}
-                onFocus={() => setHoverIdx(i)}
-                onBlur={() => setHoverIdx((cur) => (cur === i ? null : cur))}
-                aria-label={`${r.contest_name}: ${r.new_rating}`}
-              />
+            <line x1={PAD.l} y1={PAD.t + chart.innerH} x2={W - PAD.r} y2={PAD.t + chart.innerH} stroke="var(--line)" strokeWidth="1" />
+            <line x1={PAD.l} y1={PAD.t} x2={PAD.l} y2={PAD.t + chart.innerH} stroke="var(--line)" strokeWidth="1" />
+            {chart.xTicks.map((tick) => (
+              <text
+                key={tick.ts}
+                x={Math.min(W - 16, Math.max(PAD.l, tick.x))}
+                y={H - 10}
+                fill="var(--faint)"
+                fontSize="10"
+                fontFamily="var(--font-mono)"
+                textAnchor={tick.anchor}
+              >
+                {fmtTick(tick.ts)}
+              </text>
             ))}
+
+            {series.map((s) => {
+              const p = s.platform;
+              const meta = PLATFORM_META[p];
+              const pts = s.rows.map((r) => `${chart.px(r.epoch_second).toFixed(1)},${chart.py(r.new_rating!).toFixed(1)}`).join(' ');
+              return (
+                <g key={p}>
+                  <polyline points={pts} fill="none" stroke={meta.accent} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+                  {s.rows.map((r, i) => {
+                    const key = `${p}-${r.epoch_second}-${i}`;
+                    const cx = chart.px(r.epoch_second);
+                    const cy = chart.py(r.new_rating!);
+                    const active = hover?.key === key;
+                    const chosen = selectedKey === key;
+                    const labelDy = i % 2 === 0 ? -8 : 15;
+                    return (
+                      <g key={key}>
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r={chosen ? 5.5 : active ? 5 : 3.2}
+                          tabIndex={0}
+                          role="button"
+                          fill={meta.accent}
+                          fillOpacity={chosen || active ? 1 : 0.82}
+                          stroke="var(--panel)"
+                          strokeWidth={chosen ? 2.4 : 1.4}
+                          style={{ cursor: 'pointer', outline: 'none' }}
+                          aria-label={`${getPlatformName(p, locale)} · ${r.contest_name}: ${r.new_rating}`}
+                          onMouseEnter={() => setHover({ platform: p, idx: i, key })}
+                          onFocus={() => setHover({ platform: p, idx: i, key })}
+                          onBlur={() => setHover((cur) => (cur?.key === key ? null : cur))}
+                          onClick={() => selectNode(p, i, key)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              selectNode(p, i, key);
+                            }
+                          }}
+                        />
+                        <text
+                          x={cx}
+                          y={cy + labelDy}
+                          textAnchor="middle"
+                          fontSize="9"
+                          fontFamily="var(--font-mono)"
+                          fill={meta.inkVar}
+                          stroke="var(--panel)"
+                          strokeWidth="2.5"
+                          style={{ paintOrder: 'stroke', pointerEvents: 'none' }}
+                        >
+                          {r.new_rating}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </g>
+              );
+            })}
           </svg>
         </div>
-      )}
+      </div>
 
-      {lockPlatform && rows.length > 0 && (
-        <div className="flex flex-col divide-y divide-border-soft border-t border-border-soft pt-2">
-          {rows.slice(-8).reverse().map((row, i) => (
-            <div key={`${row.platform}-${row.epoch_second}-${i}`} className="flex items-center gap-3 py-2 text-xs">
-              <span className="min-w-0 flex-1 truncate text-foreground">{row.contest_name}</span>
-              <strong
-                className="font-mono font-semibold tabular-nums"
-                style={{ color: activePlatform === 'atcoder' ? ratingTone('atcoder', row.new_rating, locale)?.color : undefined }}
-              >
-                {row.new_rating}
-              </strong>
-              <span className="shrink-0 font-mono text-[0.6875rem] text-subtle">
-                {new Date(row.epoch_second * 1000).toLocaleDateString(locale)}
-                {row.performance != null ? ` · ${t('dash.ratingPerf', { n: row.performance })}` : ''}
-              </span>
-            </div>
-          ))}
+      <p className="mt-1 text-[0.6875rem] text-subtle">{t('dash.ratingHint')}</p>
+
+      {selectedPlatform && selectedRowsDesc.length > 0 && (
+        <div className="mt-4 flex flex-col gap-2 border-t border-border-soft pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="inline-flex items-center gap-2 text-sm font-semibold text-foreground">
+              <span className="oj-dot" style={{ background: PLATFORM_META[selectedPlatform].accent }} />
+              <span>{getPlatformName(selectedPlatform, locale)} · {t('dash.ratingAllContests')}</span>
+            </h3>
+            <Badge variant="outline" className="font-mono tabular-nums">{selectedRowsDesc.length}</Badge>
+          </div>
+          <div className="flex max-h-72 flex-col divide-y divide-border-soft overflow-y-auto rounded-[var(--radius-sm)] border border-border-soft bg-surface/50">
+            {selectedRowsDesc.map((row) => {
+              const change = changeOf(row);
+              return (
+                <div
+                  key={`${row.platform}-${row.epoch_second}-${row.contest_name}`}
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs"
+                >
+                  <span className="min-w-0 flex-1 truncate text-foreground">{row.contest_name || '—'}</span>
+                  <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
+                    {row.old_rating != null ? `${row.old_rating} → ` : ''}
+                    <strong className="text-foreground">{row.new_rating}</strong>
+                  </span>
+                  {change != null && (
+                    <span className={cn('shrink-0 font-mono text-[0.6875rem] font-semibold tabular-nums', change >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]')}>
+                      {change >= 0 ? `+${change}` : change}
+                    </span>
+                  )}
+                  {row.rank != null && (
+                    <span className="shrink-0 font-mono text-[0.6875rem] text-subtle">{t('dash.ratingRank', { n: row.rank })}</span>
+                  )}
+                  {row.performance != null && (
+                    <span className="shrink-0 font-mono text-[0.6875rem] text-subtle">{t('dash.ratingPerf', { n: row.performance })}</span>
+                  )}
+                  <span className="shrink-0 font-mono text-[0.6875rem] text-subtle">{fmtDate(row.epoch_second)}</span>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </Card>

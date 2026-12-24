@@ -1,13 +1,14 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { Badge, ExternalLinkIcon } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
-import { PLATFORM_META } from '@/lib/platforms';
+import { getPlatformName, PLATFORM_META } from '@/lib/platforms';
 import { formatSubmissionClock, formatSubmissionMinute, isAcceptedSubmission, preferredRecordUrl, verdictLabel, type SubmissionLike } from '@/lib/submissions';
 import { cn } from '@/lib/utils';
 import type { Platform, ProblemSubmissionEntry, ProblemSubmissionGroup, RecordItem } from '@/types';
 
 /** Accessible platform badge using calibrated light/dark ink token */
 export function PlatformBadge({ platform, className = '' }: { platform: Platform; className?: string }) {
+  const { locale } = useI18n();
   const meta = PLATFORM_META[platform];
   return (
     <span
@@ -21,7 +22,7 @@ export function PlatformBadge({ platform, className = '' }: { platform: Platform
         backgroundColor: `color-mix(in srgb, ${meta.accent} 10%, transparent)`,
       }}
     >
-      {meta.short}
+      {getPlatformName(platform, locale)}
     </span>
   );
 }

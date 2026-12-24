@@ -57,7 +57,7 @@ function useFmt() {
  * - Isolates 250ms countdown ticker inside `GateStrip`
  */
 export default function MonitorBoard({ embedded = false }: { embedded?: boolean }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const fmt = useFmt();
   const [data, setData] = useState<MonitorData | null>(null);
   const [error, setError] = useState('');
@@ -194,7 +194,7 @@ export default function MonitorBoard({ embedded = false }: { embedded?: boolean 
                 <header className="flex items-center gap-2 border-b border-border-soft pb-2">
                   <PlatformDot platform={p} />
                   <strong className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
-                    {PLATFORM_META[p].short}
+                    {getPlatformName(p, locale)}
                   </strong>
                   <span className="shrink-0 font-mono text-[0.6875rem] tabular-nums text-subtle">
                     {entries.length} {t('common.usersUnit')}
