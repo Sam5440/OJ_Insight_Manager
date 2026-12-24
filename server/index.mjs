@@ -361,6 +361,18 @@ async function handlePublic(req, res, urlPath, query, body) {
       } catch (e) {
         return fail(res, 400, e.message);
       }
+    case 'GET /api/difficulty_trend':
+      try {
+        requireVisibleUser(query.get('userId'), adminView);
+        const rawPlatform = (query.get('platform') || '').trim();
+        return ok(res, store.difficultyTrend(String(query.get('userId') || ''), {
+          platform: rawPlatform || null,
+          start: query.get('start') || null,
+          end: query.get('end') || null,
+        }));
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
     case 'GET /api/monitor':
       return ok(res, monitorSnapshot(store, gate, scheduler, adminView));
     case 'POST /api/sync': {

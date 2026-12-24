@@ -44,6 +44,7 @@ import {
 import Sidebar, { MobileBottomNav, type Page } from './components/Sidebar';
 import MonitorBoard from './components/MonitorBoard';
 import UserDetailModal from './components/UserDetailModal';
+import DifficultyTrendPanel from './components/DifficultyTrendPanel';
 import Heatmap from './components/Heatmap';
 import StatCards from './components/StatCards';
 import DayDrawer from './components/DayDrawer';
@@ -1239,6 +1240,13 @@ function DashboardPage({
         <CardHeader><CardTitleGroup eyebrow="DIFFICULTY" title={t('dash.difficulty')} /></CardHeader>
         <DifficultyDistribution data={snapshot.difficulty} showSummary />
       </Card>
+
+      <DifficultyTrendPanel
+        userId={userId}
+        lockPlatform={platform}
+        rangeStart={range.start}
+        rangeEnd={range.end}
+      />
 
       <RatingPanel userId={userId} lockPlatform={platform} formatNumber={formatNumber} />
 

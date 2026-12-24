@@ -1007,6 +1007,82 @@ export class Store {
     );
   }
 
+  /**
+   * 个人做题难度变化明细（按当前全局难度方案解析，洛谷按官方难度档折算分值）。
+   * 返回去重后的首次 AC 有难度题目列表，供前端零延迟切换按周/月、最高分/均分/去低分均分及趋势线。
+   */
+  difficultyTrend(userId, { platform = null, start = null, end = null } = {}) {
+    this.getUser(userId);
+    const selected = platform ? [platform] : PLATFORMS;
+    const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+    const s = isDay(start) ? String(start) : null;
+    const e = isDay(end) ? String(end) : null;
+    if (s && e && s > e) throw new Error('开始日期不能晚于结束日期');
+    const lo = s || '0000-00-00';
+    const hi = e || '9999-99-99';
+    const scheme = this.difficultySettings().scheme;
+    const platforms = [];
+    for (const p of selected) {
+      if (platform && !PLATFORMS.includes(p)) continue;
+      const rows = this.data.submissions
+        .filter((x) => x.userId === userId && x.platform === p)
+        .sort((a, b) => a.epoch_second - b.epoch_second || (a.submission_id < b.submission_id ? -1 : a.submission_id > b.submission_id ? 1 : 0));
+      const seen = new Set();
+      const items = [];
+      let minScore = Infinity;
+      let maxScore = -Infinity;
+      let sum = 0;
+      for (const r of rows) {
+        if (seen.has(r.problem_key)) continue;
+        seen.add(r.problem_key);
+        const day = dayUtc8(r.epoch_second);
+        if (day < lo || day > hi) continue;
+        const effective = this._effectiveDifficulty(r, scheme);
+        if (effective == null || effective === '') continue;
+        let score = null;
+        let label = String(effective).trim();
+        if (p === 'luogu') {
+          const order = LUOGU_LABEL_TO_ORDER[label] ?? (label !== '' && Number.isInteger(Number(label)) ? Number(label) : null);
+          if (order != null && LUOGU_DIFFICULTY_SCORE[order] != null) {
+            score = LUOGU_DIFFICULTY_SCORE[order];
+            label = LUOGU_DIFFICULTY_LABELS[order] || label;
+          }
+        } else {
+          const num = Number(label);
+          if (label !== '' && Number.isFinite(num)) score = Math.round(num);
+        }
+        if (score == null || !Number.isFinite(score)) continue;
+        if (score < minScore) minScore = score;
+        if (score > maxScore) maxScore = score;
+        sum += score;
+        items.push({
+          day,
+          score,
+          label,
+          problem_id: r.problem_id || r.problem_key,
+          problem_name: r.problem_name || '',
+        });
+      }
+      if (!items.length) continue;
+      platforms.push({
+        platform: p,
+        total_problems: items.length,
+        min_score: minScore,
+        max_score: maxScore,
+        avg_score: Math.round(sum / items.length),
+        is_estimated: p === 'luogu',
+        items,
+      });
+    }
+    return {
+      user_id: userId,
+      scheme,
+      start: s,
+      end: e,
+      platforms,
+    };
+  }
+
   /** 用户最近 N 天的每日做题曲线：总数 + 分平台唯一 AC 题数（洛谷等活动量平台标记 approx） */
   userTrend(userId, days = 30, startDay = null, endDay = null) {
     const user = this.getUser(userId);

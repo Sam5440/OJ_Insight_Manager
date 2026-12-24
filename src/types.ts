@@ -399,6 +399,32 @@ export interface TrendData {
   points: TrendPoint[];
 }
 
+export interface DifficultyTrendItem {
+  day: string;
+  score: number;
+  label: string;
+  problem_id: string;
+  problem_name: string;
+}
+
+export interface DifficultyTrendPlatform {
+  platform: Platform;
+  total_problems: number;
+  min_score: number;
+  max_score: number;
+  avg_score: number;
+  is_estimated: boolean;
+  items: DifficultyTrendItem[];
+}
+
+export interface DifficultyTrendData {
+  user_id: string;
+  scheme: DifficultyScheme;
+  start: string | null;
+  end: string | null;
+  platforms: DifficultyTrendPlatform[];
+}
+
 export interface GateHostStat {
   platform: string;
   total: number;

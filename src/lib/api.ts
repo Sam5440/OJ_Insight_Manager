@@ -17,7 +17,7 @@ import type {
   Platform, RatingData, RecordItem, ShareInfo, ShareView, Snapshot, SummaryCards, SummaryItem, SyncResult, SyncStatus, BucketActivity,
   TeamFeedItem, ThemeName, TrendData, UpdateInfo, UserLite, WeeklyReport,
   CustomRange, PlatformCompareData, UserPlatformData, SubmissionCode, ProxySettings,
-  PublicSettings, DifficultyScheme, ClistStatus,
+  PublicSettings, DifficultyScheme, DifficultyTrendData, ClistStatus,
 } from '../types';
 import { groupLocalSubmissions, type SubmissionLike } from './submissions';
 import { toDay, today as todayUtc8 } from './date';
@@ -241,7 +241,15 @@ export const api = isTauri
           return { day, count: map[day] || 0, by: {} };
         });
         return { userId, userName: '本地账号', days: n, start, end, points };
-      },      publicSettings: async (): Promise<PublicSettings> => ({ summaryDefaultPeriod: 'week', difficulty_scheme: 'native', clist_configured: false }),
+      },
+      difficultyTrend: async (userId: string, options: { platform?: Platform | null; start?: string | null; end?: string | null } = {}): Promise<DifficultyTrendData> => ({
+        user_id: userId,
+        scheme: 'native',
+        start: options.start || null,
+        end: options.end || null,
+        platforms: [],
+      }),
+      publicSettings: async (): Promise<PublicSettings> => ({ summaryDefaultPeriod: 'week', difficulty_scheme: 'native', clist_configured: false }),
       monitor: async (): Promise<MonitorData> => ({
         generatedAt: Date.now(),
         schedule: { enabled: false, startHour: 0, intervalHours: 4, userStaggerMinutes: 10 },
@@ -386,6 +394,8 @@ export const api = isTauri
       },
       userTrend: (userId: string, days: 30 | 180, startDay?: string | null, endDay?: string | null) =>
         req<TrendData>('GET', `/api/user_trend?${new URLSearchParams({ userId, days: String(days), ...(startDay ? { start: startDay } : {}), ...(endDay ? { end: endDay } : {}) })}`),
+      difficultyTrend: (userId: string, options: { platform?: Platform | null; start?: string | null; end?: string | null } = {}) =>
+        req<DifficultyTrendData>('GET', `/api/difficulty_trend?${new URLSearchParams({ userId, ...(options.platform ? { platform: options.platform } : {}), ...(options.start ? { start: options.start } : {}), ...(options.end ? { end: options.end } : {}) })}`),
       monitor: () => req<MonitorData>('GET', '/api/monitor'),
       checkForUpdates: () => req<UpdateInfo>('GET', '/api/check_updates'),
       customRanges: () => req<CustomRange[]>('GET', '/api/custom_ranges'),
