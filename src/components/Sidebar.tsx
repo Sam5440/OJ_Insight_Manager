@@ -645,12 +645,12 @@ export default function Sidebar({
           </div>
         )}
 
-        {/* Vertically Centered Modular Navigation (overflow-safe via my-auto) */}
+        {/* Top-aligned Modular Navigation */}
         <nav
-          className={cn('flex flex-1 flex-col overflow-y-auto', rail ? 'px-2 py-2' : 'px-3 py-2')}
+          className={cn('flex flex-1 flex-col overflow-y-auto', rail ? 'px-2 pt-3 pb-2' : 'px-3 pt-3 pb-2')}
           aria-label={t('nav.section.global')}
         >
-          <div className={cn('my-auto flex w-full flex-col', rail ? 'items-center gap-2.5' : 'gap-4')}>
+          <div className={cn('flex w-full flex-col', rail ? 'items-center gap-2.5' : 'gap-4')}>
             {/* Section 1: Global Multi-User Overview */}
             <div className={cn('flex w-full flex-col', rail ? 'items-center' : 'gap-1.5')}>
               <SectionHeader icon={LayersIcon} label={t('nav.section.global')} rail={rail} />
